@@ -1,0 +1,388 @@
+"""Fetch once, then extract from the report-owned monthly source snapshot."""
+
+import os
+import shutil
+import tempfile
+import unittest
+from contextlib import chdir
+from pathlib import Path
+from unittest.mock import patch
+
+import dagster as dg
+import duckdb
+from openpyxl import load_workbook
+
+from tests.report_helpers import SOURCE, workspace
+from tests.test_report_component import load_report, source_step
+
+
+def asset_definitions(loaded):
+    return [
+        asset for asset in loaded.assets or [] if isinstance(asset, dg.AssetsDefinition)
+    ]
+
+
+class ReportSourceTest(unittest.TestCase):
+    def test_default_storage_rejects_report_folder_redirects(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            resources = root / "resources"
+            resources.mkdir()
+            outside = root / "outside"
+            outside.mkdir()
+            (resources / "sales").symlink_to(outside, target_is_directory=True)
+            loaded = load_report(
+                root / "configuration",
+                report_id="sales",
+                storage_path=None,
+                sources={"pack": {"path": str(SOURCE)}},
+                steps={"raw": source_step(source_path=None, source="pack")},
+            )
+            with patch.dict(
+                os.environ,
+                {
+                    "REPORT_WORKSPACE_ROOT": str(root / "runtime"),
+                    "REPORT_STORAGE_ROOT": str(resources),
+                },
+            ):
+                result = dg.materialize(
+                    asset_definitions(loaded),
+                    partition_key="2026-10-01",
+                    raise_on_error=False,
+                )
+            self.assertFalse(result.success)
+            self.assertEqual(list(outside.iterdir()), [])
+            (resources / "sales").unlink()
+            other_report = resources / "other_report"
+            other_report.mkdir()
+            (resources / "sales").symlink_to(other_report, target_is_directory=True)
+            with patch.dict(
+                os.environ,
+                {
+                    "REPORT_WORKSPACE_ROOT": str(root / "runtime"),
+                    "REPORT_STORAGE_ROOT": str(resources),
+                },
+            ):
+                result = dg.materialize(
+                    asset_definitions(loaded),
+                    partition_key="2026-10-01",
+                    raise_on_error=False,
+                )
+            self.assertFalse(result.success)
+            self.assertEqual(list(other_report.iterdir()), [])
+
+    def test_direct_ingestion_cannot_replace_its_original_with_an_inspection_export(
+        self,
+    ):
+        from my_project.components.excel_table import ExcelTableStep
+
+        with tempfile.TemporaryDirectory() as root:
+            target = workspace(root)
+            original = target.inputs_dir / "raw.xlsx"
+            shutil.copyfile(SOURCE, original)
+            previous = original.read_bytes()
+            step = ExcelTableStep(
+                source_path=str(original),
+                sheet="Sales",
+                columns=["sku", "list_price"],
+                target_table="inputs.products",
+            )
+            with self.assertRaisesRegex(ValueError, "different"):
+                step.run(target, "raw")
+            self.assertEqual(original.read_bytes(), previous)
+
+    def test_originals_cannot_overlap_any_generated_workbook(self):
+        for location in ("inputs/2026-10/raw.xlsx", "sources/2026-10/other.xlsx"):
+            with self.subTest(location=location), tempfile.TemporaryDirectory() as root:
+                root = Path(root)
+                storage = root / "published"
+                original = storage / location
+                original.parent.mkdir(parents=True)
+                shutil.copyfile(SOURCE, original)
+                previous = original.read_bytes()
+                sources = {"pack": {"path": str(original)}}
+                if location.startswith("sources"):
+                    other_original = root / "different.xlsx"
+                    shutil.copyfile(SOURCE, other_original)
+                    workbook = load_workbook(other_original)
+                    workbook["Sales"]["G6"] = 250
+                    workbook.save(other_original)
+                    workbook.close()
+                    sources["other"] = {"path": str(other_original)}
+                loaded = load_report(
+                    root / "configuration",
+                    report_id="sales",
+                    storage_path=str(storage),
+                    sources=sources,
+                    steps={
+                        "raw": source_step(
+                            source_path=None,
+                            source="pack",
+                            columns=["sku", "list_price"],
+                        )
+                    },
+                )
+                with patch.dict(
+                    os.environ, {"REPORT_WORKSPACE_ROOT": str(root / "runtime")}
+                ):
+                    result = dg.materialize(
+                        asset_definitions(loaded),
+                        partition_key="2026-10-01",
+                        raise_on_error=False,
+                    )
+                self.assertFalse(result.success)
+                self.assertEqual(original.read_bytes(), previous)
+
+    def test_names_cannot_collide_when_the_configuration_runs_on_windows(self):
+        from dagster.components.core.component_tree import ComponentTreeException
+
+        cases = (
+            (
+                {"Pack": {"path": "one.xlsx"}, "pack": {"path": "two.xlsx"}},
+                {"raw": source_step()},
+            ),
+            ({"RAW_SOURCE": {"path": "one.xlsx"}}, {"raw": source_step()}),
+            (
+                {},
+                {"raw": source_step(), "RAW": source_step(target_table="inputs.other")},
+            ),
+        )
+        for sources, steps in cases:
+            with (
+                self.subTest(sources=sources, steps=steps),
+                tempfile.TemporaryDirectory() as root,
+                self.assertRaises(ComponentTreeException),
+            ):
+                load_report(root, report_id="sales", sources=sources, steps=steps)
+
+    def test_repeated_source_names_and_direct_snapshot_collisions_are_rejected(self):
+        from dagster.components.core.component_tree import ComponentTreeException
+
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            (root / "defs.yaml").write_text(
+                "type: my_project.components.report.ReportComponent\n"
+                "attributes:\n"
+                "  report_id: sales\n"
+                "  sources:\n"
+                "    pack: {path: first.xlsx}\n"
+                "    pack: {path: second.xlsx}\n"
+                "  steps:\n"
+                "    raw:\n"
+                "      type: excel_table\n"
+                "      source: pack\n"
+                "      sheet: Sales\n"
+                "      columns: [sku]\n"
+                "      target_table: inputs.products\n"
+            )
+            with chdir(root), self.assertRaises(ComponentTreeException) as failure:
+                dg.ComponentTree.for_test().build_defs_at_path(root)
+            self.assertIn("Duplicate source name", str(failure.exception.__cause__))
+            with self.assertRaises(ComponentTreeException) as failure:
+                load_report(
+                    root,
+                    report_id="sales",
+                    sources={"raw_source": {"path": "other.xlsx"}},
+                    steps={"raw": source_step()},
+                )
+            self.assertIn("snapshot name conflicts", str(failure.exception.__cause__))
+
+    def test_table_steps_share_one_snapshot_and_reuse_it_after_original_is_removed(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            configuration = root / "configuration"
+            configuration.mkdir()
+            original = configuration / "original.xlsx"
+            shutil.copyfile(SOURCE, original)
+            storage = root / "published" / "sales"
+            loaded = load_report(
+                configuration,
+                report_id="sales",
+                storage_path=str(storage),
+                sources={"pack": {"path": "original.xlsx"}},
+                steps={
+                    "raw": source_step(source_path=None, source="pack"),
+                    "products": source_step(
+                        source_path=None,
+                        source="pack",
+                        columns=["sku", "product_name", "list_price"],
+                        target_table="inputs.products",
+                    ),
+                },
+            )
+            fetch_key = dg.AssetKey(["sales", "sources", "pack"])
+            raw_key = dg.AssetKey(["sales", "raw"])
+            products_key = dg.AssetKey(["sales", "products"])
+            graph = loaded.resolve_asset_graph()
+            self.assertEqual(
+                graph.get_all_asset_keys(), {fetch_key, raw_key, products_key}
+            )
+            self.assertEqual(graph.get(raw_key).parent_keys, {fetch_key})
+            self.assertEqual(graph.get(products_key).parent_keys, {fetch_key})
+            assets = asset_definitions(loaded)
+            with patch.dict(
+                os.environ, {"REPORT_WORKSPACE_ROOT": str(root / "runtime")}
+            ):
+                fetched = dg.materialize(
+                    assets, selection=[fetch_key], partition_key="2026-10-01"
+                )
+                self.assertTrue(fetched.success)
+                snapshot = storage / "sources/2026-10/pack.xlsx"
+                self.assertEqual(snapshot.read_bytes(), original.read_bytes())
+                workbook = load_workbook(original)
+                workbook["Sales"]["G6"] = 999
+                workbook.save(original)
+                workbook.close()
+                original.unlink()
+                extracted = dg.materialize(
+                    assets,
+                    selection=[raw_key, products_key],
+                    partition_key="2026-10-01",
+                )
+                self.assertTrue(extracted.success)
+                self.assertEqual(len(extracted.get_asset_materialization_events()), 2)
+                self.assertEqual(
+                    list((storage / "sources/2026-10").iterdir()), [snapshot]
+                )
+                with duckdb.connect(
+                    str(root / "runtime/sales/2026-10/data.duckdb"), read_only=True
+                ) as connection:
+                    self.assertEqual(
+                        connection.execute(
+                            "SELECT unit_price FROM inputs.sales WHERE transaction_id = 'SALE-001'"
+                        ).fetchone(),
+                        (100,),
+                    )
+                    self.assertEqual(
+                        connection.execute(
+                            "SELECT COUNT(*) FROM inputs.products"
+                        ).fetchone(),
+                        (3,),
+                    )
+                self.assertTrue((storage / "inputs/2026-10/raw.xlsx").is_file())
+                self.assertTrue((storage / "inputs/2026-10/products.xlsx").is_file())
+
+    def test_default_local_storage_is_resolved_at_execution_time(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            loaded = load_report(
+                root / "configuration",
+                report_id="sales",
+                storage_path=None,
+                sources={"pack": {"path": str(SOURCE)}},
+                steps={"raw": source_step(source_path=None, source="pack")},
+            )
+            with patch.dict(
+                os.environ,
+                {
+                    "REPORT_WORKSPACE_ROOT": str(root / "runtime"),
+                    "REPORT_STORAGE_ROOT": str(root / "resources"),
+                },
+            ):
+                result = dg.materialize(
+                    asset_definitions(loaded), partition_key="2026-10-01"
+                )
+            self.assertTrue(result.success)
+            self.assertTrue(
+                (root / "resources/sales/sources/2026-10/pack.xlsx").is_file()
+            )
+            self.assertTrue(
+                (root / "resources/sales/inputs/2026-10/raw.xlsx").is_file()
+            )
+            self.assertTrue((root / "runtime/sales/2026-10/data.duckdb").is_file())
+
+    def test_explicit_refresh_replaces_snapshot_without_modifying_original(self):
+        from my_project.report_sources import ReportSource
+
+        with tempfile.TemporaryDirectory() as root:
+            target = workspace(root)
+            original = Path(root) / "original.xlsx"
+            shutil.copyfile(SOURCE, original)
+            source = ReportSource(path=str(original))
+            source.fetch(target, "pack")
+            workbook = load_workbook(original)
+            workbook["Sales"]["G6"] = 250
+            workbook.save(original)
+            workbook.close()
+            expected = original.read_bytes()
+            metadata = source.fetch(target, "pack")
+            self.assertEqual(target.source_path("pack").read_bytes(), expected)
+            self.assertEqual(original.read_bytes(), expected)
+            self.assertEqual(metadata["source_path"], str(target.source_path("pack")))
+
+    def test_failed_copy_and_missing_original_preserve_the_last_snapshot(self):
+        from my_project.report_sources import ReportSource
+
+        with tempfile.TemporaryDirectory() as root:
+            target = workspace(root)
+            original = Path(root) / "original.xlsx"
+            shutil.copyfile(SOURCE, original)
+            source = ReportSource(path=str(original))
+            source.fetch(target, "pack")
+            previous = target.source_path("pack").read_bytes()
+
+            def fail_copy(source_path, temporary):
+                Path(temporary).write_bytes(b"incomplete")
+                raise OSError("copy interrupted")
+
+            with (
+                patch(
+                    "my_project.report_sources.shutil.copyfile", side_effect=fail_copy
+                ),
+                self.assertRaisesRegex(OSError, "copy interrupted"),
+            ):
+                source.fetch(target, "pack")
+            self.assertEqual(target.source_path("pack").read_bytes(), previous)
+            self.assertEqual(
+                list(target.sources_dir.iterdir()), [target.source_path("pack")]
+            )
+            original.unlink()
+            with self.assertRaises(FileNotFoundError):
+                source.fetch(target, "pack")
+            self.assertEqual(target.source_path("pack").read_bytes(), previous)
+
+    def test_original_cannot_be_the_snapshot_destination(self):
+        from my_project.report_sources import ReportSource
+
+        with tempfile.TemporaryDirectory() as root:
+            target = workspace(root)
+            destination = target.source_path("pack")
+            shutil.copyfile(SOURCE, destination)
+            previous = destination.read_bytes()
+            with self.assertRaisesRegex(ValueError, "different"):
+                ReportSource(path=str(destination)).fetch(target, "pack")
+            self.assertEqual(destination.read_bytes(), previous)
+
+    def test_missing_named_snapshot_fails_before_extraction(self):
+        from my_project.components.excel_table import ExcelTableStep
+
+        with tempfile.TemporaryDirectory() as root:
+            target = workspace(root)
+            step = ExcelTableStep(
+                source="pack",
+                sheet="Sales",
+                columns=["sku"],
+                target_table="inputs.products",
+            )
+            with self.assertRaisesRegex(FileNotFoundError, "Fetch source.*pack"):
+                step.run(target, "products")
+
+    def test_unknown_sources_and_invalid_source_selectors_fail_at_load_time(self):
+        from dagster.components.core.component_tree import ComponentTreeException
+
+        for fields, message in (
+            ({"source_path": None, "source": "missing"}, "Unknown source"),
+            ({"source": "pack"}, "exactly one of source"),
+            ({"source_path": None}, "exactly one of source"),
+        ):
+            with self.subTest(fields=fields), tempfile.TemporaryDirectory() as root:
+                with self.assertRaises(ComponentTreeException) as failure:
+                    load_report(
+                        root,
+                        report_id="sales",
+                        sources={"pack": {"path": "original.xlsx"}},
+                        steps={"raw": source_step(**fields)},
+                    )
+                self.assertIn(message, str(failure.exception.__cause__))

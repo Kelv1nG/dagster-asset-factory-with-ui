@@ -1,0 +1,43 @@
+<script>
+  import Icon from './Icon.svelte';
+  import StatusBadge from './StatusBadge.svelte';
+  import { TYPES } from '../lib/graph.mjs';
+
+  let { nodes, edges, outputs, statuses, month } = $props();
+
+  function fileFor(node) {
+    const stage = { source: 'sources', excel_table: 'inputs', dbt_table: 'processed', excel_report: 'reports' }[node.type];
+    const name = node.type === 'excel_report' ? node.settings.output_filename : `${node.name}.xlsx`;
+    return outputs.find((file) => file.stage === stage && file.name === name);
+  }
+</script>
+
+<section class="section-card" id="assets-view" aria-label="Report assets">
+  <header class="section-card-heading">
+    <div><h2>Report assets</h2><p>Outputs for {month} · Status reflects the latest run for this month.</p></div>
+    <span class="count-tag">{nodes.length} assets</span>
+  </header>
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Asset</th><th>Depends on</th><th>Latest run</th><th>Published file</th></tr></thead>
+      <tbody>
+        {#each nodes as node (node.id)}
+          {@const type = TYPES[node.type]}
+          {@const file = fileFor(node)}
+          {@const parents = edges.filter((edge) => edge.target === node.id).map((edge) => edge.source.replace('source:', ''))}
+          <tr>
+            <td>
+              <div class="table-node">
+                <span class="type-icon {type.color}"><Icon name={type.symbol} size={16} /></span>
+                <div><strong>{node.name}</strong><small>{type.label}</small></div>
+              </div>
+            </td>
+            <td>{parents.join(', ') || '—'}</td>
+            <td><StatusBadge status={statuses[node.id]} /></td>
+            <td>{#if file}<a href={file.url} download>{file.name}</a>{:else}<span class="muted">No file yet</span>{/if}</td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  </div>
+</section>

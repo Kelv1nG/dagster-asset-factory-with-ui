@@ -1,0 +1,180 @@
+# Analyst sandbox prototype
+
+The app runs locally with a compiled Svelte UI. The packaged Windows entry point
+is **Open Workbench.cmd**, followed by its local desktop shortcut; Python and app
+dependencies are included. See [Windows packaging](PACKAGING.md) for packaging
+and its pending native acceptance checks. Analysts do not need Node.js, npm, or
+a separate frontend server.
+
+For source development, use an existing Python environment. From the project
+folder, launch:
+
+```bash
+uv run python -m my_project.ui --workspace ./analyst-sandbox
+```
+
+On Windows, `launch-ui.bat` starts the same app. Pass a workspace directory as its
+first argument, or use the default `analyst-sandbox` next to the launcher.
+For example, `launch-ui.bat "%USERPROFILE%\Documents\My Report Sandbox"` opens
+an analyst-owned folder outside the application directory.
+Python 3.12, uv, and the existing project dependencies must already be installed.
+The launcher does not install those prerequisites. Alternatively, use the
+environment's Python directly: `python -m my_project.ui --workspace <folder>`.
+
+Source development opens at http://127.0.0.1:8765; packaged launches choose a free
+local port. The app defaults to a dark theme; the
+sidebar's appearance button switches between dark and light, and remembers the
+choice in the browser. `--no-browser` disables opening it;
+`--port` changes the port. Keep the console open while running reports.
+
+## Workspace ownership
+
+On first launch into an empty workspace, the application copies the monthly sales
+example into `reports/monthly_sales`. Configuration, SQL, source workbook, and
+template edits then belong to this copy. Existing report folders are preserved.
+The workspace also contains `resources` (generated files), `workspaces` (working
+databases), `state` (Dagster history), and `runs` (launch records, report snapshots,
+and console logs). Report folder preferences are saved in `settings.json`.
+Use different workspace paths for independent analyst sandboxes. Only one app
+instance should open a given workspace at a time.
+
+Application startup holds an operating-system lock on its sandbox before loading
+run records. Reopening a running sandbox uses its existing loopback UI; a stale
+endpoint from a crashed process does not prevent recovery. Packaged launches use
+an automatically assigned loopback port and expose their build ID for support.
+
+## Shared report folders
+
+Open **Report folders** in the sidebar, enter an existing network directory such
+as `\\server\TeamReports`, and choose **Shared** as the default. The directory
+contains report subfolders, each with its own `defs.yaml`, SQL, and template.
+The app does not populate the shared directory automatically; use **Save a report
+copy** to copy a local example there, or place existing report bundles there.
+The same report name can exist in both locations; sidebar labels show which copy
+you are opening. These preferences belong to each analyst's sandbox.
+
+You can also set the shared default at launch on Windows:
+
+```powershell
+uv run python -m my_project.ui --workspace "$env:LOCALAPPDATA\ReportWorkbench" --shared-reports "\\server\TeamReports"
+```
+
+**Save shared report** updates the opened shared bundle directly. **Save local
+copy** copies the current draft, including unsaved SQL and settings, into the
+analyst's sandbox. The copy dialog also lets you choose the destination folder.
+No approval or publishing workflow is included yet. If another analyst changes
+the report after you open it, Save rejects the stale edit and keeps your draft.
+Reload the latest version or save your draft as a local copy to continue.
+
+Read-only shared reports can be opened, copied, and run when unchanged. Editing
+them requires a writable destination. If the share is unavailable, a warning
+appears and local reports remain available; the shared preference is retained.
+Folder settings require an accessible existing directory when you change them.
+
+Each run first snapshots its configuration, SQL, and template into
+`runs/<launch-id>/report`. External dbt projects and templates are copied into
+that snapshot, including installed dbt packages; external source workbooks remain
+references to their original locations and must stay accessible. Later edits to the shared bundle do not
+change the running snapshot. Working databases and generated files always stay
+in the sandbox, with shared reports under `workspaces/shared/<report-id>` and
+`resources/shared/<report-id>`. Local reports retain their existing paths.
+Runs and downloads are filtered by both report name and location.
+
+## Prototype workflow
+
+- Choose a report and month (the example has October and November 2026 data).
+- Select a node to edit its settings. SQL steps include a model editor. Workbook
+  paths may point to local files or mounted shares accessible to the analyst.
+- Add extraction, transformation, or rendering steps; connect an output port to
+  an input port, or edit the dependency list in the settings panel. Connections
+  control execution order; SQL and query bindings still name their input tables.
+- Save validates with the existing ReportComponent before replacing configuration.
+  Invalid dependencies and cycles leave the saved report intact. Node positions
+  are saved separately from report configuration. Source connections edit the
+  extraction step's `source` reference.
+- Run saves a changed draft, then executes the entire report for that month
+  using real Dagster assets in a subprocess. One run is allowed at a time per
+  workspace. Progress, failures, and logs appear in the custom UI.
+- Assets shows the same nodes as produced files, with materialization status for
+  the selected month. Runs shows persistent launch history and downloadable
+  generated workbooks. A dependency link does not automatically select data or
+  rewrite SQL.
+- Duplicate a report to experiment with a separate configuration bundle.
+- Drag the divider between the canvas and settings to change their widths. Drag
+  the divider above Run activity to give more height to the editor or the logs.
+  Sizes are remembered in this browser and do not change report configuration.
+  Focus a divider and use the arrow keys for keyboard adjustment; Home/End select
+  its minimum/maximum size. Double-click resets that divider. On narrow screens,
+  canvas and settings stack vertically. Hiding Run activity frees the upper area;
+  showing it again restores the saved height.
+
+Closing the browser does not stop the application. Exiting the console stops its
+worker; incomplete launches appear as interrupted when reopened. Completed files
+and history persist. There are no schedules, automatic retries, cross-report
+dependencies, authentication, or background Windows services in this prototype.
+The server binds only to loopback and is intended for a trusted local analyst.
+
+## Frontend development
+
+Readable source lives in `frontend/src`, rather than the compiled output:
+
+```text
+frontend/src/
+  App.svelte                  # Page composition and component wiring
+  app.css                     # Theme tokens and shared styles
+  components/
+    Sidebar.svelte            # Report navigation and appearance toggle
+    WorkflowCanvas.svelte     # Node rendering, dragging, and connection gestures
+    WorkspacePanels.svelte    # Resizable editor, settings, and activity layout
+    ResizeHandle.svelte       # Pointer and keyboard divider controls
+    NodeSettings.svelte       # Step settings and dependency selection
+    SettingField.svelte       # Text, JSON, and source-selection controls
+    AssetsView.svelte          # Materialization status and generated files
+    RunHistory.svelte          # Previous report executions
+    RunActivity.svelte         # Live logs and output downloads
+    NameDialog.svelte          # Add-node and save-copy dialogs
+    ReportFolders.svelte       # Shared/local folder preferences
+    Icon.svelte                # Shared SVG icons
+    StatusBadge.svelte         # Run and asset status
+  lib/
+    workbench.svelte.js        # Reactive state and report actions
+    graph.mjs                  # Pure dependency and layout rules
+    api.js                     # Requests to the existing Python backend
+    settings.js                # Field definitions and JSON validation
+    theme.js                   # Appearance preferences
+    panels.js                  # Saved pane sizes and bounds
+```
+
+Developers need Node.js 24 LTS (24.15+) or Node.js 22.22.2+, and npm:
+
+```bash
+npm ci --prefix frontend
+npm run build --prefix frontend
+```
+
+Vite builds to `src/my_project/ui_static/`. Include that generated directory when
+distributing the application; rebuild it after changing frontend source. Python
+serves its HTML, JavaScript, and CSS using the same launcher and existing APIs.
+Do not edit generated bundles directly. There are no CDN or runtime npm downloads.
+
+For frontend development with live reload, run the normal Python launcher and
+`npm run dev --prefix frontend` in separate terminals. Open Vite's printed URL;
+it proxies API and file requests to Python on port 8765.
+
+## Verification
+
+```bash
+uv run python -m unittest tests.test_ui tests.test_report_library -v
+npm test --prefix frontend
+```
+
+The Python checks use real report copies, Dagster runs, dbt, DuckDB, and reopened
+Excel output. They also exercise HTTP routes using an in-memory connection, so
+they run where local network sockets are unavailable. Frontend tests rebuild the
+actual Svelte bundle, then exercise it in jsdom. They cover node editing, JSON
+drafts, dependencies, dragging, run status, history, theme persistence, and pure
+graph/theme rules without requiring a browser or local socket. Shared-folder
+checks use separate temporary directories and analyst sandboxes, including
+conflicting saves and real execution after the source template/SQL change.
+Windows UNC paths, SMB locking, and share permissions still need verification
+on the target Windows machines; these checks run on Linux.

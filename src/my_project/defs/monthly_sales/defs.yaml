@@ -1,0 +1,64 @@
+# One report identity, named steps, and one DuckDB database per month.
+type: my_project.components.report.ReportComponent
+attributes:
+  report_id: monthly_sales
+  # Local default: resources/<report_id>. Set a complete report folder to override.
+  storage_path: null
+  sources:
+    sales_pack:
+      path: source.xlsx
+  steps:
+    raw:
+      type: excel_table
+      source: sales_pack
+      sheet: Sales
+      columns: [transaction_id, transaction_date, region, product, quantity, unit_price, status]
+      target_table: inputs.sales
+      # Optional overrides: Polars infers every other column across the complete table.
+      # Omit column_types entirely to infer all columns, including unit_price.
+      column_types:
+        unit_price: DECIMAL(18,2)
+
+    products:
+      type: excel_table
+      source: sales_pack
+      sheet: Sales
+      columns: [sku, product_name, list_price]
+      target_table: inputs.products
+      column_types:
+        list_price: DECIMAL(18,2)
+
+    targets:
+      type: excel_table
+      source: sales_pack
+      sheet: Sales
+      columns: [sales_region, monthly_target, owner]
+      target_table: inputs.targets
+      column_types:
+        monthly_target: DECIMAL(18,2)
+
+    summary:
+      type: dbt_table
+      depends_on: [raw]
+      dbt_model: summary
+
+    report:
+      type: excel_report
+      depends_on: [summary, products, targets]
+      template_path: template.xlsx
+      output_filename: monthly_sales.xlsx
+      table_bindings:
+        regional_sales: SELECT region, sales_amount FROM processed.regional_sales ORDER BY region
+        product_catalog: SELECT sku, product_name, list_price FROM inputs.products ORDER BY product_name
+        regional_targets: |
+          SELECT
+            targets.sales_region AS region,
+            targets.owner,
+            targets.monthly_target AS target_amount,
+            COALESCE(sales.sales_amount, 0) AS actual_sales,
+            COALESCE(sales.sales_amount, 0) - targets.monthly_target AS variance
+          FROM inputs.targets AS targets
+          LEFT JOIN processed.regional_sales AS sales ON sales.region = targets.sales_region
+          ORDER BY targets.sales_region
+      scalar_bindings:
+        total_sales: SELECT COALESCE(SUM(sales_amount), 0) FROM processed.regional_sales

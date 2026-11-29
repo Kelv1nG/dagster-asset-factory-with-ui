@@ -1,0 +1,2 @@
+# Generated bundles can contain significant whitespace inside template literals.
+src/my_project/ui_static/assets/* -whitespace linguist-generated=true

@@ -1,0 +1,9 @@
+# Start dg dev with DAGSTER_HOME pointing to this directory.
+telemetry:
+  enabled: false
+
+run_coordinator:
+  module: dagster.core.run_coordinator
+  class: QueuedRunCoordinator
+  config:
+    max_concurrent_runs: 1

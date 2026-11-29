@@ -1,0 +1,185 @@
+# Monthly sales report demo
+
+## Local analyst UI prototype
+
+For the packaged Windows app, use **Open Workbench.cmd** from the deployment
+share, then the local desktop shortcut. The package includes Python and its
+dependencies. See [Windows packaging](docs/PACKAGING.md) for build, publication,
+and native acceptance instructions; Windows acceptance is still pending.
+
+For source development:
+
+Run `uv run python -m my_project.ui --workspace ./analyst-sandbox` to open the
+custom report editor. On Windows, double-click `launch-ui.bat` after installing
+the project dependencies. The prototype copies the demo into your own sandbox,
+supports editable nodes and dependencies, and runs real reports with progress,
+asset outputs, and persistent history. The Svelte UI includes dark and light
+themes; its built assets are included, so analysts do not need npm. See the
+[UI guide](docs/UI.md) for launch and frontend development instructions.
+
+Use **Report folders** in the sidebar to select a shared network folder for
+configurations and templates. Local copies remain available, and each analyst's
+run data stays in their own sandbox.
+
+One report folder contains its Dagster configuration, SQL model, source workbook,
+and Excel template. A single report component fetches one shared workbook copy,
+then owns three input steps plus transformation and rendering:
+
+```text
+monthly_sales/sources/sales_pack
+  ├── monthly_sales/raw → monthly_sales/summary → monthly_sales/report
+  ├── monthly_sales/products ───────────────────→ monthly_sales/report
+  └── monthly_sales/targets ────────────────────→ monthly_sales/report
+```
+
+## The complete report folder
+
+```text
+src/my_project/defs/monthly_sales/
+├── defs.yaml
+├── source.xlsx
+├── template.xlsx
+├── README.md
+├── build_template.py           # Optional developer helper
+├── build_source.py             # Regenerate three scattered source tables
+└── dbt/
+    ├── dbt_project.yml         # Minimal dbt setup
+    ├── profiles.yml           # Runtime DuckDB path and schema
+    └── models/
+        └── summary.sql        # The report's transformation
+```
+
+Start with the [report guide](src/my_project/defs/monthly_sales/README.md),
+[configuration](src/my_project/defs/monthly_sales/defs.yaml), or
+[SQL model](src/my_project/defs/monthly_sales/dbt/models/summary.sql).
+There is no schema.yml, dbt source declaration, extra model, or dbt data-test file
+in this minimal example.
+
+Relative input, template, and dbt project paths resolve against the folder
+containing `defs.yaml`. Absolute workbook paths and mounted network-share paths
+remain supported. Copying the folder keeps its report files together; change only
+the copy's `report_id` to register an additional report. Local dependencies such
+as `depends_on: [raw]` stay the same. Moving or renaming the folder preserves the
+report's identity.
+
+## Report configuration
+
+`defs.yaml` declares `type: my_project.components.report.ReportComponent`. Its
+attributes contain one stable `report_id`, named `sources`, and a `steps` mapping.
+The demo's three inputs use `source: sales_pack` and share one saved workbook.
+`storage_path: null` uses the local default `resources/<report_id>`; an explicit
+path selects a complete report storage folder. Step names become
+asset names; each step declares its processing `type` and settings. `depends_on`
+lists local step names and defaults to an empty list. For example, summary's
+`depends_on: [raw]` produces the dependency
+`monthly_sales/raw → monthly_sales/summary` automatically.
+
+See the [report configuration contract](docs/REPORTS.md) for the complete shape,
+validation rules, and migration from separate component instances.
+
+## Run the demo
+
+Use Python 3.12 and uv. Keep the sibling `excel-data-reader` and
+`excel-template-writer` repositories under `../related-repositories/`.
+
+From the project root in Bash:
+
+```bash
+uv sync --locked
+export DAGSTER_HOME="$PWD/sandbox"
+uv run dg launch --assets '*' --partition 2026-10-01
+```
+
+In PowerShell, set the environment variable with:
+
+```powershell
+$env:DAGSTER_HOME = Join-Path $PWD "sandbox"
+uv run dg launch --assets '*' --partition 2026-10-01
+```
+
+This runs the complete demo locally: fetch the source, extract its three tables,
+run dbt, and write `resources/monthly_sales/reports/2026-10/monthly_sales.xlsx`.
+October totals **1400**; rerun with partition **2026-11-01** for November's **200**.
+
+For the UI, run `uv run dg dev`, open http://localhost:3000, and select all six
+monthly_sales assets for a complete run. Selecting only table/report assets reuses
+the saved source copy; select the source asset as well to refresh it.
+
+Change `dbt/models/summary.sql` inside the report folder and rerun summary/report.
+For example, removing the completed-status filter increases October's total to
+1500. The YAML references `dbt_model: summary`; the transformation SQL stays in its
+own file. Reload Dagster definitions after changing YAML configuration.
+
+## Configuration responsibilities
+
+- **Source:** `sources.sales_pack.path` points to the original workbook. A fetch
+  asset copies it once into the report's `sources/<month>` folder before extraction.
+- **Input:** three blocks on the saved copy's Sales sheet, selected by `columns` rather than
+  fixed ranges or table names. Transactions occupy B5:H15, product prices K3:M6,
+  and regional targets C21:E25. Each ingestion step uses different headers and
+  writes its own DuckDB table and inspection workbook. `column_types` optionally
+  constrains money values; other selected columns are inferred.
+- **Transformation:** `dbt_model: summary` selects `dbt/models/summary.sql` inside the
+  report folder. The minimal dbt setup materializes it as `processed.regional_sales`.
+- **Rendering:** `regional_sales`, `product_catalog`, and `regional_targets`
+  supply three worksheets in `template.xlsx`, with `total_sales` as the sales
+  total. Targets are compared with actual sales, including regions with none.
+  `report_name` and `partition` are built-in template values.
+
+See [ingestion rules](docs/INGESTION.md) for empty/null columns, supported overrides,
+and conversion failures, and [minimal dbt integration](docs/DBT.md) for execution details.
+
+## Generated files
+
+Published workbooks stay outside the reusable configuration folder:
+
+```text
+resources/monthly_sales/
+├── sources/2026-10/sales_pack.xlsx
+├── inputs/2026-10/
+│   ├── raw.xlsx
+│   ├── products.xlsx
+│   └── targets.xlsx
+├── processed/2026-10/summary.xlsx
+└── reports/2026-10/monthly_sales.xlsx
+
+workspaces/monthly_sales/2026-10/
+├── data.duckdb
+└── dbt/<invocation>/           # dbt manifest, run results, and logs
+```
+
+DuckDB stores `inputs.sales`, `inputs.products`, `inputs.targets`, and
+`processed.regional_sales`. The summary uses transaction prices; the report also
+lists the product catalog and compares sales against all regional targets. Excel copies allow
+inspection; downstream processing reads the database. `REPORT_STORAGE_ROOT`
+optionally changes the default `resources` root; a configured `storage_path`
+overrides that default. Relative storage paths use the project root, while original
+source paths use the report configuration folder. `REPORT_WORKSPACE_ROOT` changes
+the local database/dbt root. `DAGSTER_HOME` separately stores run history. All
+default generated locations are ignored by version control.
+
+Reruns replace stage results rather than appending duplicates. Failed dbt SQL
+leaves the previous destination and inspection export intact. A failed render
+preserves the authored template and previously published report. Export and database
+publication are separate operations: an export error after a successful commit
+fails the asset and requires a rerun. Source snapshots keep the latest successful
+fetch per month, including data rejected by a later extraction. A full rerun
+refreshes that snapshot; extracting from it alone does not reopen the original.
+Large inspection exports need performance work.
+
+The sandbox queues one run at a time, and every database connection closes before
+the next process uses the file. Keep working databases on local disk.
+
+## Verify and develop
+
+```bash
+uv run python -m unittest discover -s tests -v
+DAGSTER_HOME="$PWD/sandbox" uv run dg check defs
+uv run ruff check src tests
+uv run ruff format --check src tests
+uv run ty check src tests
+```
+
+Tests use the real reader, Polars, dbt CLI, DuckDB, and renderer. They cover
+monthly isolation, reruns, failures, copied report bundles, and reopened output.
+See [development guidance](docs/DEVELOPMENT.md) for the documentation-first workflow.

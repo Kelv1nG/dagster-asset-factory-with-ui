@@ -1,0 +1,173 @@
+# Report configuration contract
+
+Each report folder contains one `defs.yaml` using `ReportComponent`. The report
+owns its stable identity; its steps contain processing settings and local
+dependencies. The same shape lets a future UI supply report identity once.
+
+```yaml
+type: my_project.components.report.ReportComponent
+attributes:
+  report_id: monthly_sales
+  storage_path: null
+  sources:
+    sales_pack:
+      path: source.xlsx
+  steps:
+    raw:
+      type: excel_table
+      source: sales_pack
+      sheet: Sales
+      columns: [transaction_id, transaction_date, region, product, quantity, unit_price, status]
+      target_table: inputs.sales
+      column_types:
+        unit_price: DECIMAL(18,2)
+
+    summary:
+      type: dbt_table
+      depends_on: [raw]
+      dbt_model: summary
+
+    report:
+      type: excel_report
+      depends_on: [summary, products, targets]
+      template_path: template.xlsx
+      output_filename: monthly_sales.xlsx
+      table_bindings:
+        regional_sales: SELECT region, sales_amount FROM processed.regional_sales ORDER BY region
+        product_catalog: SELECT sku, product_name, list_price FROM inputs.products ORDER BY product_name
+        regional_targets: |
+          SELECT targets.sales_region AS region, targets.owner,
+                 targets.monthly_target AS target_amount,
+                 COALESCE(sales.sales_amount, 0) AS actual_sales,
+                 COALESCE(sales.sales_amount, 0) - targets.monthly_target AS variance
+          FROM inputs.targets AS targets
+          LEFT JOIN processed.regional_sales AS sales ON sales.region = targets.sales_region
+          ORDER BY targets.sales_region
+      scalar_bindings:
+        total_sales: SELECT COALESCE(SUM(sales_amount), 0) FROM processed.regional_sales
+    products:
+      type: excel_table
+      source: sales_pack
+      sheet: Sales
+      columns: [sku, product_name, list_price]
+      target_table: inputs.products
+      column_types:
+        list_price: DECIMAL(18,2)
+    targets:
+      type: excel_table
+      source: sales_pack
+      sheet: Sales
+      columns: [sales_region, monthly_target, owner]
+      target_table: inputs.targets
+      column_types:
+        monthly_target: DECIMAL(18,2)
+```
+
+## Identity and execution context
+
+`report_id` is an identifier for asset keys, asset grouping, and workspace paths.
+Step keys (`raw`, `summary`, and `report` here) provide the asset names. The
+resulting asset keys remain `monthly_sales/raw`, `monthly_sales/summary`, and
+`monthly_sales/report`. All steps use the shared monthly partition definition and
+the same `workspaces/<report_id>/<month>/data.duckdb` database. Named sources add fetch
+assets such as `monthly_sales/sources/sales_pack` in the same group and partitions.
+
+Report and step identifiers must match `[A-Za-z_][A-Za-z0-9_]*`. A report must have
+at least one step. Repeated step or source names in `defs.yaml` fail with the duplicate name
+and source location rather than silently overwriting a step. Moving or renaming
+the report folder leaves its identity
+unchanged. To register a copied report alongside the original, change its
+`report_id`; its local dependency references can remain unchanged. Registering
+two reports with the same ID and overlapping step names creates duplicate assets.
+
+Original source, template, and dbt project paths resolve relative to the folder
+containing `defs.yaml`; absolute paths also work. `REPORT_WORKSPACE_ROOT` controls
+the local working database and dbt files independently of published report storage.
+
+## Sources and published storage
+
+For Python utilities that derive a source's business date from a report date,
+see [Report dates and business days](DATES.md). The calendar defaults to weekdays
+and accepts supplied holidays. Path substitutions are not part of this contract
+yet.
+
+`sources` maps a source name to its original workbook `path`. An `excel_table` step
+uses `source: <name>` to read its fetched copy; its source asset dependency is added
+automatically. The original is copied atomically before extraction, and the three
+demo tables share one `sales_pack.xlsx` snapshot. Unknown source references and
+invalid identifiers fail at load time.
+
+`storage_path` is an optional complete report folder. Relative values resolve from
+the project root; absolute paths also work. Null/omitted uses local
+`resources/<report_id>`, or `<REPORT_STORAGE_ROOT>/<report_id>` if that environment
+variable is set. An explicit storage_path takes precedence. Default environment
+paths are resolved at execution time. Copying a report with storage_path null only
+requires changing its report_id to select a separate destination automatically.
+When copying a report with an explicit storage_path, choose a distinct destination
+for the copy as well.
+
+The report storage folder contains `sources/<YYYY-MM>`, `inputs/<YYYY-MM>`,
+`processed/<YYYY-MM>`, and `reports/<YYYY-MM>`. The source folder holds unchanged
+workbook copies; inputs holds extracted inspection workbooks; processed holds dbt
+inspection exports; reports holds finished workbooks. Database/dbt runtime files
+remain in the local workspace. Path validation keeps published files inside the
+configured report folder.
+Generated stage/month directories cannot be redirected through symbolic links.
+Before publishing, each report asset checks that generated workbook destinations
+are distinct and do not overlap original sources or authored templates. Source
+and step names must also be unique ignoring case so configurations remain safe to
+copy between Linux and Windows.
+
+A full materialization includes source fetch assets and refreshes their snapshots.
+Selecting only table/report assets reuses the saved source, even if the original
+is unavailable. A missing snapshot fails with a request to fetch the source first.
+The demo retains the latest complete source per month, with no per-run archive.
+Failed copying preserves the last complete snapshot. Source and destination must
+be different paths, and the original workbook is never changed by fetching.
+
+Existing direct `source_path` ingestion remains available, with a per-step source
+copy stored separately from extracted inputs. Exactly one of source/source_path
+must be configured; its generated snapshot name must not collide with a named source.
+
+The template's built-in `report_name` receives the report ID, preserving the
+existing template API. The built-in `partition` and SQL `$partition_start` /
+`$partition_end` parameters retain their existing meanings.
+
+## Step types and dependencies
+
+- `excel_table`: select a table by its `columns` headers or native `table_name`,
+  apply optional column type overrides, and publish
+  an inspection export. See [ingestion](INGESTION.md).
+- `dbt_table`: one selected dbt model and its inspection export. `project_dir`
+  defaults to `dbt`. See [dbt integration](DBT.md).
+- `excel_report`: read-only table/scalar queries bound to an authored workbook.
+
+`depends_on` is a list of local step names and defaults to `[]`. Multiple
+dependencies support branches and joins, for example `depends_on: [raw, rates]`.
+Step declaration order does not control execution; forward references work.
+Dependencies may refer only to steps in the containing report. Unknown names,
+report-prefixed names, self-dependencies, and cycles fail while loading definitions,
+before workbooks are read or dbt runs. Unknown step types, missing required
+processing settings, and extra configuration fields also fail validation.
+
+Step settings retain Dagster's template resolution, including `env()` values and
+expressions returning complete lists or dictionaries. The step `type` is a required
+literal tag; choose one of the three supported types when authoring the YAML.
+
+Dependencies control execution order. SQL and query bindings still explicitly
+name the database tables they read; dependencies do not infer those table names.
+
+## Migrating standalone component configuration
+
+Replace the old multi-document YAML with one report component. Move the shared
+`report_name` value to `attributes.report_id`, use each former `asset_name` as a
+key under `attributes.steps`, and replace the fully qualified component type with
+the short step `type`. Change `upstream_asset_keys: [monthly_sales/raw]` to
+`depends_on: [raw]`, then remove all per-step identity fields. Keep processing
+settings such as workbook paths, queries, table names, and dbt model names.
+
+Standalone `ExcelTableComponent`, `DbtTableComponent`, and `ExcelReportComponent`
+YAML declarations are replaced by this format. Python processing models are now
+`ExcelTableStep`, `DbtTableStep`, and `ExcelReportStep`; direct calls use
+`step.run(workspace, asset_name, base_path=report_folder)`. Normal Dagster execution
+receives this context from `ReportComponent` automatically.

@@ -1,0 +1,42 @@
+[project]
+name = "my_project"
+requires-python = ">=3.12,<3.13"
+version = "0.1.0"
+dependencies = [
+    "dagster==1.13.30",
+    "dagster-dbt==0.29.30",
+    "dbt-duckdb>=1.9,<2",
+    "duckdb==1.5.5",
+    "excel-data-reader",
+    "excel-template-writer",
+    "openpyxl==3.1.5",
+    "polars==1.43.2",
+]
+
+[dependency-groups]
+dev = [
+    "dagster-dg-cli",
+    "dagster-webserver",
+    "ruff==0.16.3",
+    "ty==0.0.72",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+force-include = { "pyproject.toml" = "pyproject.toml", "packaging/launcher" = "my_project/bootstrap" }
+
+[tool.dg]
+directory_type = "project"
+
+[tool.dg.project]
+root_module = "my_project"
+registry_modules = [
+    "my_project.components.*",
+]
+
+[tool.uv.sources]
+excel-data-reader = { path = "../related-repositories/excel-data-reader" }
+excel-template-writer = { path = "../related-repositories/excel-template-writer" }

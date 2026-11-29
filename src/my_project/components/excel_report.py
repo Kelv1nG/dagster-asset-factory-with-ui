@@ -1,0 +1,114 @@
+"""Render an authored workbook from this report partition's DuckDB results."""
+
+from pathlib import Path
+from typing import Literal
+
+import dagster as dg
+import duckdb
+from excel_template_writer.xlsx import render_workbook
+from pydantic import Field
+
+from my_project.inspection_exports import atomic_output
+from my_project.report_workspace import (
+    PROJECT_ROOT,
+    ReportWorkspace,
+    identifier,
+    project_path,
+)
+from my_project.sql_queries import select_query
+
+
+class ExcelReportStep(dg.Model, dg.Resolvable):
+    """Render an authored Excel template using the report month's query results.
+
+    Attributes:
+        type: Selects Excel template rendering within a report's steps.
+        depends_on: Local names of steps that must finish before rendering.
+        template_path: Template path, relative to the configuration folder or absolute.
+        output_filename: Plain .xlsx filename inside the workspace's reports folder.
+        table_bindings: Template context names mapped to SELECT queries returning rows.
+        scalar_bindings: Context names mapped to SELECTs returning one row and column.
+
+    The template also receives report_name and partition (YYYY-MM). Queries can
+    bind $partition_start and $partition_end for the inclusive/exclusive month bounds.
+    """
+
+    type: Literal["excel_report"] = "excel_report"
+    depends_on: list[str] = Field(default_factory=list)
+    template_path: str
+    output_filename: str
+    table_bindings: dict[str, str]
+    scalar_bindings: dict[str, str]
+
+    def run(
+        self,
+        workspace: ReportWorkspace,
+        asset_name: str,
+        base_path: Path = PROJECT_ROOT,
+    ) -> dict[str, str | int]:
+        """Resolve read-only bindings and publish a complete rendered report.
+
+        Args:
+            workspace: The selected report/month's database and output directories.
+            asset_name: Step name supplied by the containing report.
+            base_path: Report configuration folder for resolving the template path.
+
+        Returns:
+            Dagster metadata with database, template, and rendered report paths,
+            plus the renderer's diagnostic count.
+        """
+        workspace.create()
+        identifier(asset_name)
+        template = project_path(self.template_path, base_path)
+        output = workspace.report_path(self.output_filename)
+        if template == output.resolve():
+            raise ValueError("The report output must be different from its template")
+        if not template.is_file():
+            raise FileNotFoundError(f"Report template does not exist: {template}")
+        if not workspace.database_path.is_file():
+            raise FileNotFoundError(
+                f"Run upstream assets first: {workspace.database_path}"
+            )
+        # Both binding groups share one context and must preserve the built-in values.
+        reserved = {"report_name", "partition"}
+        names = list(self.table_bindings) + list(self.scalar_bindings)
+        if len(set(names)) != len(names) or reserved.intersection(names):
+            raise ValueError(
+                "Template binding names must be unique and cannot replace report_name or partition"
+            )
+        context = {
+            "report_name": workspace.report_name,
+            "partition": workspace.partition_start.strftime("%Y-%m"),
+        }
+        with duckdb.connect(str(workspace.database_path), read_only=True) as connection:
+            for name, sql in self.table_bindings.items():
+                identifier(name)
+                query, parameters = select_query(connection, sql, workspace)
+                result = connection.execute(query, parameters)
+                columns = [column[0] for column in result.description]
+                if len(set(columns)) != len(columns):
+                    raise ValueError(
+                        f"Table binding {name!r} has duplicate column names"
+                    )
+                context[name] = [
+                    dict(zip(columns, row, strict=True)) for row in result.fetchall()
+                ]
+            for name, sql in self.scalar_bindings.items():
+                identifier(name)
+                query, parameters = select_query(connection, sql, workspace)
+                result = connection.execute(query, parameters)
+                rows = result.fetchall()
+                if len(result.description) != 1 or len(rows) != 1:
+                    raise ValueError(
+                        f"Scalar binding {name!r} must return exactly one row and one column"
+                    )
+                context[name] = rows[0][0]
+        # Publish only after a complete render, preserving the last report on failure.
+        with atomic_output(output) as temporary:
+            result = render_workbook(template, temporary, context)
+        return {
+            "database_path": str(workspace.database_path),
+            "report_path": str(output),
+            "template_path": str(template),
+            "diagnostic_count": len(result.diagnostics),
+        }

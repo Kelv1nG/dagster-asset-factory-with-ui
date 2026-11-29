@@ -1,0 +1,318 @@
+import { api, outputsUrl, reportUrl } from './api.js';
+import { connect, disconnect, nodesFor, edgesFor, removeNode } from './graph.mjs';
+import { FIELD_LABELS, parseSetting } from './settings.js';
+
+export function createWorkbench() {
+  const model = $state({
+    workspace: null,
+    reportId: 'monthly_sales',
+    reportLocation: 'local',
+    reportPath: '',
+    revision: null,
+    conflict: false,
+    foldersOpen: false,
+    config: null,
+    sql: {},
+    layout: {},
+    selected: null,
+    month: '2026-10',
+    view: 'workflow',
+    dirty: false,
+    working: false,
+    polling: false,
+    runs: [],
+    outputs: [],
+    selectedRun: null,
+    historyOutputs: [],
+    invalidValues: {},
+    notice: '',
+    noticeKind: 'error',
+    toast: '',
+    dialog: null,
+    activityOpen: true,
+  });
+  let toastTimer;
+  let refreshVersion = 0;
+
+  const currentRun = () => model.runs.find(
+    (run) => run.report_id === model.reportId && run.month === model.month
+      && (run.report_location || 'local') === model.reportLocation,
+  );
+  const activeRun = () => model.runs.find(
+    (run) => ['QUEUED', 'RUNNING'].includes(run.status),
+  );
+
+  function notify(message = '', kind = 'error') {
+    model.notice = message;
+    model.noticeKind = kind;
+  }
+
+  function toast(message) {
+    clearTimeout(toastTimer);
+    model.toast = message;
+    toastTimer = setTimeout(() => { model.toast = ''; }, 3500);
+  }
+
+  function changed() {
+    model.dirty = true;
+  }
+
+  async function perform(action) {
+    if (model.working) return;
+    // Pending polls describe the state before this action and must not replace
+    // a newly queued run or a newly selected report when they finish later.
+    refreshVersion += 1;
+    model.working = true;
+    notify();
+    try {
+      await action();
+    } catch (error) {
+      model.conflict = error.status === 409;
+      notify(error.message);
+    } finally {
+      model.working = false;
+    }
+  }
+
+  async function refreshRuns() {
+    const version = ++refreshVersion;
+    const { reportId, month, reportLocation } = model;
+    const [runs, outputs] = await Promise.all([
+      api('/api/runs'),
+      api(outputsUrl(reportId, month, reportLocation)),
+    ]);
+    if (version !== refreshVersion || reportId !== model.reportId || month !== model.month
+      || reportLocation !== model.reportLocation) return;
+    model.runs = runs;
+    model.outputs = outputs;
+  }
+
+  async function loadReport(reportId, location = 'local') {
+    const [report, workspace] = await Promise.all([
+      api(reportUrl(reportId, location)),
+      api('/api/workspace'),
+    ]);
+    model.reportId = reportId;
+    model.reportLocation = report.location || location;
+    model.reportPath = report.path || '';
+    model.revision = report.revision;
+    model.conflict = false;
+    model.workspace = workspace;
+    model.config = report.configuration;
+    model.sql = report.sql;
+    model.layout = report.layout;
+    model.selected = report.configuration.steps.raw ? 'raw' : Object.keys(report.configuration.steps)[0];
+    model.selectedRun = null;
+    model.invalidValues = {};
+    model.dirty = false;
+    await refreshRuns();
+    if (workspace.warnings?.length) notify(workspace.warnings.join('\n'));
+  }
+
+  function draft() {
+    if (Object.keys(model.invalidValues).length) {
+      throw new Error('Correct the highlighted JSON settings before saving.');
+    }
+    if (!Object.keys(model.config.steps).length) {
+      throw new Error('Add at least one processing step before saving.');
+    }
+    return {
+      configuration: model.config,
+      layout: model.layout,
+      sql: model.sql,
+      revision: model.revision,
+    };
+  }
+
+  async function saveReport() {
+    const saved = await api(reportUrl(model.reportId, model.reportLocation), 'PUT', draft());
+    model.revision = saved.revision;
+    model.reportPath = saved.path || model.reportPath;
+    model.conflict = false;
+    model.dirty = false;
+  }
+
+  function updateField(node, key, text) {
+    const draftKey = `${node.id}:${key}`;
+    try {
+      const value = parseSetting(key, text);
+      if (key === 'source' && !value) delete node.settings.source;
+      else node.settings[key] = value;
+      if (key === 'source' && value) delete node.settings.source_path;
+      delete model.invalidValues[draftKey];
+      notify();
+    } catch (error) {
+      model.invalidValues[draftKey] = text;
+      notify(`Check ${FIELD_LABELS[key]}: ${error.message}`);
+    }
+    changed();
+  }
+
+  function changeConnection(source, target, enabled = true) {
+    try {
+      if (enabled) connect(model.config, source, target);
+      else disconnect(model.config, source, target);
+      notify();
+      changed();
+      return true;
+    } catch (error) {
+      notify(error.message);
+      return false;
+    }
+  }
+
+  function addNode(name, type) {
+    const config = model.config;
+    if (type === 'source') {
+      config.sources ||= {};
+      config.sources[name] = { path: 'source.xlsx' };
+      model.selected = `source:${name}`;
+    } else {
+      const settings = {
+        excel_table: {
+          source: Object.keys(config.sources || {})[0] || '',
+          sheet: 'Sales', columns: [], target_table: `inputs.${name}`,
+        },
+        dbt_table: { depends_on: [], dbt_model: name },
+        excel_report: {
+          depends_on: [], template_path: 'template.xlsx', output_filename: `${name}.xlsx`,
+          table_bindings: {}, scalar_bindings: {},
+        },
+      }[type];
+      config.steps[name] = { type, ...settings };
+      if (type === 'dbt_table') model.sql[name] = 'select *\nfrom inputs.sales\n';
+      model.selected = name;
+    }
+    model.layout = {};
+    changed();
+  }
+
+  return {
+    state: model,
+    notify,
+    changed,
+    updateField,
+    changeConnection,
+    get nodes() { return model.config ? nodesFor(model.config) : []; },
+    get edges() { return model.config ? edgesFor(model.config) : []; },
+    get currentRun() { return currentRun(); },
+    get activeRun() { return activeRun(); },
+    get busy() { return model.working || Boolean(activeRun()); },
+    get displayRun() {
+      return model.runs.find((run) => run.id === model.selectedRun) || currentRun();
+    },
+    get activityFiles() {
+      const run = this.displayRun;
+      return run?.report_id === model.reportId && run?.month === model.month
+        && (run?.report_location || 'local') === model.reportLocation
+        ? model.outputs : model.historyOutputs;
+    },
+    async init() {
+      await perform(async () => {
+        const workspace = await api('/api/workspace');
+        const first = workspace.reports[0];
+        await loadReport(first?.id || 'monthly_sales', first?.location || 'local');
+      });
+    },
+    async selectReport(reportId, location = 'local') {
+      if (model.working) return;
+      if (model.dirty && !confirm('Discard your unsaved changes and switch reports?')) return;
+      await perform(() => loadReport(reportId, location));
+    },
+    reload() {
+      if (model.dirty && !confirm('Discard your unsaved changes and reload this report?')) return;
+      return perform(() => loadReport(model.reportId, model.reportLocation));
+    },
+    configureFolders(settings) {
+      if (model.dirty && !confirm('Discard unsaved changes and switch report folders?')) return;
+      return perform(async () => {
+        await api('/api/settings', 'PUT', settings);
+        const workspace = await api('/api/workspace');
+        const first = workspace.reports[0];
+        await loadReport(first?.id || 'monthly_sales', first?.location || 'local');
+        model.foldersOpen = false;
+        toast('Report folder settings saved. Your sandbox stays local.');
+      });
+    },
+    copyReport(location) {
+      const target = location || (model.reportLocation === 'shared' ? 'local'
+        : model.workspace?.report_settings?.default_location || 'local');
+      const sameNameExists = model.workspace?.reports.some(
+        (report) => report.id === model.reportId && (report.location || 'local') === target,
+      );
+      model.dialog = {
+        action: 'copy', location: target,
+        initialName: sameNameExists ? `${model.reportId}_${target === 'local' && model.reportLocation === 'shared' ? 'local' : 'copy'}` : model.reportId,
+      };
+    },
+    async selectMonth(month) {
+      if (!month || model.working) return;
+      model.month = month;
+      model.selectedRun = null;
+      try { await refreshRuns(); } catch (error) { notify(error.message); }
+    },
+    save() {
+      return perform(async () => {
+        await saveReport();
+        toast(`Report saved to ${model.reportLocation === 'shared' ? 'the shared folder' : 'your local folder'}.`);
+      });
+    },
+    run() {
+      const { reportId, month, reportLocation } = model;
+      return perform(async () => {
+        if (model.dirty) await saveReport();
+        const run = await api('/api/runs', 'POST', {
+          report_id: reportId, month, location: reportLocation, revision: model.revision,
+        });
+        model.runs.unshift({ ...run, nodes: {}, logs: [] });
+        model.selectedRun = run.id;
+        model.activityOpen = true;
+        toast('Report started. Follow its progress below.');
+      });
+    },
+    async selectRun(run) {
+      model.selectedRun = run.id;
+      model.activityOpen = true;
+      model.historyOutputs = [];
+      try {
+        const files = await api(outputsUrl(run.report_id, run.month, run.report_location || 'local'));
+        if (model.selectedRun === run.id) model.historyOutputs = files;
+      } catch (error) { notify(error.message); }
+    },
+    submitName(name, location = 'local') {
+      const { action, type } = model.dialog;
+      model.dialog = null;
+      if (action === 'add') {
+        addNode(name, type);
+        return;
+      }
+      return perform(async () => {
+        await api('/api/reports', 'POST', {
+          report_id: name, copy_from: model.reportId,
+          copy_from_location: model.reportLocation, location, draft: draft(),
+        });
+        await loadReport(name, location);
+        toast('Created an independent report copy.');
+      });
+    },
+    remove(node) {
+      if (!confirm(`Remove ${node.name} and its connections?`)) return;
+      removeNode(model.config, node.id);
+      delete model.sql[node.id];
+      delete model.layout[node.id];
+      for (const key of Object.keys(model.invalidValues)) {
+        if (key.startsWith(node.id + ':')) delete model.invalidValues[key];
+      }
+      model.selected = null;
+      changed();
+    },
+    async poll() {
+      if (!model.config || model.polling || model.working) return;
+      model.polling = true;
+      try { await refreshRuns(); }
+      catch (error) { notify(`Connection to the local app was lost: ${error.message}`); }
+      finally { model.polling = false; }
+    },
+    destroy() { clearTimeout(toastTimer); },
+  };
+}

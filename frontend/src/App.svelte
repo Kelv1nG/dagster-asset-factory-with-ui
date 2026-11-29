@@ -1,0 +1,486 @@
+<script>
+  import { onMount } from 'svelte';
+  import Sidebar from './components/Sidebar.svelte';
+  import Icon from './components/Icon.svelte';
+  import StatusBadge from './components/StatusBadge.svelte';
+  import WorkflowCanvas from './components/WorkflowCanvas.svelte';
+  import NodeSettings from './components/NodeSettings.svelte';
+  import AssetsView from './components/AssetsView.svelte';
+  import RunHistory from './components/RunHistory.svelte';
+  import RunActivity from './components/RunActivity.svelte';
+  import NameDialog from './components/NameDialog.svelte';
+  import WorkspacePanels from './components/WorkspacePanels.svelte';
+  import ReportFolders from './components/ReportFolders.svelte';
+  import { createWorkbench } from './lib/workbench.svelte.js';
+  import { loadTheme, setTheme, toggleTheme } from './lib/theme.js';
+  import { title } from './lib/api.js';
+
+  const workbench = createWorkbench();
+  const model = workbench.state;
+  let theme = $state(loadTheme());
+  const selectedNode = $derived(workbench.nodes.find((node) => node.id === model.selected));
+  const latest = $derived(workbench.currentRun);
+
+  onMount(() => {
+    setTheme(theme);
+    workbench.init();
+    const polling = setInterval(() => workbench.poll(), 2000);
+    return () => {
+      clearInterval(polling);
+      workbench.destroy();
+    };
+  });
+
+  function changeTheme() {
+    theme = toggleTheme(theme);
+    setTheme(theme);
+  }
+
+  function duplicate() {
+    workbench.copyReport();
+  }
+
+  function moveNode(id, position) {
+    model.layout[id] = position;
+    workbench.changed();
+  }
+
+  function updateSql(id, text) {
+    model.sql[id] = text;
+    workbench.changed();
+  }
+
+  function beforeUnload(event) {
+    if (model.dirty) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+  }
+</script>
+
+<svelte:head><title>{title(model.reportId)} · Report Workbench</title></svelte:head>
+<svelte:window onbeforeunload={beforeUnload} />
+
+<Sidebar
+  workspace={model.workspace}
+  reportId={model.reportId}
+  reportLocation={model.reportLocation}
+  view={model.view}
+  busy={!model.config || workbench.busy}
+  working={model.working}
+  {theme}
+  onreport={workbench.selectReport}
+  onview={(view) => { model.view = view; }}
+  onduplicate={duplicate}
+  ontheme={changeTheme}
+  onfolders={() => { workbench.notify(); model.foldersOpen = true; }}
+/>
+
+<main>
+  <header class="topbar">
+    <div><Icon name="folder" size={16} /><span>Workspace</span><span class="divider">/</span><strong>Reports</strong></div>
+    <span id="build-id" class="prototype-tag" title="Application build">Build {model.workspace?.build_id || 'development'}</span>
+  </header>
+
+  <section class="page-heading" aria-label="Report controls">
+    <div>
+      <p class="eyebrow">REPORT WORKFLOW</p>
+      <div class="report-title-row">
+        <h1 id="report-title">{title(model.reportId)}</h1>
+        <span id="report-location" class="count-tag" title={model.reportPath}>{title(model.reportLocation)} report</span>
+      </div>
+      <p class="description">From source workbook to finished report, one step at a time.</p>
+    </div>
+    <div class="heading-actions">
+      <button id="duplicate" class="button secondary" disabled={!model.config || workbench.busy} onclick={duplicate}>
+        <Icon name="copy" size={16} />{model.reportLocation === 'shared' ? 'Save local copy' : 'Save a copy'}
+      </button>
+      <button id="save" class="button secondary" disabled={!model.config || workbench.busy} onclick={workbench.save}>
+        <Icon name="save" size={16} />{model.working ? 'Working…' : `Save ${model.reportLocation} report`}
+      </button>
+      <button id="run" class="button primary" disabled={!model.config || workbench.busy} onclick={workbench.run}>
+        <Icon name="play" size={16} />{workbench.activeRun ? 'Running…' : 'Run report'}
+      </button>
+    </div>
+  </section>
+
+  <div class="view-bar">
+    <div class="tabs" role="tablist" aria-label="Report views">
+      {#each [['workflow', 'Workflow', 'workflow'], ['assets', 'Assets', 'layers'], ['runs', 'Runs', 'history']] as [view, label, icon]}
+        <button
+          id={`tab-${view}`}
+          class="tab"
+          class:active={model.view === view}
+          role="tab"
+          aria-selected={model.view === view}
+          onclick={() => { model.view = view; }}
+        >
+          <Icon name={icon} size={16} />{label}
+          {#if view === 'assets'}<span class="count-tag">{workbench.nodes.length}</span>{/if}
+        </button>
+      {/each}
+    </div>
+    <label class="month-picker">
+      <span>Report month</span>
+      <input
+        id="month"
+        type="month"
+        min="2026-10"
+        value={model.month}
+        disabled={model.working}
+        aria-label="Report month"
+        onchange={(event) => workbench.selectMonth(event.currentTarget.value)}
+      />
+    </label>
+  </div>
+
+  {#if model.notice}
+    <div id="notice" class="notice" class:info={model.noticeKind === 'info'} role="status" aria-live="polite">
+      {model.notice}
+      {#if model.conflict}
+        <div class="conflict-actions">
+          <button id="reload-report" class="button small secondary" disabled={workbench.busy} onclick={workbench.reload}>Reload report</button>
+          <button id="save-local-copy" class="button small secondary" disabled={workbench.busy} onclick={() => workbench.copyReport('local')}>Save local copy</button>
+        </div>
+      {/if}
+    </div>
+  {/if}
+
+  <div class="summary-bar">
+    <div>
+      <Icon name="workflow" size={16} />
+      <strong>{workbench.nodes.length}</strong><span>nodes</span>
+      <span class="summary-separator"></span>
+      <strong>{workbench.edges.length}</strong><span>connections</span>
+    </div>
+    <div class="latest-run">
+      {#if latest}
+        <span>Latest run</span><StatusBadge status={latest.status} />
+        {#if latest.duration}<span>· {latest.duration}s</span>{/if}
+      {:else}
+        No runs for this month yet
+      {/if}
+    </div>
+    <span id="draft-state" class="draft-state" class:unsaved={model.dirty}>{model.dirty ? 'Unsaved changes' : 'All changes saved'}</span>
+  </div>
+
+  {#if model.config}
+    <WorkspacePanels showSettings={model.view === 'workflow'} activityOpen={model.activityOpen}>
+      {#snippet editor()}
+        {#if model.view === 'workflow'}
+          <WorkflowCanvas
+            config={model.config}
+            layout={model.layout}
+            selected={model.selected}
+            statuses={latest?.nodes || {}}
+            busy={workbench.busy}
+            onselect={(id) => { model.selected = id; }}
+            onmove={moveNode}
+            onconnect={workbench.changeConnection}
+            ondisconnect={(source, target) => workbench.changeConnection(source, target, false)}
+            onadd={(type) => { model.dialog = { action: 'add', type }; }}
+            onarrange={() => { model.layout = {}; workbench.changed(); }}
+          />
+        {:else if model.view === 'assets'}
+          <AssetsView nodes={workbench.nodes} edges={workbench.edges} outputs={model.outputs} statuses={latest?.nodes || {}} month={model.month} />
+        {:else}
+          <RunHistory runs={model.runs} reportId={model.reportId} location={model.reportLocation} selectedRun={model.selectedRun} onselect={workbench.selectRun} />
+        {/if}
+      {/snippet}
+      {#snippet settings()}
+        <NodeSettings
+          node={selectedNode}
+          config={model.config}
+          sql={model.sql}
+          invalidValues={model.invalidValues}
+          busy={workbench.busy}
+          onfield={workbench.updateField}
+          onsql={updateSql}
+          ondependency={workbench.changeConnection}
+          onremove={workbench.remove}
+        />
+      {/snippet}
+      {#snippet activity()}
+        <RunActivity
+          run={workbench.displayRun}
+          files={workbench.activityFiles}
+          open={model.activityOpen}
+          ontoggle={() => { model.activityOpen = !model.activityOpen; }}
+        />
+      {/snippet}
+    </WorkspacePanels>
+  {:else}
+    <div class="empty-state">
+      <Icon name="folder" size={30} />
+      <strong>{model.working ? 'Opening your workspace…' : 'Workspace unavailable'}</strong>
+      {#if !model.working}<button class="button secondary" onclick={workbench.init}>Try again</button>{/if}
+    </div>
+  {/if}
+
+  <footer class="page-footer"><span>Runs and outputs stay in your local sandbox.</span><span>No schedules · Run when you’re ready</span></footer>
+</main>
+
+{#if model.toast}<div class="toast" role="status" aria-live="polite">{model.toast}</div>{/if}
+{#if model.dialog}
+  <NameDialog
+    request={model.dialog}
+    reportId={model.reportId}
+    existingNames={workbench.nodes.map((node) => node.name)}
+    reportNames={model.workspace?.reports || []}
+    sharedAvailable={Boolean(model.workspace?.report_settings?.shared_reports_path)}
+    onsubmit={workbench.submitName}
+    oncancel={() => { model.dialog = null; }}
+  />
+{/if}
+{#if model.foldersOpen}
+  <ReportFolders
+    settings={model.workspace?.report_settings}
+    busy={model.working}
+    error={model.notice}
+    onsubmit={workbench.configureFolders}
+    oncancel={() => { model.foldersOpen = false; }}
+  />
+{/if}
+
+<style>
+  main {
+    margin-left: var(--sidebar-width);
+    padding: 0 34px 18px;
+    max-width: 2200px;
+  }
+
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 69px;
+    border-bottom: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 12px;
+  }
+
+  .topbar > div {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .topbar strong {
+    color: var(--text);
+    font-weight: 500;
+  }
+
+  .divider {
+    opacity: .5;
+  }
+
+  .prototype-tag {
+    padding: 6px 9px;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    font-size: 10px;
+    letter-spacing: 1.1px;
+  }
+
+  .page-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    padding: 30px 0 28px;
+  }
+
+  .eyebrow {
+    margin: 0 0 10px;
+    color: var(--muted);
+    font-size: 11px;
+    letter-spacing: 1.5px;
+  }
+
+  h1 {
+    margin: 0 0 10px;
+    font-size: 30px;
+    font-weight: 650;
+    letter-spacing: -.8px;
+  }
+
+  .report-title-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+  .report-title-row h1 { margin-bottom: 0; }
+  .conflict-actions { display: flex; gap: 8px; margin-top: 10px; }
+
+  .description {
+    margin: 0;
+    color: var(--muted);
+    font-size: 14px;
+    line-height: 1.6;
+  }
+
+  .heading-actions {
+    display: flex;
+    gap: 9px;
+  }
+
+  .view-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    min-height: 55px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .tabs {
+    display: flex;
+    align-self: stretch;
+    gap: 24px;
+  }
+
+  .tab {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 1px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: none;
+    color: var(--muted);
+    font-size: 14px;
+  }
+
+  .tab.active {
+    color: var(--accent);
+    border-bottom-color: var(--accent);
+  }
+
+  .month-picker {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: var(--muted);
+    font-size: 12px;
+  }
+
+  .month-picker input {
+    width: 165px;
+    padding: 7px 9px;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    background: var(--surface);
+    color: var(--text);
+    font-size: 14px;
+  }
+
+  .summary-bar {
+    display: flex;
+    align-items: center;
+    gap: 22px;
+    padding: 19px 0;
+    color: var(--muted);
+    font-size: 12px;
+  }
+
+  .summary-bar > div {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .summary-bar strong {
+    color: var(--text);
+    font-weight: 550;
+  }
+
+  .summary-separator {
+    height: 13px;
+    width: 1px;
+    background: var(--border);
+    margin: 0 7px;
+  }
+
+  .draft-state {
+    margin-left: auto;
+  }
+
+  .unsaved {
+    color: var(--warning);
+  }
+
+  .page-footer {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 20px 0 5px;
+    color: var(--muted);
+    font-size: 11px;
+  }
+
+  .toast {
+    position: fixed;
+    bottom: 25px;
+    left: calc(50% + var(--sidebar-width) / 2);
+    transform: translateX(-50%);
+    z-index: 30;
+    max-width: 80vw;
+    padding: 13px 20px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    background: var(--surface-raised);
+    color: var(--accent);
+    box-shadow: var(--shadow);
+    font-size: 14px;
+  }
+
+  @media (min-width: 1650px) {
+    main {
+      padding-left: 44px;
+      padding-right: 44px;
+    }
+  }
+
+  @media (max-width: 1200px) {
+    .page-heading {
+      flex-wrap: wrap;
+    }
+    .latest-run {
+      display: none !important;
+    }
+  }
+
+  @media (max-width: 820px) {
+    main {
+      padding: 0 16px 16px;
+    }
+    .month-picker > span {
+      display: none;
+    }
+    .tabs {
+      gap: 15px;
+    }
+    .summary-bar {
+      gap: 10px;
+      font-size: 11px;
+    }
+  }
+
+  @media (max-width: 600px) {
+    .page-heading {
+      padding: 24px 0;
+    }
+    .heading-actions {
+      flex-wrap: wrap;
+    }
+    .month-picker input {
+      width: 142px;
+    }
+    .tab {
+      gap: 5px;
+      font-size: 12px;
+    }
+    .tabs {
+      gap: 10px;
+    }
+    .page-footer span:last-child {
+      display: none;
+    }
+  }
+</style>

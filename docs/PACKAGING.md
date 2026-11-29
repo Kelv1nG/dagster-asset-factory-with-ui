@@ -1,0 +1,188 @@
+# Windows application packaging
+
+The portable builder, Windows launcher/cache, and maintainer release commands are
+implemented. Native Windows and UNC acceptance remain required before analyst
+delivery. The existing source-development launcher remains available.
+
+## Analyst launch and updates
+
+Open `Open Workbench.cmd` from the deployment share once. It caches the bootstrap
+locally and creates a **Report Workbench** desktop shortcut. Later launches use
+that shortcut, read `current.json`, and copy a missing release into a new local
+cache directory before opening the app. Analysts need built-in Windows PowerShell
+5.1 allowed by their organization and their normal browser. Python, uv, npm,
+Node.js, and the source repositories are bundled or used only by the builder.
+The launcher does not change execution policy.
+
+An open sandbox keeps running its selected build. Reopening it opens the same UI.
+Close the application console and launch again to use a newly published release;
+closing only the browser leaves the application running. Generated data and report
+preferences stay in the sandbox across app updates and rollback.
+
+If a share read, download, or verification fails, the launcher offers the last
+successfully started cached release. First launch requires access to the share.
+You can also explicitly reopen offline:
+
+```powershell
+& "$env:LOCALAPPDATA\ReportWorkbench\Launcher\Open Workbench.cmd" -UseCached
+```
+
+Per-user local files live under `%LOCALAPPDATA%\ReportWorkbench`:
+
+```text
+Launcher\                   # Bootstrap and local entry point
+Cache\<archive-key>\        # Immutable extracted releases
+Downloads\                 # New transfers and short staging folders
+Logs\                      # Unexpected startup diagnostics
+Sandbox\                   # Default reports, snapshots, databases, and outputs
+bootstrap.json              # Feed, selected sandbox, last healthy build
+```
+
+Cache directory names use 16 checksum characters to keep PowerShell 5.1 paths
+short; the complete checksum and logical build ID are checked in metadata. Existing
+cached releases are never overwritten or automatically deleted. `-Workspace` can
+point to an existing local sandbox. `-CacheRoot` can choose a shorter local cache
+path if required by Windows path limits; the sandbox must be outside its Cache,
+Downloads, and Launcher folders. Source development CLI defaults are unchanged.
+
+## Build a portable runtime
+
+Use a Windows x64 build machine with Python 3.12, uv, and the Node/npm version
+specified in `frontend/package.json`. Keep both Excel-library repositories at
+the relative locations in `pyproject.toml`. These are builder prerequisites;
+analysts will use the resulting bundled runtime.
+
+For example, keep the build inputs together like this:
+
+```text
+C:\Work\dag-asset-factory\
+  my-project\
+  related-repositories\
+    excel-data-reader\
+    excel-template-writer\
+```
+
+From the repository root in PowerShell:
+
+```powershell
+.\tools\build_windows.ps1 -BuildId "0.1.0-20261129.1"
+```
+
+The build installs locked production dependencies and the app/Excel-library
+wheels into the pinned standalone interpreter in `packaging/runtime.json`.
+It builds/tests the frontend, verifies required package data, removes console
+entry points containing build-machine paths, and records wheel/lock/runtime
+hashes and third-party notices.
+
+Source-only registry dependencies are fetched with their `uv.lock` checksums and
+built into wheels on the builder, then installed alongside the application wheels.
+The locked dbt parser uses this route to fetch its Windows wheel at build time.
+The release records both the source archive and resulting wheel hashes; analysts
+do not execute package build hooks or download parser binaries.
+
+The runtime is moved to a different folder containing spaces before its own
+interpreter runs the acceptance check. That check imports the native dependencies,
+starts the validation and report workers, executes real dbt, verifies six workbook
+outputs and the October total of 1400, and checks that the runtime was not changed.
+Only then does the builder create:
+
+```text
+dist/releases/<build-id>/
+  workbench-win-x64.zip
+  manifest.json
+  release.json
+  acceptance.json
+```
+
+The ZIP root contains `python/python.exe`, installed packages, `release.json`,
+and `THIRD-PARTY-NOTICES.txt`. Reusing an output build ID is refused. Failed
+builds do not emit a verified release archive; choose a new ID when retrying.
+Building does not publish or change a deployment share.
+
+Build staging uses a short temporary directory rather than nesting the runtime
+under the output build ID. If your temporary directory is unusually deep, pass
+`-StagingRoot "C:\WorkbenchBuild"` with a short writable local directory.
+
+For a previously downloaded Python archive:
+
+```powershell
+.\tools\build_windows.ps1 -BuildId "0.1.0-20261129.2" -RuntimeArchive "C:\Downloads\python-runtime.tar.gz"
+```
+
+Its SHA-256 must still match the pinned archive. The pin's source link points to
+the publisher's immutable release asset list; changing the pin requires another
+native relocation acceptance run.
+
+To independently repeat acceptance after extracting the ZIP to another folder:
+
+```powershell
+.\tools\smoke_windows.ps1 -ReleaseRoot "C:\Workbench Acceptance\release"
+```
+
+This invokes only the extracted runtime. By default it creates a fresh temporary
+sandbox and JSON receipt outside the release and prints the receipt's path.
+Use a fresh sandbox for acceptance, not an analyst's existing report data.
+
+## Maintainer publication and rollback
+
+Initialize a deployment directory separately from report configuration storage.
+Install the stable bootstrap before publishing the first release:
+
+```powershell
+uv run python -m my_project.releases init --feed "\\server\ReportWorkbench" --shared-reports "\\server\TeamReports"
+```
+
+Initialization is idempotent when files/defaults match. It refuses to replace an
+existing different bootstrap or deployment default. Application publication does
+not change these bootstrap files. Initial shared-folder defaults are applied to a
+new sandbox; an analyst's existing `settings.json` wins.
+The defaults schema is illustrated in
+[`packaging/deployment.example.json`](../packaging/deployment.example.json).
+
+Publishing copies a completed, accepted archive under its unique build ID, verifies
+the destination checksum, and updates `current.json` last. Existing archives and
+bootstrap scripts are not replaced. Publication and rollback use the same
+exclusive operating-system file lock.
+
+```powershell
+uv run python -m my_project.releases publish --archive ".\dist\releases\0.1.0-20261129.1\workbench-win-x64.zip" --feed "\\server\ReportWorkbench"
+uv run python -m my_project.releases rollback --build-id "0.1.0-20261129.1" --feed "\\server\ReportWorkbench"
+```
+
+Rollback verifies a retained archive and its receipt before changing the pointer.
+It does not restore sandbox contents or report edits. A completed upload whose
+pointer update failed remains available for an explicit rollback/select operation;
+incomplete transfers are removed. The old pointer remains intact after failures.
+
+## Verification status
+
+Linux checks exercise real app/library wheel builds and isolated imports, archive
+validation, required UI/example assets, and real dbt execution without a `dbt`
+executable on PATH. The build command intentionally requires Windows x64 and
+cannot turn a Linux test run into Windows acceptance evidence.
+
+Before rollout, verify a standard-user Windows run without installed development
+tools or internet, then UNC publication/launch, offline reopening, duplicate
+launches, concurrent old/new releases, and rollback using the completed bootstrap.
+The full design and execution ledger are under `docs/superpowers/`.
+
+Run the authored Windows checks from built-in Windows PowerShell:
+
+```powershell
+.\packaging\tests\launcher.tests.ps1 -ReleaseArchive ".\dist\releases\<first-build>\workbench-win-x64.zip"
+.\packaging\tests\delivery.tests.ps1 -FirstArchive ".\dist\releases\<first-build>\workbench-win-x64.zip" -SecondArchive ".\dist\releases\<second-build>\workbench-win-x64.zip"
+```
+
+Use two separately built archives with different build IDs. The delivery test
+creates unique temporary sandboxes and a test feed, runs a real report, publishes
+while the old application is open, tests duplicate launches and independent ports,
+reopens into the new version, checks saved preferences, opens offline using the
+cached launcher, and rolls back. It writes a JSON receipt and cleans up its owned
+processes and temporary data. `-NetworkTestRoot "\\server\WritableTestShare"`
+repeats these operations in a unique UNC test subfolder; it does not use the live
+deployment folder. Missing second-archive/UNC cases are labelled `not_run`.
+Desktop-shortcut creation and default-browser opening need a manual check.
+
+These PowerShell checks have not run in the Linux implementation environment.
+Python and frontend tests do not substitute for their native execution. Do not
+declare the package ready until the applicable receipts and manual checks pass.

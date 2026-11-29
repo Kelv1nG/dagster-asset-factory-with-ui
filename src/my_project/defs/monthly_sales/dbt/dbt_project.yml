@@ -1,0 +1,10 @@
+name: monthly_sales
+version: '1.0.0'
+config-version: 2
+profile: report
+model-paths: [models]
+models:
+  monthly_sales:
+    +materialized: table
+    summary:
+      +alias: regional_sales

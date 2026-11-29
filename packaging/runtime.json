@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "platform": "win-x64",
+  "python_version": "3.12.16",
+  "distribution": "python-build-standalone",
+  "distribution_build": "20261124",
+  "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.12.16%2B20261124-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+  "sha256": "96694b50dcfde13d56e40346ddaa552a9cd650290e9b933cecf83c1d82226960",
+  "source": "https://github.com/astral-sh/python-build-standalone/releases/expanded_assets/20261124"
+}

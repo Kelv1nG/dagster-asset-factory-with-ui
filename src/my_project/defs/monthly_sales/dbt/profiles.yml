@@ -1,0 +1,8 @@
+report:
+  target: local
+  outputs:
+    local:
+      type: duckdb
+      path: "{{ var('duckdb_path', 'data.duckdb') }}"
+      schema: processed
+      threads: 1

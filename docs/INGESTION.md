@@ -1,0 +1,170 @@
+# Excel ingestion contract
+
+This document defines the Dagster integration's selection and type-inference behavior. Update it
+before changing that public contract. The reader's [extraction specification](../../related-repositories/excel-data-reader/SPEC.md)
+and the writer's [rendering specification](../../related-repositories/excel-template-writer/SPEC.md)
+remain authoritative for their respective libraries.
+
+## Read, infer, persist
+
+The `excel_table` step selects either a workbook-authored Excel Table by name or a
+worksheet block by its headers. It converts the extracted, typed Python records into an
+eager Polars DataFrame, then registers that frame with DuckDB and replaces the
+destination table with `CREATE OR REPLACE TABLE … AS SELECT …` inside a transaction.
+The public Arrow PyCapsule stream interface supplies the interchange boundary;
+the PyArrow Python package is not required.
+
+Polars determines column types; DuckDB consumes that typed frame. SQL transformations
+and business rounding stay in the application. Rendering continues to receive
+ordinary records and scalars from DuckDB through the existing writer API.
+
+The integration wraps the frame's public `__arrow_c_stream__` method so DuckDB uses
+its generic [Arrow stream ingestion](https://duckdb.org/docs/1.5/clients/python/data_ingestion)
+path. This avoids DuckDB 1.5's special Polars registration path, which imports
+PyArrow. Contract tests exercise the resulting schema and values in the pinned
+environment.
+
+## Configuration
+
+Named sources are fetched before table extraction. The original `sources.<name>.path`
+resolves relative to the folder containing `defs.yaml`; absolute paths are also
+supported. Each table step refers to the saved workbook through `source`.
+`column_types` is optional. Omit it, or supply `{}`, to
+infer every selected column. Supply exactly one of `columns` or `table_name`:
+
+```yaml
+type: my_project.components.report.ReportComponent
+attributes:
+  report_id: monthly_sales
+  storage_path: null
+  sources:
+    sales_pack:
+      path: source.xlsx
+  steps:
+    raw:
+      type: excel_table
+      source: sales_pack
+      sheet: Sales
+      columns: [transaction_id, transaction_date, region, product, quantity, unit_price, status]
+      target_table: inputs.sales
+```
+
+`source: sales_pack` automatically depends on the monthly source-fetch asset.
+The fetch copies the original once to the report's `sources/<month>/sales_pack.xlsx`;
+all selections read that same copy. Table-only reruns reuse it even if the original
+has changed or is unavailable. A full run includes the fetch and refreshes it.
+
+Direct `source_path: source.xlsx` remains supported instead of `source`. It stages
+an individual `<step>_source.xlsx` in `sources/<month>` on each ingestion attempt.
+Configure exactly one of `source` or `source_path`. A direct step's generated
+snapshot name cannot collide with a named report source.
+
+`columns` declares the required header names, not their cell positions. The reader
+finds matching headers on one row, requires exactly one matching table, then
+extracts only those columns in the configured order. Physical columns may be
+reordered or separated by unrelated columns. Matching uses the reader's exact
+normalization (case, whitespace, underscores/hyphens), without fuzzy guesses.
+The configured names become DuckDB and inspection-workbook headers, so type
+overrides use those same names even when the source spelling differs. Source-cell
+coordinates remain available for conversion errors.
+
+For header-discovered blocks, two consecutive rows blank across the selected
+columns end the data body; trailing blank rows are excluded. This separates the
+sample's vertically scattered blocks. Missing or ambiguous matches fail before
+destination replacement. An empty `columns` list is invalid.
+
+To use a native Excel Table instead, omit `columns` and set
+`table_name: SalesTransactions`. Its authored table bounds and full source column
+order are retained. Supplying neither selector or both is an error.
+
+To constrain selected columns, add `column_types` under the raw step using the
+existing DuckDB type names:
+
+```yaml
+      column_types:
+        quantity: INTEGER
+        unit_price: DECIMAL(18,2)
+```
+
+`columns` selects and orders fields; `column_types` constrains their types. Type
+overrides never select, drop, or reorder extracted fields. Unknown override columns
+and unsupported type declarations fail. Full-column overrides remain supported.
+See [report configuration](REPORTS.md) for migrating the surrounding YAML shape.
+
+| Declaration | Polars type | DuckDB destination type |
+| --- | --- | --- |
+| `VARCHAR` | String | VARCHAR |
+| `DATE` | Date | DATE |
+| `INTEGER` | Int32 | INTEGER |
+| `BIGINT` | Int64 | BIGINT |
+| `DOUBLE` | Float64 | DOUBLE |
+| `BOOLEAN` | Boolean | BOOLEAN |
+| `DECIMAL(p,s)` | Decimal(p,s) | DECIMAL(p,s) |
+
+Decimal precision must be 1–38 and scale must be 0–precision. Integer and decimal
+overrides reject fractional integers, overflow, nonfinite values, and excess scale;
+they never silently round those inputs. Integer and decimal numeric strings may
+be converted when an explicit override is present. A `DATE` override explicitly
+takes the date part of a Python datetime and accepts native dates or ISO date
+strings. Numeric values are never treated as epoch-day dates. A `BOOLEAN` override
+accepts booleans, finite numbers (zero is false, nonzero is true), and the
+case-insensitive strings `true`/`false`, `t`/`f`, `yes`/`no`, `y`/`n`, and `1`/`0`.
+Other values fail with source-cell diagnostics. These explicit rules preserve the
+previous supported date/Boolean conversions rather than depending on Polars'
+constructor-specific casts. `DOUBLE` accepts numeric scalars or numeric strings,
+and rejects date/time values instead of reinterpreting them as epoch units.
+`VARCHAR` converts supported scalar values to text, including ISO date/time text
+and lowercase Boolean text. Other incompatible overridden values fail through
+strict Polars construction.
+
+## Inference and empty data
+
+- Scan all extracted rows (`infer_schema_length=None`), rather than a sampled prefix.
+- Preserve the reader's Python values. Inference does not parse date-looking or
+  number-looking strings as an application cleanup step.
+- Integers normally infer Int64; fractional numbers infer Float64; Python datetimes
+  infer Datetime. Use `DATE` when the destination must contain dates without time.
+- Polars chooses a common type for mixed values where supported. An integer/text
+  column may become String. Unsupported combinations fail explicitly; do not turn
+  invalid values into null with `strict=False`.
+- A column with only null values has no observable type: use String/VARCHAR unless
+  overridden. An empty extracted table retains its selected headers with the same fallback.
+  Supply an override when an empty column needs numeric or temporal SQL behavior.
+- Native selection preserves source column names. Header selection uses the
+  configured logical names and requested order. Preserve spaces and quote names when referenced in
+  generated SQL. Destination schema/table names retain the existing identifier rules.
+  Inspection workbook headers are stored as literal text, including names beginning
+  with `=` or matching Excel error tokens such as `#N/A`.
+
+## Numeric meaning and failure behavior
+
+Inference describes observed values, not business intent. An inferred fractional
+quantity is valid Float64 data; an `INTEGER` override makes it invalid. Ordinary
+Excel floating-point values remain floating-point; fixed decimal money requires an
+override or explicit SQL cast. Display formats alone do not establish a financial
+scale. These rules follow the writer's [numeric fidelity notes](../../related-repositories/excel-template-writer/docs/handoffs/numeric-fidelity/NUMERIC_FIDELITY.md).
+
+Complete extraction and DataFrame validation precede destination replacement.
+Invalid ingestion preserves the previous DuckDB table and inspection workbook.
+Errors identify the workbook, worksheet, and table name or requested columns; numeric override errors
+also identify the source cell and logical data row/column where available.
+
+Named source snapshots retain the latest successful fetch per month; a later
+extraction failure does not replace them. Direct-path staging records the latest
+ingestion attempt, including rejected data. Failed copies preserve the previous
+complete snapshot, and originals are never overwritten. A
+database commit and an inspection export are separate operations: an export error
+after commit fails the asset and requires a rerun. Source workbooks and reusable
+report templates are never written by ingestion.
+
+## Executable examples
+
+The monthly sales YAML selects three blocks from the same sheet by different
+header sets, with fixed-decimal overrides for their money columns.
+`tests/test_header_selection.py` covers scattered blocks, column projection/order,
+native selection, templated selectors, and missing/ambiguous match preservation.
+`tests/test_excel_table.py` exercises omitted and partial overrides, invalid input
+preservation, and inspection exports. `tests/test_table_frames.py` covers full-table
+inference, empty/null data, literal headers, and supported override conversions.
+`tests/test_monthly_sales.py` loads the real YAML and verifies October/November
+totals, reruns, and rendered workbook values after reopening.
