@@ -1,7 +1,8 @@
 # Windows packaging and updates
 
-Status: implementation underway under the accepted packaging plan. Native Windows
-and SMB acceptance remain required before rollout; see the execution ledger.
+Status: source implementation and local native Windows automation are complete.
+UNC/SMB, manual desktop/browser, and target analyst-environment acceptance remain
+required before rollout; see the execution ledger.
 
 ## Intent
 

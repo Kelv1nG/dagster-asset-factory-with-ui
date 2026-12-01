@@ -1,5 +1,8 @@
 # Analyst sandbox prototype
 
+For an explanation of how the browser, API, report workers, and Dagster interact,
+see [how the app works](HOW_IT_WORKS.md).
+
 The app runs locally with a compiled Svelte UI. The packaged Windows entry point
 is **Open Workbench.cmd**, followed by its local desktop shortcut; Python and app
 dependencies are included. See [Windows packaging](PACKAGING.md) for packaging
@@ -26,6 +29,12 @@ local port. The app defaults to a dark theme; the
 sidebar's appearance button switches between dark and light, and remembers the
 choice in the browser. `--no-browser` disables opening it;
 `--port` changes the port. Keep the console open while running reports.
+
+Open `/docs` on the same address to explore and try the FastAPI endpoints. The
+documentation assets are bundled locally. Requests use typed models in
+`src/my_project/api/schemas.py`; routes are grouped in `api/workspace.py`,
+`api/reports.py`, and `api/runs.py`. These call the service in `workspace.py`.
+`ui.py` owns the sandbox and serves the application through Uvicorn.
 
 ## Workspace ownership
 
@@ -101,7 +110,10 @@ Runs and downloads are filtered by both report name and location.
   rewrite SQL.
 - Duplicate a report to experiment with a separate configuration bundle.
 - Drag the divider between the canvas and settings to change their widths. Drag
-  the divider above Run activity to give more height to the editor or the logs.
+  the divider above Run activity to change the height of the logs.
+  The workflow canvas extends downward with its nodes, leaving empty space below
+  them. Scroll the page to reach lower nodes; the canvas is not capped by the
+  browser's height. Horizontal scrolling stays inside the canvas.
   Sizes are remembered in this browser and do not change report configuration.
   Focus a divider and use the arrow keys for keyboard adjustment; Home/End select
   its minimum/maximum size. Double-click resets that divider. On narrow screens,
@@ -155,6 +167,8 @@ npm run build --prefix frontend
 Vite builds to `src/my_project/ui_static/`. Include that generated directory when
 distributing the application; rebuild it after changing frontend source. Python
 serves its HTML, JavaScript, and CSS using the same launcher and existing APIs.
+The build also copies Swagger UI from the pinned `swagger-ui-dist` npm package
+into `ui_static/docs-assets/`, including its license notices.
 Do not edit generated bundles directly. There are no CDN or runtime npm downloads.
 
 For frontend development with live reload, run the normal Python launcher and
@@ -164,17 +178,18 @@ it proxies API and file requests to Python on port 8765.
 ## Verification
 
 ```bash
-uv run python -m unittest tests.test_ui tests.test_report_library -v
+uv run python -m unittest tests.test_api tests.test_api_runtime tests.test_ui tests.test_report_library -v
 npm test --prefix frontend
 ```
 
 The Python checks use real report copies, Dagster runs, dbt, DuckDB, and reopened
-Excel output. They also exercise HTTP routes using an in-memory connection, so
-they run where local network sockets are unavailable. Frontend tests rebuild the
+Excel output. API tests use FastAPI's in-process TestClient; the runtime test also
+starts real loopback Uvicorn servers to check readiness and duplicate launches.
+Frontend tests rebuild the
 actual Svelte bundle, then exercise it in jsdom. They cover node editing, JSON
 drafts, dependencies, dragging, run status, history, theme persistence, and pure
 graph/theme rules without requiring a browser or local socket. Shared-folder
 checks use separate temporary directories and analyst sandboxes, including
 conflicting saves and real execution after the source template/SQL change.
 Windows UNC paths, SMB locking, and share permissions still need verification
-on the target Windows machines; these checks run on Linux.
+with a real test share. Local checks run on Windows.

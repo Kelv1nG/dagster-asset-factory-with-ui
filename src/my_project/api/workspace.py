@@ -1,0 +1,27 @@
+"""Read sandbox identity/catalog and change report-folder preferences."""
+
+from typing import Any
+
+from fastapi import APIRouter
+
+from my_project.api.dependencies import WorkspaceDependency
+from my_project.api.schemas import FolderSettings
+
+router = APIRouter(prefix="/api", tags=["Workspace"])
+
+
+@router.get("/health", summary="Check app readiness and sandbox identity")
+def health(workspace: WorkspaceDependency) -> dict[str, Any]:
+    return workspace.health()
+
+
+@router.get("/workspace", summary="List reports and sandbox settings")
+def overview(workspace: WorkspaceDependency) -> dict[str, Any]:
+    return workspace.overview()
+
+
+@router.put("/settings", summary="Set local/shared report-folder preferences")
+def configure(
+    settings: FolderSettings, workspace: WorkspaceDependency
+) -> dict[str, Any]:
+    return workspace.configure_reports(settings.model_dump(exclude_unset=True))

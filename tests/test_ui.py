@@ -1,40 +1,32 @@
 """Real sandbox configuration, execution, and HTTP routes without network sockets."""
 
-import io
 import json
 import re
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
+from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 
-from my_project.ui import Workspace, handler_for
-
-
-class MemoryConnection:
-    def __init__(self, request):
-        self.request = io.BytesIO(request)
-        self.response = bytearray()
-
-    def makefile(self, *args, **kwargs):
-        return self.request
-
-    def sendall(self, data):
-        self.response.extend(data)
+from my_project.api.app import create_app
+from my_project.ui import Workspace
 
 
 def http(workspace, path, method="GET", data=None, origin=None):
-    body = json.dumps(data).encode() if data is not None else b""
-    headers = f"{method} {path} HTTP/1.0\r\nHost: 127.0.0.1:8765\r\nContent-Length: {len(body)}\r\n"
-    if origin:
-        headers += f"Origin: {origin}\r\n"
-    connection = MemoryConnection(headers.encode() + b"\r\n" + body)
-    handler_for(workspace)(connection, ("127.0.0.1", 1), SimpleNamespace())
-    head, payload = bytes(connection.response).split(b"\r\n\r\n", 1)
-    return int(head.split()[1]), payload
+    with TestClient(
+        create_app(workspace),
+        base_url="http://127.0.0.1:8765",
+        raise_server_exceptions=False,
+    ) as client:
+        response = client.request(
+            method,
+            path,
+            headers={"Origin": origin} if origin else {},
+            **({"json": data} if data is not None else {}),
+        )
+    return response.status_code, response.content
 
 
 class AnalystUITest(unittest.TestCase):
@@ -107,7 +99,7 @@ class AnalystUITest(unittest.TestCase):
             (static / "index.html").write_text(
                 '<script src="/assets/app-123.js"></script>'
             )
-            with patch("my_project.ui.STATIC", static):
+            with patch("my_project.api.app.STATIC", static):
                 status, payload = http(self.workspace, "/assets/app-123.js")
                 self.assertEqual(status, 200)
                 self.assertIn(b"compiled app", payload)

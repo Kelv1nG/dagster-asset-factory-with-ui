@@ -68,6 +68,13 @@ def validate_app_wheel(wheel: Path) -> None:
     required = {
         "my_project/ui.py",
         "my_project/ui_worker.py",
+        "my_project/workspace.py",
+        "my_project/api/app.py",
+        "my_project/api/dependencies.py",
+        "my_project/api/schemas.py",
+        "my_project/api/workspace.py",
+        "my_project/api/reports.py",
+        "my_project/api/runs.py",
         "my_project/dbt_cli.py",
         "my_project/packaging_smoke.py",
         "my_project/defs/monthly_sales/defs.yaml",
@@ -77,6 +84,9 @@ def validate_app_wheel(wheel: Path) -> None:
         "my_project/defs/monthly_sales/dbt/profiles.yml",
         "my_project/defs/monthly_sales/dbt/models/summary.sql",
         "my_project/ui_static/index.html",
+        "my_project/ui_static/docs-assets/swagger-ui-bundle.js",
+        "my_project/ui_static/docs-assets/swagger-ui.css",
+        "my_project/ui_static/docs-assets/favicon-32x32.png",
     }
     with ZipFile(wheel) as package:
         names = set(package.namelist())

@@ -44,7 +44,7 @@ class AppRuntimeTest(unittest.TestCase):
                 ],
             ),
             patch(
-                "my_project.ui.ThreadingHTTPServer", side_effect=OSError("bind failed")
+                "my_project.ui.socket.create_server", side_effect=OSError("bind failed")
             ),
             self.assertRaisesRegex(OSError, "bind failed"),
         ):

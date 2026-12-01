@@ -23,6 +23,9 @@ def check_imports(root: Path) -> None:
     """All required modules must come from the release, not a developer environment."""
     for name in (
         "my_project",
+        "my_project.api.app",
+        "fastapi",
+        "uvicorn",
         "dagster",
         "dagster_dbt",
         "dbt.cli.main",
@@ -51,7 +54,9 @@ def run_smoke(root: Path, workspace: Path, imports_only: bool = False) -> dict:
     metadata = json.loads((root / "release.json").read_text(encoding="utf-8"))
     if platform.python_version() != metadata["runtime"]["python_version"]:
         raise ValueError("Bundled Python version does not match release metadata")
-    before = payload_hashes(root)
+    # Installation already verifies the archive's size and SHA-256. The launch
+    # probe checks imports; full before/after scans belong to build acceptance.
+    before = None if imports_only else payload_hashes(root)
     check_imports(root)
     result = {
         "build_id": metadata["build_id"],
@@ -94,9 +99,10 @@ def run_smoke(root: Path, workspace: Path, imports_only: bool = False) -> dict:
             result.update(report="passed", report_total=1400, output_workbooks=6)
         finally:
             app.close()
-    if before != payload_hashes(root):
-        raise ValueError("The packaged runtime was modified during execution")
-    result["payload_unchanged"] = True
+    if before is not None:
+        if before != payload_hashes(root):
+            raise ValueError("The packaged runtime was modified during execution")
+        result["payload_unchanged"] = True
     return result
 
 

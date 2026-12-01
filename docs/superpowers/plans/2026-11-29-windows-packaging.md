@@ -14,8 +14,9 @@ standard-library release tooling, existing uv lock and Svelte/Vite build.
 
 **Spec:** [Windows packaging design](../specs/2026-11-29-windows-packaging-design.md).
 Status: implementation in progress. See [execution ledger](2026-11-29-windows-packaging-progress.md).
-The native Windows runtime gate is still open. Independent bootstrap/updater
-implementation proceeds while native acceptance remains required before rollout.
+The native Windows runtime gate and local bootstrap/update delivery checks have
+passed on the user's Windows x64 PC. UNC/SMB, desktop/browser, and a target analyst
+environment without development tools or internet remain required before rollout.
 
 ## Global Constraints
 
@@ -59,15 +60,15 @@ successful real dbt CLI subprocess. `build_release(build_id: str, output: Path)
 - [x] Implement the small dbt subprocess helper, preserving selection, variables,
       separate target/log directories, streamed worker output, and existing
       manifest/run-results checks. Update the dbt contract for the invocation.
-- [ ] Build Svelte, app and sibling wheels; export production pins from `uv.lock`
+- [x] Build Svelte, app and sibling wheels; export production pins from `uv.lock`
       without source-directory install references; install them into a fresh
       pinned Windows runtime using wheels. Record hashes and source identities.
       Exclude development dependencies; include required third-party notices.
-- [ ] Move the runtime to another directory containing spaces. With user Python
+- [x] Move the runtime to another directory containing spaces. With user Python
       paths removed and a clean PATH, run validation and October monthly_sales;
       reopen Excel output and assert total 1400 and expected source/table exports.
       Verify no runtime package writes or sibling repository access.
-- [ ] Release gate: verify this passes on Windows x64. Keep the normal
+- [x] Release gate: verify this passes on Windows x64. Keep the normal
       development report tests passing; capture runtime pin and relocation evidence.
 
 ## Task 2: Make packaged launches identify and protect their sandbox
@@ -103,7 +104,7 @@ no extra analyst dependencies. Retain `launch-ui.bat` for source development.
 to its `Sandbox` child. Local cached bootstrap remembers the feed and last
 successfully started build in `bootstrap.json`.
 
-- [ ] Complete native fixture coverage and run it: one manifest chooses the build regardless of
+- [x] Complete native fixture coverage and run it: one manifest chooses the build regardless of
       version ordering; duplicate launches reuse a healthy matching endpoint;
       no cached build is replaced; corrupt/missing archives and malformed manifests
       preserve the last good cache; extraction rejects path traversal.
@@ -139,7 +140,7 @@ and republishes its pointer for rollback. Neither function changes bootstrap fil
       rollback selects an existing verified release without changing its contents.
 - [x] Implement explicit maintainer commands; generate archive size/hash and
       metadata from actual artifacts. Keep publication separate from build output.
-- [ ] Test publishing B while A runs, then reopening into B, then selecting A for
+- [x] Test publishing B while A runs, then reopening into B, then selecting A for
       the next start. Existing sandbox settings and generated files survive all steps.
 - [ ] Repeat atomic-pointer/publication tests against the intended SMB share.
 
@@ -164,9 +165,9 @@ UI guide to distinguish packaged analyst launch from source development.
 
 Deliverables: one repeatable Windows build command, an immutable release archive,
 stable bootstrap, explicit publication/rollback commands, and acceptance evidence.
-The first release gate is the relocated real-report runtime. Bootstrap/cache
-source implementation is complete; its native checks remain open alongside this
-gate. Deployment to the user's actual share is a separate
+The relocated real-report runtime, native cache installation/reuse, and local
+update/offline/rollback checks have passed. The unchecked analyst-environment,
+UNC/SMB, and manual desktop/browser checks remain open. Deployment to the user's actual share is a separate
 requested action with a concrete built artifact and verification results.
 
 Planning validation: inspected the current launcher, workspace initialization,

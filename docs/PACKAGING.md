@@ -1,8 +1,11 @@
 # Windows application packaging
 
+For everyday launch and release commands, see the [Windows quick start](WINDOWS_QUICKSTART.md).
+
 The portable builder, Windows launcher/cache, and maintainer release commands are
-implemented. Native Windows and UNC acceptance remain required before analyst
-delivery. The existing source-development launcher remains available.
+implemented and have passed local automated acceptance on Windows x64. UNC/SMB
+and manual desktop/browser acceptance remain required before analyst delivery.
+The existing source-development launcher remains available.
 
 ## Analyst launch and updates
 
@@ -13,6 +16,12 @@ cache directory before opening the app. Analysts need built-in Windows PowerShel
 5.1 allowed by their organization and their normal browser. Python, uv, npm,
 Node.js, and the source repositories are bundled or used only by the builder.
 The launcher does not change execution policy.
+
+On first installation, the launcher verifies the archive's size and SHA-256,
+extracts it, and checks imports using its bundled interpreter. Full before/after
+runtime checksum scans and report-output assertions run during build acceptance;
+the import-only installation probe does not repeat those full scans or issue a
+full acceptance receipt.
 
 An open sandbox keeps running its selected build. Reopening it opens the same UI.
 Close the application console and launch again to use a newly published release;
@@ -55,11 +64,10 @@ analysts will use the resulting bundled runtime.
 For example, keep the build inputs together like this:
 
 ```text
-C:\Work\dag-asset-factory\
-  my-project\
-  related-repositories\
-    excel-data-reader\
-    excel-template-writer\
+C:\Work\repositories\
+  dagster-asset-factory-with-ui\
+  excel-data-reader\
+  excel-template-writer\
 ```
 
 From the repository root in PowerShell:
@@ -183,6 +191,15 @@ repeats these operations in a unique UNC test subfolder; it does not use the liv
 deployment folder. Missing second-archive/UNC cases are labelled `not_run`.
 Desktop-shortcut creation and default-browser opening need a manual check.
 
-These PowerShell checks have not run in the Linux implementation environment.
-Python and frontend tests do not substitute for their native execution. Do not
-declare the package ready until the applicable receipts and manual checks pass.
+On November 29, 2026, native builds `0.1.0-20261129.4` and `0.1.0-20261129.5`
+passed relocated runtime/report acceptance on Windows 11 x64 with Python 3.12.16.
+All 125 Python tests, 21 frontend tests, and 11 launcher checks passed. The local
+two-release delivery run passed all 10 applicable checks under Windows PowerShell
+5.1. Its receipt is `dist/releases/0.1.0-20261129.5/delivery-acceptance.json`.
+
+An earlier delivery attempt returned an HTTP 500 during the report workflow;
+the diagnostic rerun passed. This transient failure is recorded in the execution
+ledger and is not claimed as a separately diagnosed/fixed application bug.
+UNC/SMB, manual desktop/browser checks, and a target analyst environment without
+development tools or internet remain unverified. Python/frontend tests do not
+substitute for those checks; the package is not yet cleared for analyst rollout.

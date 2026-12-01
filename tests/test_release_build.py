@@ -60,15 +60,30 @@ class ReleaseBuildTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "asset"):
                 validate_app_wheel(broken)
 
+    def test_missing_api_module_or_offline_docs_asset_is_rejected(self):
+        for omitted in (
+            "my_project/api/dependencies.py",
+            "my_project/ui_static/docs-assets/swagger-ui-bundle.js",
+            "my_project/ui_static/docs-assets/swagger-ui.css",
+            "my_project/ui_static/docs-assets/favicon-32x32.png",
+        ):
+            with (
+                self.subTest(omitted=omitted),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                broken = Path(directory) / "broken.whl"
+                with ZipFile(self.wheel) as source, ZipFile(broken, "w") as target:
+                    for name in source.namelist():
+                        if name != omitted:
+                            target.writestr(name, source.read(name))
+                with self.assertRaisesRegex(ValueError, "missing required files"):
+                    validate_app_wheel(broken)
+
     def test_wheel_does_not_require_sibling_source_directories(self):
         with tempfile.TemporaryDirectory(prefix="isolated wheels ") as directory:
             wheels = [self.wheel]
             for name in ("excel-data-reader", "excel-template-writer"):
-                wheels.append(
-                    build_wheel(
-                        ROOT.parent / name, Path(directory)
-                    )
-                )
+                wheels.append(build_wheel(ROOT.parent / name, Path(directory)))
             for wheel in wheels:
                 with ZipFile(wheel) as archive:
                     self.assertFalse(
@@ -90,7 +105,7 @@ class ReleaseBuildTest(unittest.TestCase):
             code = (
                 "import importlib,json,pathlib,sys; root=pathlib.Path(sys.argv[1]); "
                 "sys.path.insert(0,str(root)); "
-                "names=['my_project.components.report','excel_data_reader','excel_template_writer']; "
+                "names=['my_project.api.app','my_project.components.report','excel_data_reader','excel_template_writer']; "
                 "print(json.dumps({name:pathlib.Path(importlib.import_module(name).__file__).is_relative_to(root) "
                 "for name in names}))"
             )
@@ -104,6 +119,7 @@ class ReleaseBuildTest(unittest.TestCase):
             self.assertEqual(
                 json.loads(result.stdout),
                 {
+                    "my_project.api.app": True,
                     "my_project.components.report": True,
                     "excel_data_reader": True,
                     "excel_template_writer": True,
