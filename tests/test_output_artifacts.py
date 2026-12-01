@@ -1,0 +1,152 @@
+"""Downloads follow recorded publications, never arbitrary paths or glob order."""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from my_project.output_artifacts import ArtifactStore
+from my_project.output_layout import OutputPolicy
+from my_project.workspace import Workspace
+from tests.report_helpers import directory_link
+from tests.test_ui import http
+
+
+class OutputArtifactsTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.app = Workspace(self.root / "sandbox")
+        self.addCleanup(self.app.close)
+        self.store = ArtifactStore(self.app.root)
+
+    def publish(
+        self,
+        root="external",
+        template="{period}/{report}/{stage}",
+        launch="a" * 32,
+        asset="summary",
+        stage="processed",
+        filename="summary.xlsx",
+        content=b"complete",
+    ):
+        policy = OutputPolicy(self.root / root, template)
+        path = policy.file_path("monthly_sales", "2026-12", stage, filename)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+        records = self.store.publish(
+            policy, "monthly_sales", "2026-12", "local", asset, launch, [(stage, path)]
+        )
+        return path, records[0]
+
+    def test_external_files_download_by_registered_id_and_survive_restart(self):
+        path, record = self.publish()
+        files = self.app.outputs("monthly_sales", "2026-12")
+        self.assertEqual(
+            [(file["stage"], file["path"]) for file in files],
+            [("processed", str(path))],
+        )
+        self.assertEqual(http(self.app, files[0]["url"]), (200, b"complete"))
+        self.assertEqual(ArtifactStore(self.app.root).download(record["id"]), path)
+        self.assertEqual(http(self.app, "/api/output-files/" + "f" * 32)[0], 404)
+        self.assertEqual(http(self.app, "/api/output-files/C:%5Cprivate.xlsx")[0], 404)
+
+    def test_latest_publication_wins_and_history_can_filter_by_run(self):
+        old, _ = self.publish(root="z-old", launch="a" * 32, content=b"old")
+        new, _ = self.publish(root="a-new", launch="b" * 32, content=b"new")
+        self.assertEqual(
+            self.app.outputs("monthly_sales", "2026-12")[0]["path"], str(new)
+        )
+        self.assertEqual(
+            self.app.outputs("monthly_sales", "2026-12", run_id="a" * 32)[0]["path"],
+            str(old),
+        )
+        # An unrelated legacy file must not hide a known newer publication.
+        legacy = (
+            self.app.root / "resources/monthly_sales/processed/2026-12/summary.xlsx"
+        )
+        legacy.parent.mkdir(parents=True)
+        legacy.write_bytes(b"legacy")
+        files = self.app.outputs("monthly_sales", "2026-12")
+        self.assertEqual(len(files), 1)
+        self.assertEqual(files[0]["path"], str(new))
+
+    def test_missing_newest_file_does_not_silently_revert_to_an_older_result(self):
+        self.publish(root="old")
+        path, record = self.publish(root="new")
+        path.unlink()
+        files = self.app.outputs("monthly_sales", "2026-12")
+        self.assertEqual(len(files), 1)
+        self.assertFalse(files[0]["available"])
+        with self.assertRaises(FileNotFoundError):
+            self.store.download(record["id"])
+
+    def test_directory_redirect_after_publication_is_not_a_download(self):
+        path, record = self.publish()
+        moved = path.parent.with_name("moved")
+        path.parent.rename(moved)
+        directory_link(path.parent, moved)
+        with self.assertRaises((ValueError, FileNotFoundError)):
+            self.store.download(record["id"])
+        self.assertEqual(http(self.app, "/api/output-files/" + record["id"])[0], 404)
+
+    def test_failed_publication_preserves_previous_valid_source(self):
+        path, _ = self.publish(
+            asset="source:sales_pack", stage="sources", filename="sales_pack.xlsx"
+        )
+        policy = OutputPolicy(self.root / "new")
+        missing = policy.file_path(
+            "monthly_sales", "2026-12", "sources", "sales_pack.xlsx"
+        )
+        with self.assertRaises(FileNotFoundError):
+            self.store.publish(
+                policy,
+                "monthly_sales",
+                "2026-12",
+                "local",
+                "source:sales_pack",
+                "b" * 32,
+                [("sources", missing)],
+            )
+        self.assertEqual(
+            self.store.source("monthly_sales", "2026-12", "local", "sales_pack"), path
+        )
+
+    def test_legacy_sources_are_reusable_without_a_new_run(self):
+        path = self.app.root / "resources/monthly_sales/sources/2026-12/sales_pack.xlsx"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"legacy source")
+        self.assertEqual(
+            self.store.source("monthly_sales", "2026-12", "local", "sales_pack"), path
+        )
+        self.assertTrue(
+            self.app.outputs("monthly_sales", "2026-12")[0]["url"].startswith("/files/")
+        )
+
+    def test_native_adapter_launch_tags_need_not_be_uuid_file_names(self):
+        path, _record = self.publish(launch="whole-report")
+        self.assertEqual(
+            self.store.outputs("monthly_sales", "2026-12", run_id="whole-report")[0][
+                "path"
+            ],
+            str(path),
+        )
+
+    def test_unavailable_previous_output_root_does_not_break_run_history(self):
+        _path, record = self.publish()
+        old_root = self.root / "external"
+        moved = self.root / "moved-root"
+        old_root.rename(moved)
+        directory_link(old_root, moved)
+        entry = {
+            "id": "a" * 32,
+            "output_policy": record["policy"],
+            "report_id": "monthly_sales",
+            "report_location": "local",
+            "month": "2026-12",
+            "created_at": "2026-12-01T00:00:00+00:00",
+            "nodes": {"summary": "SUCCESS"},
+            "configuration": {"steps": {"summary": {"type": "dbt_table"}}},
+        }
+        self.store.reconcile(entry)
+        self.assertFalse(self.store.outputs("monthly_sales", "2026-12")[0]["available"])

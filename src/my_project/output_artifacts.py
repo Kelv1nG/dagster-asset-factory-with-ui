@@ -1,0 +1,335 @@
+"""Durable publication receipts for workbook links and fetched-source reuse."""
+
+import json
+import re
+import time
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import quote
+from uuid import uuid4
+
+from my_project.output_layout import STAGES, OutputPolicy, exact_path, validate_identity
+from my_project.output_ownership import MARKER, check_directory, claim_directory
+from my_project.report_library import atomic_text
+
+
+class ArtifactStore:
+    def __init__(self, sandbox: Path):
+        self.sandbox = sandbox.resolve()
+        self.folder = self.sandbox / "state/output-artifacts"
+
+    def entries(self) -> list[dict]:
+        exact_path(self.folder)
+        result = []
+        for path in self.folder.glob("*.json"):
+            if not re.fullmatch(r"[a-f0-9]{32}", path.stem):
+                continue
+            try:
+                exact_path(path)
+                entry = json.loads(path.read_text(encoding="utf-8"))
+                if entry["id"] == path.stem:
+                    result.append(entry)
+            except (OSError, ValueError, KeyError):
+                continue
+        return result
+
+    def _path(self, entry: dict) -> Path:
+        policy = OutputPolicy.from_dict(entry["policy"])
+        path = policy.file_path(
+            entry["report_id"],
+            entry["period"],
+            entry["stage"],
+            entry["name"],
+            entry["location"],
+        )
+        if path != Path(entry["path"]):
+            raise ValueError(
+                "Artifact path does not match its registered output policy"
+            )
+        if (path.parent / MARKER).exists():
+            check_directory(
+                self.sandbox,
+                path.parent,
+                (
+                    entry["report_id"],
+                    entry["location"],
+                    entry["period"],
+                    entry["stage"],
+                ),
+                set(),
+            )
+        return path
+
+    def publish(
+        self,
+        policy: OutputPolicy,
+        report: str,
+        period: str,
+        location: str,
+        asset_id: str,
+        launch_id: str,
+        files: list[tuple[str, Path]],
+        *,
+        published_at: int | None = None,
+    ) -> list[dict]:
+        validate_identity(report, period, location)
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", launch_id):
+            raise ValueError("Invalid originating report run")
+        records: list[dict] = []
+        when = published_at if published_at is not None else time.time_ns()
+        for stage, path in files:
+            expected = policy.file_path(report, period, stage, path.name, location)
+            if path != expected:
+                raise ValueError(
+                    "Only files published under the run's output policy can be registered"
+                )
+            if not path.is_file():
+                raise FileNotFoundError(f"Published workbook is unavailable: {path}")
+            records.append(
+                {
+                    "id": uuid4().hex,
+                    "policy": policy.as_dict(),
+                    "report_id": report,
+                    "period": period,
+                    "location": location,
+                    "asset_id": asset_id,
+                    "run_id": launch_id,
+                    "stage": stage,
+                    "name": path.name,
+                    "path": str(path),
+                    "published_at": when,
+                }
+            )
+        exact_path(self.folder)
+        known = {path for _stage, path in files}
+        if any(not (path.parent / MARKER).exists() for _stage, path in files):
+            known.update(Path(entry["path"]) for entry in self.entries())
+        for stage, path in files:
+            claim_directory(
+                self.sandbox, path.parent, (report, location, period, stage), known
+            )
+        for record in records:
+            atomic_text(self.folder / (record["id"] + ".json"), json.dumps(record))
+        return records
+
+    def download(self, artifact_id: str) -> Path:
+        if not re.fullmatch(r"[a-f0-9]{32}", artifact_id):
+            raise FileNotFoundError("File not found")
+        file = self.folder / (artifact_id + ".json")
+        exact_path(file)
+        entry = json.loads(file.read_text(encoding="utf-8"))
+        if entry["id"] != artifact_id:
+            raise ValueError("Invalid artifact registration")
+        path = self._path(entry)
+        if not path.is_file():
+            raise FileNotFoundError(f"Published workbook is unavailable: {path}")
+        return path
+
+    def legacy(self, report: str, period: str, location: str) -> list[dict]:
+        validate_identity(report, period, location)
+        base = self.sandbox / "resources"
+        scope = base / "shared" if location == "shared" else base
+        result = []
+        for stage in STAGES:
+            for path in sorted((scope / report / stage / period).glob("*.xlsx")):
+                if path.name.startswith((".", "~$")):
+                    continue
+                try:
+                    exact_path(path)
+                    if not path.is_file():
+                        continue
+                    size = path.stat().st_size
+                except (OSError, ValueError):
+                    continue
+                result.append(
+                    {
+                        "name": path.name,
+                        "stage": stage,
+                        "path": str(path.relative_to(self.sandbox)),
+                        "url": "/files/" + quote(path.relative_to(base).as_posix()),
+                        "size": size,
+                        "available": True,
+                        "legacy": True,
+                    }
+                )
+        return result
+
+    def outputs(
+        self,
+        report: str,
+        period: str,
+        location: str = "local",
+        run_id: str | None = None,
+    ) -> list[dict]:
+        validate_identity(report, period, location)
+        if run_id is not None and not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", run_id):
+            raise ValueError("Invalid report run")
+        entries = [
+            entry
+            for entry in self.entries()
+            if (entry["report_id"], entry["period"], entry["location"])
+            == (report, period, location)
+            and (run_id is None or entry["run_id"] == run_id)
+        ]
+        latest = {}
+        for entry in sorted(
+            entries, key=lambda item: (item["published_at"], item["id"])
+        ):
+            latest[(entry["stage"], entry["name"].casefold())] = entry
+        files = []
+        for entry in latest.values():
+            available, size = False, 0
+            try:
+                path = self._path(entry)
+                if path.is_file():
+                    size = path.stat().st_size
+                    available = True
+            except (OSError, ValueError):
+                pass
+            files.append(
+                {
+                    **{
+                        key: entry[key]
+                        for key in ("id", "name", "stage", "path", "asset_id", "run_id")
+                    },
+                    "url": "/api/output-files/" + entry["id"],
+                    "size": size,
+                    "available": available,
+                }
+            )
+        if run_id is None:
+            files.extend(
+                file
+                for file in self.legacy(report, period, location)
+                if (file["stage"], file["name"].casefold()) not in latest
+            )
+        return sorted(
+            files, key=lambda file: (STAGES.index(file["stage"]), file["name"])
+        )
+
+    def source(self, report: str, period: str, location: str, name: str) -> Path | None:
+        validate_identity(report, period, location)
+        filename = name + ".xlsx"
+        entries = [
+            entry
+            for entry in self.entries()
+            if (
+                entry["report_id"],
+                entry["period"],
+                entry["location"],
+                entry["stage"],
+                entry["name"].casefold(),
+            )
+            == (report, period, location, "sources", filename.casefold())
+        ]
+        sources = [entry for entry in entries if entry["asset_id"] == "source:" + name]
+        if sources:
+            latest = max(
+                sources, key=lambda entry: (entry["published_at"], entry["id"])
+            )
+            owner = max(
+                (
+                    entry
+                    for entry in entries
+                    if Path(entry["path"]) == Path(latest["path"])
+                ),
+                key=lambda entry: (entry["published_at"], entry["id"]),
+            )
+            if owner["asset_id"] != "source:" + name:
+                raise FileNotFoundError(
+                    f"Fetch source {name!r} first; its previous path was republished by another asset"
+                )
+            path = self._path(latest)
+            if not path.is_file():
+                raise FileNotFoundError(
+                    f"Fetched source {name!r} is unavailable. Fetch this source again."
+                )
+            return path
+        if entries:
+            return None  # A direct-path snapshot is not a named source fetch.
+        for file in self.legacy(report, period, location):
+            if (
+                file["stage"] == "sources"
+                and file["name"].casefold() == filename.casefold()
+            ):
+                return self.sandbox / file["path"]
+        return None
+
+    def reconcile_all(self, entries: list[dict]) -> None:
+        known: dict[str, set[tuple[str, str, str]]] = {}
+        for item in self.entries():
+            known.setdefault(item["run_id"], set()).add(
+                (item["asset_id"], item["stage"], item["name"])
+            )
+        for entry in entries:
+            self.reconcile(entry, known=known.get(entry["id"], set()))
+
+    def reconcile(
+        self, entry: dict, *, known: set[tuple[str, str, str]] | None = None
+    ) -> None:
+        """Recover missing receipts from durable successful native asset results."""
+        if not entry.get("output_policy"):
+            return  # Older runs are discovered by the resources adapter.
+        if known is None:
+            known = {
+                (item["asset_id"], item["stage"], item["name"])
+                for item in self.entries()
+                if item["run_id"] == entry["id"]
+            }
+        config = entry.get("configuration", {})
+        missing = []
+        for asset, status in entry.get("nodes", {}).items():
+            if status != "SUCCESS":
+                continue
+            outputs = []
+            if asset.startswith("source:"):
+                outputs.append(("sources", asset.removeprefix("source:") + ".xlsx"))
+            elif asset in config.get("steps", {}):
+                step = config["steps"][asset]
+                if step["type"] == "excel_table":
+                    outputs.append(("inputs", asset + ".xlsx"))
+                    if step.get("source_path"):
+                        outputs.append(("sources", asset + "_source.xlsx"))
+                elif step["type"] == "dbt_table":
+                    outputs.append(("processed", asset + ".xlsx"))
+                else:
+                    outputs.append(("reports", step["output_filename"]))
+            for stage, filename in outputs:
+                if (asset, stage, filename) in known:
+                    continue
+                missing.append((asset, stage, filename))
+        if not missing:
+            return  # Do not contact old roots for fully recorded runs.
+        try:
+            policy = OutputPolicy.from_dict(entry["output_policy"])
+        except (OSError, ValueError):
+            return
+        when = int(
+            (
+                entry.get("end_time")
+                or datetime.fromisoformat(entry["created_at"]).timestamp()
+            )
+            * 1_000_000_000
+        )
+        for asset, stage, filename in missing:
+            try:
+                path = policy.file_path(
+                    entry["report_id"],
+                    entry["month"],
+                    stage,
+                    filename,
+                    entry["report_location"],
+                )
+                if path.is_file():
+                    self.publish(
+                        policy,
+                        entry["report_id"],
+                        entry["month"],
+                        entry["report_location"],
+                        asset,
+                        entry["id"],
+                        [(stage, path)],
+                        published_at=when,
+                    )
+            except (OSError, ValueError):
+                continue

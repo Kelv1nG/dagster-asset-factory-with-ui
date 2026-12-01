@@ -5,7 +5,8 @@ from typing import Any
 from fastapi import APIRouter
 
 from my_project.api.dependencies import WorkspaceDependency
-from my_project.api.schemas import FolderSettings
+from my_project.api.schemas import FolderSettings, OutputPreview
+from my_project.output_settings import preview
 
 router = APIRouter(prefix="/api", tags=["Workspace"])
 
@@ -25,3 +26,21 @@ def configure(
     settings: FolderSettings, workspace: WorkspaceDependency
 ) -> dict[str, Any]:
     return workspace.configure_reports(settings.model_dump(exclude_unset=True))
+
+
+@router.post("/output-preview", summary="Preview output paths without saving settings")
+def output_preview(
+    request: OutputPreview, workspace: WorkspaceDependency
+) -> dict[str, Any]:
+    settings = request.model_dump(
+        exclude_unset=True,
+        exclude={"report_id", "month", "location", "output_filename"},
+    )
+    return preview(
+        workspace.library,
+        settings,
+        request.report_id,
+        request.month,
+        request.location,
+        request.output_filename,
+    )

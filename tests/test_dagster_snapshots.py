@@ -15,6 +15,7 @@ from my_project.dagster_backend.definitions import load_definitions
 from my_project.dagster_backend.snapshots import SnapshotCatalog
 from my_project.report_library import ReportConflict, write_configuration
 from my_project.workspace import Workspace
+from tests.report_helpers import directory_link
 
 
 class DagsterSnapshotsTest(unittest.TestCase):
@@ -47,6 +48,28 @@ class DagsterSnapshotsTest(unittest.TestCase):
         with self.assertRaises(ReportConflict):
             self.catalog.prepare("monthly_sales", "local", first.revision)
 
+    def test_output_settings_are_pinned_and_invalidate_the_snapshot_identity(self):
+        first = self.prepare()
+        self.workspace.configure_reports(
+            {
+                "output_root": str(self.workspace.root.parent / "exports"),
+                "output_template": "{period}/{report}/{stage}",
+            }
+        )
+        second = self.prepare()
+        self.assertNotEqual(first.snapshot_id, second.snapshot_id)
+        self.assertEqual(first.revision, second.revision)
+        self.assertEqual(
+            first.output_policy["root"], str(self.workspace.root / "output")
+        )
+        self.catalog.activate(second)
+        descriptor = json.loads(
+            (self.workspace.root / "execution/active.json").read_text()
+        )
+        self.assertEqual(
+            descriptor["output_policy"]["template"], "{period}/{report}/{stage}"
+        )
+
     def test_native_definitions_have_named_job_and_live_source_references(self):
         prepared = self.prepare()
         self.catalog.activate(prepared)
@@ -66,7 +89,7 @@ class DagsterSnapshotsTest(unittest.TestCase):
             self.assertEqual(job.tags["workbench/snapshot_id"], prepared.snapshot_id)
             self.assertEqual(
                 os.environ["REPORT_STORAGE_ROOT"],
-                str(self.workspace.root / "resources"),
+                str(self.workspace.root / "output"),
             )
         self.assertEqual(len(prepared.asset_keys), 6)
 
@@ -85,7 +108,7 @@ class DagsterSnapshotsTest(unittest.TestCase):
             load_definitions(self.workspace.root / "execution/active.json")
             self.assertEqual(
                 os.environ["REPORT_STORAGE_ROOT"],
-                str(self.workspace.root / "resources/shared"),
+                str(self.workspace.root / "output/shared"),
             )
 
     def test_external_template_change_invalidates_cached_snapshot(self):
@@ -107,6 +130,20 @@ class DagsterSnapshotsTest(unittest.TestCase):
     def test_missing_active_descriptor_loads_empty_bootstrap(self):
         definitions = load_definitions(self.workspace.root / "execution/active.json")
         self.assertEqual(list(definitions.assets or []), [])
+
+    def test_code_location_can_load_when_an_old_destination_is_redirected(self):
+        prepared = self.prepare()
+        self.catalog.activate(prepared)
+        root = self.workspace.root / "output"
+        root.rmdir()
+        moved = self.workspace.root.parent / "moved"
+        moved.mkdir()
+        directory_link(root, moved)
+        with patch.dict(os.environ):
+            definitions = load_definitions(
+                self.workspace.root / "execution/active.json"
+            )
+            self.assertIsNotNone(definitions.resolve_job_def("workbench_report"))
 
     def test_descriptor_cannot_load_a_report_outside_the_snapshot_cache(self):
         descriptor = self.workspace.root / "execution/active.json"

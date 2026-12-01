@@ -141,7 +141,7 @@ class AnalystUITest(unittest.TestCase):
         self.assertTrue(run["logs"])
         output = (
             self.workspace.root
-            / "resources/monthly_sales/reports/2026-10/monthly_sales.xlsx"
+            / "output/monthly_sales/2026-10/reports/monthly_sales.xlsx"
         )
         original = output.read_bytes()
         book = load_workbook(output, data_only=True)

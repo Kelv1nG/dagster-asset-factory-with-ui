@@ -4,6 +4,7 @@ import json
 import re
 import threading
 import time
+from _thread import RLock
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -14,6 +15,8 @@ from my_project.dagster_backend.history import RunProjection
 from my_project.dagster_backend.models import EngineOperationError, EngineUnavailable
 from my_project.dagster_backend.runtime import DagsterRuntime
 from my_project.dagster_backend.snapshots import SnapshotCatalog
+from my_project.output_artifacts import ArtifactStore
+from my_project.output_settings import validate_policy
 from my_project.report_library import ReportConflict, ReportLibrary, atomic_text
 from my_project.report_workspace import REPORT_PARTITIONS
 
@@ -34,6 +37,7 @@ class ExecutionService:
         *,
         api: DagsterApi | None = None,
         build_id: str | None = None,
+        mutation_lock: RLock | None = None,
     ):
         self.root = root.resolve()
         self.library = library
@@ -46,6 +50,7 @@ class ExecutionService:
         self.condition = threading.Condition(self.lock)
         self.start_lock = threading.Lock()
         self.refresh_lock = threading.RLock()
+        self.mutation_lock = mutation_lock or threading.RLock()
         self.preparing = False
         self.closed = False
         self.loaded_snapshot: str | None = None
@@ -99,6 +104,22 @@ class ExecutionService:
         *,
         asset_id: str | None = None,
     ) -> dict:
+        with self.mutation_lock:
+            report, config, available = self.reserve(
+                report_id, month, location, revision, asset_id
+            )
+        return self.submit(
+            report_id, month, location, report, config, available, asset_id
+        )
+
+    def reserve(
+        self,
+        report_id: str,
+        month: str,
+        location: str,
+        revision: str | None,
+        asset_id: str | None,
+    ) -> tuple[dict, dict, dict]:
         if (
             not re.fullmatch(r"\d{4}-\d{2}", month)
             or month + "-01" not in REPORT_PARTITIONS.get_partition_keys()
@@ -112,7 +133,7 @@ class ExecutionService:
         config = report["configuration"]
         if config.get("storage_path") is not None:
             raise ValueError(
-                "Use the sandbox's default output storage in this prototype"
+                "Configure the output folder in Folder settings rather than the report's storage_path"
             )
         available = {name: (report_id, name) for name in config["steps"]}
         available.update(
@@ -151,9 +172,24 @@ class ExecutionService:
                         report_id, location, month, config, asset_id
                     )
                 self.preparing = True
+        return report, config, available
+
+    def submit(
+        self,
+        report_id: str,
+        month: str,
+        location: str,
+        report: dict,
+        config: dict,
+        available: dict,
+        asset_id: str | None,
+    ) -> dict:
         entry = None
         try:
-            prepared = self.catalog.prepare(report_id, location, report["revision"])
+            policy = validate_policy(self.library, self.library.settings, (month,))
+            prepared = self.catalog.prepare(
+                report_id, location, report["revision"], output_policy=policy
+            )
             keys = (
                 (available[asset_id],) if asset_id is not None else prepared.asset_keys
             )
@@ -167,6 +203,7 @@ class ExecutionService:
                 "report_source": str(self.library.folder(report_id, location)),
                 "source_revision": prepared.revision,
                 "snapshot_path": str(prepared.snapshot_path),
+                "output_policy": prepared.output_policy,
                 "month": month,
                 "asset_id": asset_id,
                 "selection": [list(key) for key in keys],
@@ -390,6 +427,7 @@ class ExecutionService:
             cursor = page.cursor
             entry["event_cursor"] = cursor
             self.projection.record(entry, page.events)
+            ArtifactStore(self.root).reconcile(entry)
             entry["events_complete"] = not page.has_more
             if not page.has_more:
                 break
@@ -450,6 +488,7 @@ class ExecutionService:
         with self.refresh_lock:
             entries = self.entries()
             self.projection.restore_missing(entries)
+            ArtifactStore(self.root).reconcile_all(entries)
             for entry in entries:
                 if (
                     entry["status"] not in TERMINAL

@@ -10,6 +10,15 @@ Location = Literal["local", "shared"]
 class FolderSettings(BaseModel):
     shared_reports_path: str | None = None
     default_location: Location = "local"
+    output_root: str | None = None
+    output_template: str = "{report}/{period}/{stage}"
+
+
+class OutputPreview(FolderSettings):
+    report_id: str = "monthly_sales"
+    month: str = Field(pattern=r"^\d{4}-\d{2}$", default="2026-12")
+    location: Location = "local"
+    output_filename: str = "report.xlsx"
 
 
 class ReportDraft(BaseModel):

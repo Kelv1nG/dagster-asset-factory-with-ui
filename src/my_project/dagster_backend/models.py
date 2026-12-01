@@ -30,6 +30,7 @@ class PreparedReport:
     location: str
     revision: str
     asset_keys: tuple[AssetKeyPath, ...]
+    output_policy: dict | None = None
 
 
 @dataclass(frozen=True)

@@ -1,5 +1,6 @@
 """Paths and monthly partition boundaries shared by report components."""
 
+import json
 import os
 import re
 from collections.abc import Callable
@@ -8,6 +9,8 @@ from datetime import datetime
 from pathlib import Path
 
 import dagster as dg
+
+from my_project.output_layout import OutputPolicy
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 REPORT_PARTITIONS = dg.MonthlyPartitionsDefinition(
@@ -48,6 +51,9 @@ class ReportWorkspace:
     partition_start: datetime
     partition_end: datetime
     storage_path: Path | None = None
+    output_policy: OutputPolicy | None = None
+    sandbox_path: Path | None = None
+    report_location: str = "local"
 
     def __post_init__(self):
         identifier(self.report_name)
@@ -72,6 +78,10 @@ class ReportWorkspace:
     @property
     def storage_directory(self) -> Path:
         """Report folder containing published sources and workbook outputs."""
+        if self.output_policy is not None:
+            return self.output_policy.root / (
+                "shared" if self.report_location == "shared" else ""
+            )
         return (
             self.storage_path
             if self.storage_path is not None
@@ -84,6 +94,13 @@ class ReportWorkspace:
         Args:
             stage: Fixed generated folder name, such as sources or reports.
         """
+        if self.output_policy is not None:
+            return self.output_policy.directory(
+                self.report_name,
+                self.partition_start.strftime("%Y-%m"),
+                stage,
+                self.report_location,
+            )
         path = self.storage_directory / stage / self.partition_start.strftime("%Y-%m")
         if path.resolve() != path:
             raise ValueError(
@@ -129,11 +146,101 @@ class ReportWorkspace:
             raise ValueError("Output path escapes the workspace")
         return path
 
+    def fetched_source_path(self, name: str) -> Path:
+        """Read the latest fetched copy even if output preferences changed."""
+        identifier(name)
+        if self.sandbox_path is not None:
+            from my_project.output_artifacts import ArtifactStore
+
+            path = ArtifactStore(self.sandbox_path).source(
+                self.report_name,
+                self.partition_start.strftime("%Y-%m"),
+                self.report_location,
+                name,
+            )
+            if path is not None:
+                return path
+            raise FileNotFoundError(
+                f"Fetch source {name!r} first; no fetched copy is registered for this period"
+            )
+        return self.source_path(name)
+
+    def record_publications(
+        self, metadata: dict, asset_key: dg.AssetKey, launch_id: str
+    ) -> None:
+        if self.output_policy is None or self.sandbox_path is None:
+            return
+        from my_project.output_artifacts import ArtifactStore
+
+        asset_id = (
+            "source:" + asset_key.path[-1]
+            if len(asset_key.path) == 3
+            else asset_key.path[-1]
+        )
+        files = []
+        source_key = (
+            "source_path" if len(asset_key.path) == 3 else "published_source_path"
+        )
+        for key in (source_key, "preview_path", "report_path"):
+            if not metadata.get(key):
+                continue
+            path = Path(metadata[key])
+            for stage, directory in (
+                ("sources", self.sources_dir),
+                ("inputs", self.inputs_dir),
+                ("processed", self.processed_dir),
+                ("reports", self.reports_dir),
+            ):
+                if path.parent == directory:
+                    files.append((stage, path))
+        ArtifactStore(self.sandbox_path).publish(
+            self.output_policy,
+            self.report_name,
+            self.partition_start.strftime("%Y-%m"),
+            self.report_location,
+            asset_id,
+            launch_id,
+            files,
+        )
+
     def create(self) -> None:
         """Create this report partition's working directories."""
         if not self.directory.resolve().is_relative_to(self.root):
             raise ValueError("Report workspace escapes its root")
         self.directory.mkdir(parents=True, exist_ok=True)
+        if self.output_policy is not None and self.sandbox_path is not None:
+            from my_project.output_artifacts import ArtifactStore
+            from my_project.output_ownership import MARKER, claim_directory
+
+            period = self.partition_start.strftime("%Y-%m")
+            directories = [
+                (
+                    stage,
+                    self.output_policy.directory(
+                        self.report_name, period, stage, self.report_location
+                    ),
+                )
+                for stage in ("sources", "inputs", "processed", "reports")
+            ]
+            adopt = any(
+                not (directory / MARKER).exists() and any(directory.glob("*.xlsx"))
+                for _stage, directory in directories
+            )
+            known = (
+                {
+                    Path(entry["path"])
+                    for entry in ArtifactStore(self.sandbox_path).entries()
+                }
+                if adopt
+                else set()
+            )
+            for stage, directory in directories:
+                claim_directory(
+                    self.sandbox_path,
+                    directory,
+                    (self.report_name, self.report_location, period, stage),
+                    known,
+                )
         for path in (
             self.sources_dir,
             self.inputs_dir,
@@ -160,6 +267,18 @@ class ReportWorkspace:
         """
         window = context.partition_time_window
         root = project_path(os.environ.get("REPORT_WORKSPACE_ROOT", "workspaces"))
+        if storage_path is None and os.environ.get("REPORT_OUTPUT_POLICY"):
+            return cls(
+                root,
+                report_name,
+                window.start,
+                window.end,
+                output_policy=OutputPolicy.from_dict(
+                    json.loads(os.environ["REPORT_OUTPUT_POLICY"])
+                ),
+                sandbox_path=Path(os.environ["REPORT_SANDBOX_ROOT"]),
+                report_location=os.environ["REPORT_LOCATION"],
+            )
         if storage_path is None:
             storage_root = project_path(
                 os.environ.get("REPORT_STORAGE_ROOT", "resources")
@@ -201,7 +320,12 @@ def component_definitions(
             if validate_paths is not None:
                 validate_paths(workspace)
             workspace.create()
-            return dg.MaterializeResult(metadata=run(workspace))
+            metadata = run(workspace)
+            if workspace.output_policy is not None:
+                workspace.record_publications(
+                    metadata, asset_key, context.run.tags["analyst_launch"]
+                )
+            return dg.MaterializeResult(metadata=metadata)
         except Exception as error:
             raise dg.Failure(
                 description=f"{asset_key.to_user_string()} [{context.partition_key}]: {error}"

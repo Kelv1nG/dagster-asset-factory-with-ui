@@ -85,7 +85,7 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
         identifier(asset_name)
         destination = table_identifier(self.target_table)
         if self.source is not None:
-            source = staged = workspace.source_path(self.source)
+            source = staged = workspace.fetched_source_path(self.source)
             if not staged.is_file():
                 raise FileNotFoundError(f"Fetch source {self.source!r} first: {staged}")
         else:
@@ -155,4 +155,9 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
             "row_count": count,
             "preview_path": str(preview),
             "source_path": str(staged),
+            **(
+                {"published_source_path": str(staged)}
+                if self.source_path is not None
+                else {}
+            ),
         }

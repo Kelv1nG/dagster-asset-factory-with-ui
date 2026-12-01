@@ -94,7 +94,7 @@ def run_smoke(root: Path, workspace: Path, imports_only: bool = False) -> dict:
             if run["status"] != "SUCCESS":
                 raise RuntimeError(f"Packaged report failed: {run['console']}")
             output = (
-                workspace / "resources/monthly_sales/reports/2026-10/monthly_sales.xlsx"
+                workspace / "output/monthly_sales/2026-10/reports/monthly_sales.xlsx"
             )
             book = load_workbook(output, data_only=True)
             try:

@@ -8,6 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from my_project.dagster_backend.models import PreparedReport
+from my_project.output_layout import OutputPolicy
 from my_project.report_library import (
     ReportConflict,
     ReportLibrary,
@@ -25,7 +26,14 @@ class SnapshotCatalog:
         self.folder = self.root / "execution"
         self.lock = threading.RLock()
 
-    def prepare(self, report_id: str, location: str, revision: str) -> PreparedReport:
+    def prepare(
+        self,
+        report_id: str,
+        location: str,
+        revision: str,
+        *,
+        output_policy: OutputPolicy | None = None,
+    ) -> PreparedReport:
         with self.lock:
             data = self.library.read(report_id, location)
             if data["revision"] != revision:
@@ -33,7 +41,13 @@ class SnapshotCatalog:
                     "The report changed before the run started. Reload and try again."
                 )
             source = self.library.folder(report_id, location).resolve()
-            identity = json.dumps([report_id, location, str(source), revision])
+            policy = (
+                output_policy
+                or OutputPolicy.from_settings(self.root, self.library.settings)
+            ).as_dict()
+            identity = json.dumps(
+                [report_id, location, str(source), revision, policy], sort_keys=True
+            )
             snapshot_id = hashlib.sha256(identity.encode()).hexdigest()
             cache = self.folder / "snapshots"
             cache.mkdir(parents=True, exist_ok=True)
@@ -49,7 +63,13 @@ class SnapshotCatalog:
                 + [(report_id, name) for name in sorted(config["steps"])]
             )
             prepared = PreparedReport(
-                snapshot_id, destination / "report", report_id, location, revision, keys
+                snapshot_id,
+                destination / "report",
+                report_id,
+                location,
+                revision,
+                keys,
+                policy,
             )
             if destination.is_dir():
                 existing = json.loads(
@@ -92,6 +112,7 @@ class SnapshotCatalog:
             "location": prepared.location,
             "revision": prepared.revision,
             "asset_keys": prepared.asset_keys,
+            "output_policy": prepared.output_policy,
         }
 
     def activate(self, prepared: PreparedReport) -> None:

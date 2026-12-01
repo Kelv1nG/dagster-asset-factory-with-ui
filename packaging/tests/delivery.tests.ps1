@@ -143,7 +143,7 @@ try {
     Assert-Delivery ($finished.build_id -ceq $firstId) 'The run lost the application build identity.'
     $files = @(Invoke-LocalApi "$($initial.Url)/api/outputs?report=monthly_sales&month=2026-10&location=local")
     Assert-Delivery ($files.Count -eq 6) 'The report did not produce six workbooks.'
-    $workbook = Join-Path $sandbox 'resources\monthly_sales\reports\2026-10\monthly_sales.xlsx'
+    $workbook = Join-Path $sandbox 'output\monthly_sales\2026-10\reports\monthly_sales.xlsx'
     $null = & $publisherPython -I -B -c 'import sys;from openpyxl import load_workbook;b=load_workbook(sys.argv[1],data_only=True);assert b.active.cell(b.active.max_row,2).value==1400;b.close()' $workbook
     if ($LASTEXITCODE -ne 0) { throw 'The generated workbook has the wrong total.' }
     $checks.report_execution = 'passed'

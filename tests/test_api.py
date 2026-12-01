@@ -179,7 +179,8 @@ class ApiTest(unittest.TestCase):
         external.mkdir()
         (external / "private.xlsx").write_bytes(b"outside sandbox")
         resources = self.workspace.root / "resources"
-        resources.rmdir()
+        if resources.exists():
+            resources.rmdir()
         directory_link(resources, external)
         try:
             self.assertEqual(http(self.workspace, "/files/private.xlsx")[0], 404)
@@ -198,11 +199,11 @@ class ApiTest(unittest.TestCase):
         )
         prepare = self.workspace.execution.catalog.prepare
 
-        def paused_preparation(*args):
+        def paused_preparation(*args, **kwargs):
             entered.set()
             if not release.wait(timeout=10):
                 raise TimeoutError("Test did not release preparation")
-            return prepare(*args)
+            return prepare(*args, **kwargs)
 
         def close():
             closing.set()

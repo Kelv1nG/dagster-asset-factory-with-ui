@@ -7,7 +7,6 @@ import shutil
 import subprocess
 import threading
 from pathlib import Path
-from urllib.parse import quote
 from uuid import uuid4
 
 import dagster as dg
@@ -20,6 +19,8 @@ from my_project.app_runtime import (
     worker_command,
 )
 from my_project.dagster_backend.execution import ExecutionService
+from my_project.output_artifacts import ArtifactStore
+from my_project.output_ownership import sandbox_owner
 from my_project.report_library import ReportLibrary, copy_bundle
 from my_project.report_workspace import identifier
 from my_project.ui_worker import write_json
@@ -37,7 +38,7 @@ class Workspace:
         self.startup_warnings: list[str] = []
         self.lock = threading.RLock()
         self.closed = False
-        for name in ("reports", "resources", "workspaces", "state", "runs"):
+        for name in ("reports", "output", "workspaces", "state", "runs"):
             (self.root / name).mkdir(parents=True, exist_ok=True)
         config = self.root / "state/dagster.yaml"
         if not config.exists():
@@ -49,8 +50,9 @@ class Workspace:
                 ignore=shutil.ignore_patterns("__pycache__", "target", "logs"),
             )
         self.library = ReportLibrary(self.root)
+        sandbox_owner(self.root)
         self.execution = ExecutionService(
-            self.root, self.library, build_id=self.build_id
+            self.root, self.library, build_id=self.build_id, mutation_lock=self.lock
         )
         for path in (self.root / "runs").glob("*.json"):
             entry = json.loads(path.read_text(encoding="utf-8"))
@@ -95,10 +97,10 @@ class Workspace:
         return self.library.read(report_id, location)
 
     def configure_reports(self, data: dict) -> dict:
-        with self.lock:
+        with self.lock, self.execution.refresh_lock, self.execution.lock:
             if self.busy():
                 raise ValueError(
-                    "Wait for the active run to finish before changing report folders"
+                    "Wait for the active run to finish before changing folder settings"
                 )
             return self.library.configure(data)
 
@@ -302,39 +304,14 @@ class Workspace:
             return entries[:30]
 
     def outputs(
-        self, report_id: str, month: str, location: str = "local"
+        self,
+        report_id: str,
+        month: str,
+        location: str = "local",
+        *,
+        run_id: str | None = None,
     ) -> list[dict]:
-        identifier(report_id)
-        if location not in {"local", "shared"}:
-            raise ValueError("Choose Shared or Local for the report location")
-        if not re.fullmatch(r"\d{4}-\d{2}", month):
-            raise ValueError("Invalid month")
-        root = self.root / "resources"
-        if location == "shared":
-            root = root / "shared"
-        root = root / report_id
-        files = []
-        for path in sorted(root.glob(f"*/{month}/*.xlsx")):
-            if path.name.startswith((".", "~$")) or not path.resolve().is_relative_to(
-                self.root / "resources"
-            ):
-                continue
-            try:
-                size = path.stat().st_size
-            except FileNotFoundError:
-                # Polling can overlap a writer's atomic replace/cleanup.
-                continue
-            files.append(
-                {
-                    "name": path.name,
-                    "stage": path.parent.parent.name,
-                    "path": str(path.relative_to(self.root)),
-                    "url": "/files/"
-                    + quote(path.relative_to(self.root / "resources").as_posix()),
-                    "size": size,
-                }
-            )
-        return files
+        return ArtifactStore(self.root).outputs(report_id, month, location, run_id)
 
     def close(self) -> None:
         with self.lock:

@@ -3,10 +3,13 @@
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import StreamingResponse
 
 from my_project.api.dependencies import WorkspaceDependency
 from my_project.api.schemas import Location, RunRequest
+from my_project.output_artifacts import ArtifactStore
+from my_project.output_downloads import workbook_response
+from my_project.output_layout import exact_path
 
 router = APIRouter(tags=["Runs"])
 
@@ -38,18 +41,34 @@ def list_outputs(
     report: str = "monthly_sales",
     month: str = "",
     location: Location = "local",
+    run_id: str | None = None,
 ) -> list[dict[str, Any]]:
-    return workspace.outputs(report, month, location)
+    return workspace.outputs(report, month, location, run_id=run_id)
+
+
+@router.get(
+    "/api/output-files/{artifact_id}", summary="Download a registered output workbook"
+)
+def download_output(
+    artifact_id: str, workspace: WorkspaceDependency
+) -> StreamingResponse:
+    try:
+        path = ArtifactStore(workspace.root).download(artifact_id)
+        return workbook_response(path)
+    except (OSError, ValueError, KeyError):
+        raise HTTPException(status_code=404, detail="File not found") from None
 
 
 @router.get("/files/{file_path:path}", summary="Download a generated Excel workbook")
-def download(file_path: str, workspace: WorkspaceDependency) -> FileResponse:
+def download(file_path: str, workspace: WorkspaceDependency) -> StreamingResponse:
     root = workspace.root / "resources"
-    path = (root / file_path).resolve()
+    try:
+        path = exact_path(root / file_path)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="File not found") from None
     if not path.is_relative_to(root) or path.suffix != ".xlsx" or not path.is_file():
         raise HTTPException(status_code=404, detail="File not found")
-    return FileResponse(
-        path,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        filename=path.name,
-    )
+    try:
+        return workbook_response(path)
+    except (OSError, ValueError):
+        raise HTTPException(status_code=404, detail="File not found") from None

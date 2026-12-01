@@ -27,7 +27,23 @@ def load_definitions(descriptor_path: Path) -> dg.Definitions:
         raise ValueError("Invalid report snapshot descriptor")
     scope = "shared" if descriptor["location"] == "shared" else ""
     os.environ["REPORT_WORKSPACE_ROOT"] = str(root / "workspaces" / scope)
-    os.environ["REPORT_STORAGE_ROOT"] = str(root / "resources" / scope)
+    if descriptor.get("output_policy"):
+        # Loading the service must not depend on an older destination still
+        # being reachable. Launch validation and the asset workspace check it
+        # again before writing; a new policy can then replace an offline one.
+        policy = descriptor["output_policy"]
+        if not Path(policy["root"]).is_absolute() or not isinstance(
+            policy["template"], str
+        ):
+            raise ValueError("Invalid output policy in report snapshot")
+        os.environ["REPORT_OUTPUT_POLICY"] = json.dumps(policy)
+        os.environ["REPORT_SANDBOX_ROOT"] = str(root)
+        os.environ["REPORT_LOCATION"] = descriptor["location"]
+        os.environ["REPORT_STORAGE_ROOT"] = str(Path(policy["root"]) / scope)
+    else:
+        for name in ("REPORT_OUTPUT_POLICY", "REPORT_SANDBOX_ROOT", "REPORT_LOCATION"):
+            os.environ.pop(name, None)
+        os.environ["REPORT_STORAGE_ROOT"] = str(root / "resources" / scope)
     loaded = load_report(snapshot)
     job = dg.define_asset_job(
         "workbench_report",

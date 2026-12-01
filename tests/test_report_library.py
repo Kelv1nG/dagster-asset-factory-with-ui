@@ -276,7 +276,7 @@ class SharedReportTest(unittest.TestCase):
         self.assertEqual(run["status"], "SUCCESS", run["console"])
         output = (
             self.workspace.root
-            / "resources/shared/monthly_sales/reports/2026-10/monthly_sales.xlsx"
+            / "output/shared/monthly_sales/2026-10/reports/monthly_sales.xlsx"
         )
         book = load_workbook(output, data_only=True)
         self.assertEqual(book.active["A1"].value, "Monthly sales - 2026-10")

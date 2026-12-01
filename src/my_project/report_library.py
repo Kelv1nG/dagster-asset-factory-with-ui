@@ -12,6 +12,7 @@ from uuid import uuid4
 
 import yaml
 
+from my_project.output_layout import DEFAULT_TEMPLATE
 from my_project.report_workspace import identifier
 
 IGNORED = {"target", "logs", "__pycache__", ".git"}
@@ -264,13 +265,28 @@ class ReportLibrary:
         self.workspace = workspace
         self.local = workspace / "reports"
         self.settings_path = workspace / "settings.json"
-        self.settings = {"shared_reports_path": None, "default_location": "local"}
+        self.settings = {
+            "shared_reports_path": None,
+            "default_location": "local",
+            "output_root": None,
+            "output_template": DEFAULT_TEMPLATE,
+        }
         if self.settings_path.exists():
             self.settings.update(
                 json.loads(self.settings_path.read_text(encoding="utf-8"))
             )
 
     def configure(self, settings: dict) -> dict:
+        from my_project.output_settings import validate_policy
+
+        if "shared_reports_path" in settings and "default_location" not in settings:
+            settings = {
+                **settings,
+                "default_location": "shared"
+                if settings["shared_reports_path"]
+                else "local",
+            }
+        settings = {**self.settings, **settings}
         shared = str(settings.get("shared_reports_path") or "").strip()
         location = settings.get("default_location", "shared" if shared else "local")
         if location not in {"shared", "local"}:
@@ -290,15 +306,26 @@ class ReportLibrary:
             raise ValueError(
                 "Set a shared reports folder before choosing Shared as the default"
             )
-        self.settings = {
+        proposed = {
+            **settings,
             "shared_reports_path": shared or None,
             "default_location": location,
         }
-        atomic_text(self.settings_path, json.dumps(self.settings, indent=2))
+        policy = validate_policy(self, proposed)
+        proposed["output_root"] = (
+            str(policy.root) if proposed.get("output_root") else None
+        )
+        proposed["output_template"] = policy.template
+        atomic_text(self.settings_path, json.dumps(proposed, indent=2))
+        self.settings = proposed
         return self.describe()
 
     def describe(self) -> dict:
-        return {**self.settings, "local_reports_path": str(self.local)}
+        return {
+            **self.settings,
+            "local_reports_path": str(self.local),
+            "default_output_root": str(self.workspace / "output"),
+        }
 
     def root(self, location: str) -> Path:
         if location == "local":

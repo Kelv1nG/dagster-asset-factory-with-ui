@@ -72,7 +72,7 @@ class ApiRuntimeTest(unittest.TestCase):
                     self.assertIn(b"/docs-assets/swagger-ui-bundle.js", response.read())
                 # Use the real HTTP parser: some TestClient/httpx combinations
                 # decode a URL twice before constructing the ASGI scope.
-                output = sandbox / "resources/monthly_sales/reports/2026-10"
+                output = sandbox / "output/monthly_sales/2026-10/reports"
                 output.mkdir(parents=True)
                 for name in ("test%20file.xlsx", "test file.xlsx"):
                     (output / name).write_bytes(name.encode())
