@@ -90,8 +90,15 @@ do not execute package build hooks or download parser binaries.
 
 The runtime is moved to a different folder containing spaces before its own
 interpreter runs the acceptance check. That check imports the native dependencies,
-starts the validation and report workers, executes real dbt, verifies six workbook
-outputs and the October total of 1400, and checks that the runtime was not changed.
+starts the private Dagster service, executes real dbt through GraphQL, verifies six
+workbook outputs and the October total of 1400, reruns only the SQL summary asset,
+cancels a running dbt query, and reruns after cancellation. It also checks that the
+runtime was not changed. Full acceptance requires a fresh sandbox; import-only
+launcher checks do not start services or edit reports.
+The first installation allows up to five minutes for cold native imports. Cached
+launches skip that installation probe; application readiness has its own 90-second
+limit. A freshly extracted runtime took 147.672 seconds for the import probe on
+this development PC; this is separate from service startup and report execution.
 Only then does the builder create:
 
 ```text
@@ -144,6 +151,9 @@ Initialization is idempotent when files/defaults match. It refuses to replace an
 existing different bootstrap or deployment default. Application publication does
 not change these bootstrap files. Initial shared-folder defaults are applied to a
 new sandbox; an analyst's existing `settings.json` wins.
+This native-backend branch changes launcher wait limits. Its local acceptance uses
+a fresh deployment and cache. Existing deployment bootstraps need an explicit
+refresh before rollout; publishing an application ZIP does not update them.
 The defaults schema is illustrated in
 [`packaging/deployment.example.json`](../packaging/deployment.example.json).
 
@@ -203,3 +213,12 @@ ledger and is not claimed as a separately diagnosed/fixed application bug.
 UNC/SMB, manual desktop/browser checks, and a target analyst environment without
 development tools or internet remain unverified. Python/frontend tests do not
 substitute for those checks; the package is not yet cleared for analyst rollout.
+
+On December 1, 2026, the native Dagster integration passed 186 Python tests,
+28 frontend tests, 11 launcher checks, and all 10 applicable local delivery checks.
+Build `0.1.0-20261201.6` passed relocated full-report, single-asset, cancellation
+and rerun acceptance, verified six workbooks and total 1400, retained run build
+identity and left the runtime unchanged. Its ZIP is 230,201,743 bytes (219.54 MiB).
+Native and delivery receipts are beside that archive under `dist/releases/`.
+See the [integration verification record](superpowers/plans/2026-12-01-ui-fastapi-dagster-api-progress.md)
+for timings, decisions and the remaining rollout checks.

@@ -37,18 +37,48 @@ def run_model(
         "--vars",
         json.dumps(variables),
     ]
-    result = subprocess.run(
+    process = subprocess.Popen(
         command,
         cwd=project,
         env={**os.environ, "DBT_SEND_ANONYMOUS_USAGE_STATS": "false"},
         stderr=subprocess.STDOUT,
-        check=False,
     )
-    if result.returncode:
+    try:
+        while True:
+            try:
+                returncode = process.wait(timeout=0.2)
+                break
+            except subprocess.TimeoutExpired:
+                # Windows' infinite subprocess wait postpones Python's signal
+                # handling. Bounded waits let Dagster interrupt the asset.
+                continue
+    except BaseException:
+        if process.poll() is None:
+            if os.name == "nt":
+                try:
+                    subprocess.run(
+                        ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                        check=False,
+                        capture_output=True,
+                        timeout=10,
+                    )
+                except (OSError, subprocess.TimeoutExpired):
+                    # Keep the original Dagster interruption and still reap the
+                    # child if Windows' optional tree helper is unavailable.
+                    process.kill()
+            else:
+                process.terminate()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+        raise
+    if returncode:
         from dagster_dbt.errors import DagsterDbtCliRuntimeError
 
         raise DagsterDbtCliRuntimeError(
-            description=f"dbt failed with exit code {result.returncode}. See console output and {artifacts / 'logs/dbt.log'}."
+            description=f"dbt failed with exit code {returncode}. See console output and {artifacts / 'logs/dbt.log'}."
         )
     return (
         json.loads((artifacts / "manifest.json").read_text(encoding="utf-8")),

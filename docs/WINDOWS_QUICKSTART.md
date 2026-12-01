@@ -8,6 +8,18 @@
 
 To explore the API, add `/docs` to the app's address in your browser.
 
+## Run or stop work
+
+- **Run report** runs all steps for the chosen month.
+- Select a node and choose **Run this asset** to rerun just that step using its
+  existing inputs. Changed settings are saved first.
+- Choose **Cancel run** in Run activity to stop the active run. Wait for it to end
+  before running again. Completed files stay saved.
+  If a cancellation warning appears, use **Retry cancel**.
+
+If a canceled or failed input blocks another asset, rerun that input first.
+Rerunning SQL does not regenerate the final Excel file; run its report node afterward.
+
 ## Stop it
 
 Close the console window. Closing just the browser leaves the app running.
@@ -16,6 +28,7 @@ Close the console window. Closing just the browser leaves the app running.
 
 Once a deployment folder is set up, double-click **Open Workbench.cmd** there.
 After that, use the **Report Workbench** desktop shortcut.
+The first installation verifies the bundled components and may take a few minutes.
 
 When a new release is published, close the console and reopen that shortcut to
 get the update. Your reports and settings stay saved.

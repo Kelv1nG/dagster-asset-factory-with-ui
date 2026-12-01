@@ -8,6 +8,9 @@ export async function api(path, method = 'GET', data) {
   if (!response.ok) {
     const error = new Error(result.error || 'The request could not be completed.');
     error.status = response.status;
+    error.code = result.code;
+    error.launchId = result.launch_id;
+    error.assetIds = result.asset_ids;
     throw error;
   }
   return result;

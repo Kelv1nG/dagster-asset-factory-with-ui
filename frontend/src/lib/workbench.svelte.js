@@ -19,6 +19,7 @@ export function createWorkbench() {
     view: 'workflow',
     dirty: false,
     working: false,
+    canceling: false,
     polling: false,
     runs: [],
     outputs: [],
@@ -39,7 +40,7 @@ export function createWorkbench() {
       && (run.report_location || 'local') === model.reportLocation,
   );
   const activeRun = () => model.runs.find(
-    (run) => ['QUEUED', 'RUNNING'].includes(run.status),
+    (run) => ['QUEUED', 'RUNNING', 'CANCELING'].includes(run.status),
   );
 
   function notify(message = '', kind = 'error') {
@@ -67,7 +68,7 @@ export function createWorkbench() {
     try {
       await action();
     } catch (error) {
-      model.conflict = error.status === 409;
+      model.conflict = error.status === 409 && (!error.code || error.code === 'report_conflict');
       notify(error.message);
     } finally {
       model.working = false;
@@ -187,6 +188,27 @@ export function createWorkbench() {
     changed();
   }
 
+  function startRun(assetId) {
+    const { reportId, month, reportLocation } = model;
+    return perform(async () => {
+      if (model.dirty) await saveReport();
+      let run;
+      try {
+        run = await api('/api/runs', 'POST', {
+          report_id: reportId, month, location: reportLocation, revision: model.revision,
+          ...(assetId ? { asset_id: assetId } : {}),
+        });
+      } catch (error) {
+        if (error.status === 503) await refreshRuns().catch(() => {});
+        throw error;
+      }
+      model.runs.unshift({ ...run, nodes: {}, logs: [] });
+      model.selectedRun = run.id;
+      model.activityOpen = true;
+      toast(assetId ? `${assetId} started. Follow its progress below.` : 'Report started. Follow its progress below.');
+    });
+  }
+
   return {
     state: model,
     notify,
@@ -258,17 +280,26 @@ export function createWorkbench() {
       });
     },
     run() {
-      const { reportId, month, reportLocation } = model;
-      return perform(async () => {
-        if (model.dirty) await saveReport();
-        const run = await api('/api/runs', 'POST', {
-          report_id: reportId, month, location: reportLocation, revision: model.revision,
-        });
-        model.runs.unshift({ ...run, nodes: {}, logs: [] });
-        model.selectedRun = run.id;
-        model.activityOpen = true;
-        toast('Report started. Follow its progress below.');
-      });
+      return startRun();
+    },
+    runAsset(assetId) {
+      return startRun(assetId);
+    },
+    async cancelRun(launchId) {
+      if (model.canceling) return;
+      refreshVersion += 1;
+      model.canceling = true;
+      notify();
+      try {
+        const run = await api(`/api/runs/${encodeURIComponent(launchId)}/cancel`, 'POST');
+        const index = model.runs.findIndex((entry) => entry.id === launchId);
+        if (index >= 0) model.runs[index] = { ...model.runs[index], ...run };
+        toast(run.status === 'CANCELING' ? 'Cancellation requested.' : 'Run status updated.');
+      } catch (error) {
+        notify(error.message);
+      } finally {
+        model.canceling = false;
+      }
     },
     async selectRun(run) {
       model.selectedRun = run.id;

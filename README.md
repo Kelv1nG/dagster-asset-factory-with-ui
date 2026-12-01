@@ -20,7 +20,10 @@ Run `uv run python -m my_project.ui --workspace ./analyst-sandbox` to open the
 custom report editor. On Windows, double-click `launch-ui.bat` after installing
 the project dependencies. The prototype copies the demo into your own sandbox,
 supports editable nodes and dependencies, and runs real reports with progress,
-asset outputs, and persistent history. The Svelte UI includes dark and light
+asset outputs, and persistent history. **Run report** runs the graph; select a node
+and choose **Run this asset** to rerun just that step, or **Cancel run** to stop
+active work. FastAPI delegates execution to a private local Dagster service.
+The Svelte UI includes dark and light
 themes; its built assets are included, so analysts do not need npm. See the
 [UI guide](docs/UI.md) for launch and frontend development instructions.
 

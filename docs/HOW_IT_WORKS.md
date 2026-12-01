@@ -1,136 +1,126 @@
-# How the UI API and Dagster work together
+# How the UI, FastAPI and Dagster work together
 
-**The UI describes what you want. The Python backend handles your request. A
-worker runs the report, with Dagster controlling the order of its steps and
-recording what happened.** These parts run on your computer.
-
-## The parts and their jobs
-
-| Part | What it does |
-| --- | --- |
-| **UI** | The Svelte app in your browser. Shows the canvas, edits settings, sends requests, and displays progress. |
-| **Backend and API** | A FastAPI application served by Uvicorn. Its routes receive the UI's requests, check their data, and call the Workspace service to manage reports and workers. |
-| **Worker** | A separate Python process started for a report run. This lets the backend keep answering requests while the report executes. |
-| **Dagster** | The execution engine used inside the report worker. Runs the asset steps in dependency order and records successes, failures, and logs. |
-
-The backend serves both the compiled UI files and the API from the same local
-address. Node.js builds the UI beforehand; it does not run the packaged backend.
+**Analysts use our UI. FastAPI handles its requests. Dagster's API manages report
+execution, progress and cancellation behind the scenes.** Everything runs locally.
 
 ```mermaid
 flowchart TD
-    UI["Browser UI"] <-->|"HTTP requests and JSON responses"| API["FastAPI routes"]
-    API -->|"Python method call"| SERVICE["Workspace service"]
-    SERVICE -->|"Starts a separate process"| DAGSTER
-    subgraph WORKER["Report worker"]
-        DAGSTER["Dagster coordinates execution"] --> STEPS["Python report steps"]
-    end
-    STEPS --> FILES["Working database and Excel files"]
-    DAGSTER --> STATE["Local run and event storage"]
-    SERVICE -->|"Reads progress"| STATE
-    API -->|"Serves downloads"| FILES
+    UI[Analyst UI] <-->|REST and JSON| API[FastAPI]
+    API --> WS[Workspace service]
+    WS --> EXEC[Execution service]
+    EXEC <-->|Private GraphQL API| DAG[Dagster webserver]
+    DAG --> CODE[Managed report code location]
+    CODE --> WORKER[Dagster run worker]
+    WORKER --> STEPS[Excel, DuckDB and dbt steps]
 ```
 
-## Explore the API
+## What stays running
 
-Start the app normally and add `/docs` to its local address, for example
-`http://127.0.0.1:8765/docs`. The page groups endpoints into **Workspace**,
-**Reports**, and **Runs**. Expand an endpoint to see its fields and response codes.
-**Try it out** sends a real request to your running app; saving and running there
-affect the same sandbox as the UI. The documentation works without internet access.
-The machine-readable API description is at `/openapi.json`.
+The launcher starts FastAPI and a private Dagster service. Dagster keeps the report
+code location available. Those services stay up while the app's console is open.
+Dagster can start a separate worker for each report or asset run; that worker exits
+when the run ends. Keeping the services available does not remove all per-run
+startup costs. Node.js is needed for development builds, not by packaged users.
 
-For a run, the exact call chain is:
+The browser calls only FastAPI. The internal Dagster address is managed by the app;
+analysts do not need Dagster's native UI or GraphQL syntax.
+
+## When you save
+
+The browser sends the edited configuration, SQL and layout to `PUT /api/report`.
+A short-lived validation process checks that the report definitions can load.
+If valid, the files are saved. Saving does not run report assets.
+
+Shared report revisions protect against overwriting another analyst's changes.
+A conflict preserves your browser draft so you can reload or save a local copy.
+
+## When you run a report or one asset
+
+1. **The UI saves a changed draft**, then calls `POST /api/runs` with the report,
+   month, location and revision. Run this asset also supplies its `asset_id`.
+2. **Workspace delegates to the execution service.** It checks the request and
+   prepares an immutable snapshot of configuration, SQL and templates. Unchanged
+   report revisions reuse a cached snapshot. Source workbook references are read
+   when their asset runs.
+3. **The execution service prepares Dagster.** A changed snapshot is loaded into
+   the managed code location. The snapshot is pinned until the execution ends.
+4. **FastAPI's backend submits through GraphQL.** Dagster receives the named job,
+   month and selected asset keys, then launches its run worker. Run report selects
+   the full graph; Run this asset selects just that node.
+5. **The worker executes the asset functions.** Our code reads Excel, operates on
+   DuckDB, invokes dbt and renders workbooks. Dagster controls dependency order and
+   records events and materializations.
+6. **The UI polls FastAPI.** The backend retrieves status, events and captured logs
+   from Dagster's API and translates them into the existing activity display.
+   Generated Excel files are downloaded through FastAPI.
+
+Rerunning an asset creates a new materialization for the selected month. Its
+upstream assets do not run automatically: their saved data must be available.
+For example, rerunning `summary` reuses that month's extracted tables. Rerunning
+`report` renders Excel from existing transformed tables.
+
+If an input asset started and then failed or was canceled, run it successfully
+again before running dependent assets. The app remembers this across restarts.
+A full report run can rebuild the prerequisites as well. Only one execution is
+allowed per sandbox, protecting its working database.
+
+The canvas shows the latest known activity of each asset for the selected month;
+running one asset does not erase the other nodes' history. Run activity describes
+the selected individual run.
+
+## Cancellation and reopening
+
+Cancel run sends a cancellation request through FastAPI to Dagster. The UI shows
+Canceling until Dagster confirms the run ended. Our dbt wrapper handles interruption
+and waits for its child to stop, allowing the database to be used by a later run.
+Cancellation preserves files already written; it is not rollback.
+If cancellation cannot be confirmed, its warning stays visible and **Retry cancel**
+lets you request it again. The app keeps checking status and blocks another run
+until the active execution has ended. Final events are reconciled before dependent
+asset reuse, and captured logs continue loading through their final diagnostic.
+
+Closing the console stops the app's owned service tree, including its workers.
+Closing only the browser leaves the app running. On Windows, process ownership
+also stops descendants if the app crashes. Reopening reconciles an interrupted
+native run only after verifying its previous service owner and process tree have
+stopped. A lost submission response is checked against Dagster rather than blindly
+submitted again.
+
+## Where files live
 
 ```text
-Browser: POST /api/runs with {report_id, month, location, revision}
-  -> FastAPI: api/runs.py checks the RunRequest model
-  -> Workspace.launch(): validates, snapshots, records QUEUED, starts a process
-  -> python -m my_project.ui_worker run <sandbox> <run record>
-  -> ui_worker.py: loads the assets and calls dagster.materialize(...)
+reports/                         Local definitions and templates
+execution/snapshots/<key>/report/ Cached immutable report revisions
+execution/sessions/              Service ownership and recovery records
+execution/projections/           Rebuildable per-month asset status
+runs/<id>.json                   Launch journal and native run identity
+state/                           Dagster runs, events and captured logs
+workspaces/                      Working DuckDB databases and dbt artifacts
+resources/                       Source snapshots, table previews and final Excel
 ```
 
-The route calls Workspace directly as a Python method. The worker is a separate
-process. No HTTP call to a Dagster server is involved. FastAPI runs the blocking
-service calls in its thread pool, so health checks remain responsive during them.
+Shared definitions can live in a team folder. Working data and generated files
+remain in the local sandbox, with separate Local/Shared paths. Older worker-based
+history and `.log` files remain readable.
 
-## When you edit and save
-
-Editing a field, moving a node, or changing a connection first changes a draft in
-the browser. Saving sends that draft to the backend with `PUT /api/report`.
-
-The backend starts a short-lived validation worker. It uses Dagster to check that
-the report definitions can load, including their dependency graph. If valid, the
-backend saves the YAML configuration, SQL files, and canvas layout. Saving does
-not execute the report or produce its output workbooks.
-
-A connection sets execution order. For example, connecting `raw` to `summary`
-makes `summary` wait for `raw`; the SQL still specifies which database table to read.
-Dragging boxes changes their saved positions, not their execution order.
-
-## When you click Run report
-
-1. **The UI saves a changed draft**, then sends the report ID, month, location,
-   and revision to `POST /api/runs`.
-2. **The backend checks the request** and validates the report. It copies the
-   report bundle into a run-specific snapshot and records a `QUEUED` launch.
-3. **The backend starts the report worker** and returns the launch ID to the UI.
-   The full report continues in that separate process.
-4. **The worker loads the snapshot into Dagster assets.** An asset is an executable
-   step representing a source or processing result. The worker calls Dagster's
-   `materialize()` for the selected month.
-5. **Dagster executes the steps.** In the sales example, Python code fetches the
-   workbook, extracts tables into DuckDB, runs the dbt transformation, and renders
-   the final Excel report. A dbt step starts an additional Python subprocess.
-6. **The UI asks for updates about every two seconds.** `GET /api/runs` returns
-   progress assembled from launch records, Dagster events, and the worker's console
-   log. `GET /api/outputs` lists generated workbooks for download.
-
-The UI never calls Dagster directly. The backend reads Dagster's stored records
-and translates them into node statuses such as `RUNNING`, `SUCCESS`, and `FAILURE`.
-One report can run at a time in each sandbox. Separate sandboxes can run independently.
-
-## Dagster dbt and DuckDB have different jobs
-
-- **Dagster** decides when a step may run and records its execution.
-- **dbt** manages the SQL model transformation.
-- **DuckDB** stores the working tables and executes the SQL.
-- **The Excel libraries** read source workbooks and write the final workbook.
-
-Your canvas is the custom UI for these operations. The normal application does
-not require a separate Dagster webserver or daemon.
-
-## Where things are kept
-
-Inside your sandbox:
-
-```text
-reports/                    Saved local report definitions and templates
-runs/<id>/report/           A report snapshot for that run
-runs/<id>.json and .log     Launch status and worker console output
-state/                      Dagster run and event storage
-workspaces/                 Working DuckDB databases and dbt artifacts
-resources/                  Source snapshots, inspection exports, final reports
-```
-
-Shared definitions may live in a team folder, but execution data stays in your
-local sandbox. The report snapshot protects a run from later definition edits;
-external input files still need to be accessible when the run reads them.
-
-Closing the browser leaves the Python application running. Closing its console
-stops the application and any active report worker.
-
-## Where to look in the code
+## Where to look in code
 
 | File | Responsibility |
 | --- | --- |
-| [workbench.svelte.js](../frontend/src/lib/workbench.svelte.js) | Browser draft, Save and Run actions, progress polling. |
-| [ui.py](../src/my_project/ui.py) | Launcher, sandbox ownership, Uvicorn startup and shutdown. |
-| [api/app.py](../src/my_project/api/app.py) | FastAPI app, error handling, local docs, and UI files. |
-| [api/schemas.py](../src/my_project/api/schemas.py) | Typed request fields and validation rules. |
-| [api/workspace.py](../src/my_project/api/workspace.py), [api/reports.py](../src/my_project/api/reports.py), [api/runs.py](../src/my_project/api/runs.py) | Routes grouped by their purpose. |
-| [workspace.py](../src/my_project/workspace.py) | Report operations, worker launches, and status responses. |
-| [report_library.py](../src/my_project/report_library.py) | Reading, saving, copying, and snapshotting report bundles. |
-| [ui_worker.py](../src/my_project/ui_worker.py) | Validation and report-worker entry points; calls Dagster. |
-| [components/report.py](../src/my_project/components/report.py) | Turns the report configuration into connected Dagster assets. |
+| [workbench.svelte.js](../frontend/src/lib/workbench.svelte.js) | Browser draft, run/rerun/cancel actions and polling. |
+| [api/runs.py](../src/my_project/api/runs.py) | Typed REST routes for runs and cancellation. |
+| [workspace.py](../src/my_project/workspace.py) | Report editing, file access and the execution facade. |
+| [dagster_backend/execution.py](../src/my_project/dagster_backend/execution.py) | Submission journal, cancellation and reconciliation. |
+| [dagster_backend/graphql.py](../src/my_project/dagster_backend/graphql.py) | Native GraphQL operations and response decoding. |
+| [dagster_backend/runtime.py](../src/my_project/dagster_backend/runtime.py) | Private services, readiness, ownership and shutdown. |
+| [dagster_backend/snapshots.py](../src/my_project/dagster_backend/snapshots.py) | Cached immutable report revisions. |
+| [dagster_backend/definitions.py](../src/my_project/dagster_backend/definitions.py) | Loads a snapshot as the native `workbench_report` job. |
+| [dagster_backend/history.py](../src/my_project/dagster_backend/history.py) | Monthly status and invalid-input projection. |
+| [components/report.py](../src/my_project/components/report.py) | Builds connected Dagster assets from configuration. |
+| [ui_worker.py](../src/my_project/ui_worker.py) | Short-lived validation; legacy run entry point for compatibility. |
 
-For operating the app, see the [Windows quick start](WINDOWS_QUICKSTART.md).
+Start normally and add `/docs` to the app's address to explore our FastAPI routes.
+See the [Windows quick start](WINDOWS_QUICKSTART.md) for operating instructions.
+
+This version supports manual full-report and single-asset runs. Scheduling, queues,
+remote execution and selecting several assets together remain outside this version.

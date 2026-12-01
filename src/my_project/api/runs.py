@@ -14,8 +14,17 @@ router = APIRouter(tags=["Runs"])
 @router.post("/api/runs", summary="Validate a report and start its Dagster worker")
 def start_run(request: RunRequest, workspace: WorkspaceDependency) -> dict[str, Any]:
     return workspace.launch(
-        request.report_id, request.month, request.location, request.revision
+        request.report_id,
+        request.month,
+        request.location,
+        request.revision,
+        asset_id=request.asset_id,
     )
+
+
+@router.post("/api/runs/{launch_id}/cancel", summary="Cancel a running report or asset")
+def cancel_run(launch_id: str, workspace: WorkspaceDependency) -> dict[str, Any]:
+    return workspace.cancel(launch_id)
 
 
 @router.get("/api/runs", summary="Read recent runs, step statuses, and logs")

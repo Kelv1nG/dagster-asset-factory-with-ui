@@ -11,6 +11,7 @@ from starlette.exceptions import HTTPException
 
 from my_project.api import reports, runs
 from my_project.api import workspace as workspace_routes
+from my_project.dagster_backend.models import EngineUnavailable, UpstreamRebuildRequired
 from my_project.report_library import ReportConflict
 from my_project.workspace import Workspace
 
@@ -23,12 +24,29 @@ def create_app(workspace: Workspace, static_root: Path | None = None) -> FastAPI
     static = (static_root or STATIC).resolve()
     app = FastAPI(
         title="Report Workbench API",
-        description="Local report editing and execution. Routes call the Workspace service, which starts Dagster workers.",
+        description="Local report editing and execution. Workspace delegates runs, asset reruns and cancellation to a private Dagster GraphQL service.",
         version="0.1.0",
         docs_url=None,
         redoc_url=None,
     )
     app.state.workspace = workspace
+
+    @app.exception_handler(UpstreamRebuildRequired)
+    async def rebuild_required(_request: Request, error: UpstreamRebuildRequired):
+        return JSONResponse(
+            {
+                "error": str(error),
+                "code": "upstream_rebuild_required",
+                "asset_ids": error.asset_ids,
+            },
+            status_code=409,
+        )
+
+    @app.exception_handler(EngineUnavailable)
+    async def engine_unavailable(_request: Request, error: EngineUnavailable):
+        return JSONResponse(
+            {"error": str(error), "code": "engine_unavailable"}, status_code=503
+        )
 
     @app.middleware("http")
     async def local_requests(request: Request, call_next):

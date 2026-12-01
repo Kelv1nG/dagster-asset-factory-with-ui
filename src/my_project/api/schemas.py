@@ -32,3 +32,8 @@ class RunRequest(BaseModel):
     month: str = Field(pattern=r"^\d{4}-\d{2}$", examples=["2026-10"])
     location: Location = "local"
     revision: str | None = Field(default=None, description="Report revision to run")
+    asset_id: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Run one step or source:NAME; omit to run the full report",
+    )

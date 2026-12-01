@@ -11,6 +11,8 @@ import unittest
 from pathlib import Path
 from urllib.request import ProxyHandler, build_opener
 
+import psutil
+
 
 class ApiRuntimeTest(unittest.TestCase):
     def test_ephemeral_servers_publish_identity_and_duplicate_launch_reuses_owner(self):
@@ -104,6 +106,12 @@ class ApiRuntimeTest(unittest.TestCase):
                 for process, log in processes:
                     try:
                         if process.poll() is None:
+                            try:
+                                descendants = psutil.Process(process.pid).children(
+                                    recursive=True
+                                )
+                            except psutil.NoSuchProcess:
+                                descendants = []
                             if os.name == "nt":
                                 subprocess.run(
                                     ["taskkill", "/PID", str(process.pid), "/T", "/F"],
@@ -113,5 +121,9 @@ class ApiRuntimeTest(unittest.TestCase):
                             else:
                                 os.killpg(process.pid, signal.SIGTERM)
                             process.wait(timeout=10)
+                            _, alive = psutil.wait_procs(descendants, timeout=10)
+                            self.assertFalse(
+                                alive, "A test-owned service survived forced cleanup"
+                            )
                     finally:
                         log.close()

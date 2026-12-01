@@ -68,6 +68,8 @@ def serve_workspace(args: argparse.Namespace, session: RuntimeSession) -> None:
             )
         elif args.deployment is not None:
             apply_deployment_defaults(workspace, args.deployment)
+        print("Starting Report Workbench…", flush=True)
+        workspace.start_engine()
         with socket.create_server(("127.0.0.1", args.port)) as listener:
             port = listener.getsockname()[1]
             url = f"http://127.0.0.1:{port}"

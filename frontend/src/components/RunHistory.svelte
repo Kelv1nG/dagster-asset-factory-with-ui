@@ -25,7 +25,7 @@
           {#each entries as run (run.id)}
             <tr class:selected={selectedRun === run.id}>
               <td>{startedAt(run)}</td>
-              <td><strong>{run.month}</strong></td>
+              <td><strong>{run.month}</strong>{#if run.asset_id}<div>Asset: {run.asset_id}</div>{/if}</td>
               <td><StatusBadge status={run.status} /></td>
               <td>{run.duration !== undefined ? `${run.duration}s` : '—'}</td>
               <td>

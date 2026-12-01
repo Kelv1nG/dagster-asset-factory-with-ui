@@ -4,7 +4,7 @@
   import { TYPES } from '../lib/graph.mjs';
   import { fieldsFor } from '../lib/settings.js';
 
-  let { node, config, sql, invalidValues, busy, onfield, onsql, ondependency, onremove } = $props();
+  let { node, config, sql, invalidValues, busy, onfield, onsql, ondependency, onremove, onrun } = $props();
   const type = $derived(node ? TYPES[node.type] : null);
   const upstream = $derived(node ? Object.keys(config.steps).filter((name) => name !== node.id) : []);
 
@@ -66,6 +66,7 @@
     </div>
     <footer>
       <span>Changes apply when saved</span>
+      <button id="run-asset" class="button small secondary" disabled={busy} onclick={() => onrun(node.id)}>Run this asset</button>
       <button id="delete-node" class="text-danger" disabled={busy} onclick={() => onremove(node)}>Remove node</button>
     </footer>
   {:else}
@@ -144,6 +145,7 @@
 
   footer {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
     align-items: center;
     gap: 8px;

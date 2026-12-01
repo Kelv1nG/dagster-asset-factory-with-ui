@@ -88,6 +88,22 @@ def validate_app_wheel(wheel: Path) -> None:
         "my_project/ui_static/docs-assets/swagger-ui.css",
         "my_project/ui_static/docs-assets/favicon-32x32.png",
     }
+    required |= {
+        f"my_project/dagster_backend/{name}.py"
+        for name in (
+            "__init__",
+            "models",
+            "runtime",
+            "owned_process",
+            "process_host",
+            "windows_job",
+            "snapshots",
+            "definitions",
+            "graphql",
+            "execution",
+            "history",
+        )
+    }
     with ZipFile(wheel) as package:
         names = set(package.namelist())
         if missing := required - names:

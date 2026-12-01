@@ -1,0 +1,124 @@
+"""Native job snapshots preserve edits, references, and Local/Shared identity."""
+
+import json
+import os
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import dagster as dg
+import yaml
+
+from my_project.dagster_backend.definitions import load_definitions
+from my_project.dagster_backend.snapshots import SnapshotCatalog
+from my_project.report_library import ReportConflict, write_configuration
+from my_project.workspace import Workspace
+
+
+class DagsterSnapshotsTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="report snapshots ")
+        self.addCleanup(directory.cleanup)
+        self.workspace = Workspace(Path(directory.name) / "sandbox")
+        self.addCleanup(self.workspace.close)
+        self.catalog = SnapshotCatalog(self.workspace.root, self.workspace.library)
+
+    def prepare(self, location="local"):
+        report = self.workspace.report("monthly_sales", location)
+        return self.catalog.prepare("monthly_sales", location, report["revision"])
+
+    def test_snapshot_cache_reuses_revision_but_changed_sql_gets_a_new_snapshot(self):
+        first = self.prepare()
+        self.assertEqual(first, self.prepare())
+        sql = self.workspace.root / "reports/monthly_sales/dbt/models/summary.sql"
+        original = sql.read_text()
+        sql.write_text(original + "\n-- changed trial\n", encoding="utf-8")
+        second = self.prepare()
+        self.assertNotEqual(first.snapshot_id, second.snapshot_id)
+        self.assertEqual(
+            (first.snapshot_path / "dbt/models/summary.sql").read_text(), original
+        )
+        self.assertIn(
+            "changed trial",
+            (second.snapshot_path / "dbt/models/summary.sql").read_text(),
+        )
+        with self.assertRaises(ReportConflict):
+            self.catalog.prepare("monthly_sales", "local", first.revision)
+
+    def test_native_definitions_have_named_job_and_live_source_references(self):
+        prepared = self.prepare()
+        self.catalog.activate(prepared)
+        config = yaml.safe_load((prepared.snapshot_path / "defs.yaml").read_text())[
+            "attributes"
+        ]
+        self.assertEqual(
+            config["sources"]["sales_pack"]["path"],
+            str(self.workspace.root / "reports/monthly_sales/source.xlsx"),
+        )
+        with patch.dict(os.environ):
+            definitions = load_definitions(
+                self.workspace.root / "execution/active.json"
+            )
+            dg.Definitions.validate_loadable(definitions)
+            job = definitions.resolve_job_def("workbench_report")
+            self.assertEqual(job.tags["workbench/snapshot_id"], prepared.snapshot_id)
+            self.assertEqual(
+                os.environ["REPORT_STORAGE_ROOT"],
+                str(self.workspace.root / "resources"),
+            )
+        self.assertEqual(len(prepared.asset_keys), 6)
+
+    def test_same_report_id_in_shared_location_has_a_distinct_snapshot_and_scope(self):
+        shared = self.workspace.root.parent / "shared"
+        shared.mkdir()
+        shutil.copytree(
+            self.workspace.root / "reports/monthly_sales", shared / "monthly_sales"
+        )
+        self.workspace.configure_reports({"shared_reports_path": str(shared)})
+        local = self.prepare()
+        prepared = self.prepare("shared")
+        self.assertNotEqual(local.snapshot_id, prepared.snapshot_id)
+        self.catalog.activate(prepared)
+        with patch.dict(os.environ):
+            load_definitions(self.workspace.root / "execution/active.json")
+            self.assertEqual(
+                os.environ["REPORT_STORAGE_ROOT"],
+                str(self.workspace.root / "resources/shared"),
+            )
+
+    def test_external_template_change_invalidates_cached_snapshot(self):
+        folder = self.workspace.root / "reports/monthly_sales"
+        external = self.workspace.root.parent / "template.xlsx"
+        shutil.copy2(folder / "template.xlsx", external)
+        config = self.workspace.report("monthly_sales")["configuration"]
+        config["steps"]["report"]["template_path"] = str(external)
+        write_configuration(folder, config)
+        first = self.prepare()
+        external.write_bytes(external.read_bytes() + b"changed")
+        second = self.prepare()
+        self.assertNotEqual(first.snapshot_id, second.snapshot_id)
+        self.assertNotEqual(
+            (first.snapshot_path / "_templates/report.xlsx").read_bytes(),
+            external.read_bytes(),
+        )
+
+    def test_missing_active_descriptor_loads_empty_bootstrap(self):
+        definitions = load_definitions(self.workspace.root / "execution/active.json")
+        self.assertEqual(list(definitions.assets or []), [])
+
+    def test_descriptor_cannot_load_a_report_outside_the_snapshot_cache(self):
+        descriptor = self.workspace.root / "execution/active.json"
+        descriptor.parent.mkdir()
+        descriptor.write_text(
+            json.dumps(
+                {
+                    "snapshot_path": str(self.workspace.root / "reports/monthly_sales"),
+                    "snapshot_id": "a" * 64,
+                    "location": "local",
+                }
+            )
+        )
+        with self.assertRaisesRegex(ValueError, "snapshot"):
+            load_definitions(descriptor)

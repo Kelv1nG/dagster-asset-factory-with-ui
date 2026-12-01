@@ -67,7 +67,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(status, 422, body)
         self.assertIn("report_id", json.loads(body)["error"])
         self.assertIn("month", json.loads(body)["error"])
-        self.assertIsNone(self.workspace.process)
+        self.assertIsNone(self.workspace.execution.api)
         self.assertEqual(list((self.workspace.root / "runs").iterdir()), [])
 
     def test_unknown_location_is_rejected_with_a_json_error(self):
@@ -190,19 +190,19 @@ class ApiTest(unittest.TestCase):
                 resources.rmdir()  # Remove only this test's Windows junction.
             resources.mkdir()
 
-    def test_close_waits_for_validation_and_prevents_late_workers(self):
+    def test_close_waits_for_preparation_and_prevents_late_workers(self):
         entered, release, closing = (
             threading.Event(),
             threading.Event(),
             threading.Event(),
         )
-        validate = self.workspace.validate
+        prepare = self.workspace.execution.catalog.prepare
 
-        def paused_validation(configuration):
+        def paused_preparation(*args):
             entered.set()
             if not release.wait(timeout=10):
-                raise TimeoutError("Test did not release validation")
-            validate(configuration)
+                raise TimeoutError("Test did not release preparation")
+            return prepare(*args)
 
         def close():
             closing.set()
@@ -210,7 +210,10 @@ class ApiTest(unittest.TestCase):
 
         try:
             with (
-                patch.object(self.workspace, "validate", paused_validation),
+                patch.object(
+                    self.workspace.execution.catalog, "prepare", paused_preparation
+                ),
+                patch.object(self.workspace.execution.runtime, "start") as start,
                 ThreadPoolExecutor(max_workers=2) as pool,
             ):
                 launch = pool.submit(self.workspace.launch, "monthly_sales", "2026-10")
@@ -222,11 +225,11 @@ class ApiTest(unittest.TestCase):
                         cleanup.result(timeout=0.2)
                 finally:
                     release.set()
-                launch.result(timeout=30)
+                with self.assertRaisesRegex(ValueError, "stopping"):
+                    launch.result(timeout=30)
                 cleanup.result(timeout=15)
-            process = self.workspace.process
-            assert process is not None
-            self.assertIsNotNone(process.poll(), "Shutdown left a report worker alive")
+            start.assert_not_called()
+            self.assertFalse(self.workspace.execution.runtime.alive())
             with self.assertRaisesRegex(ValueError, "stopping"):
                 self.workspace.launch("monthly_sales", "2026-10")
         finally:
@@ -242,10 +245,8 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(status, 200, body)
         launch = json.loads(body)
         self.assertEqual(launch["status"], "QUEUED")
-        self.assertIsNotNone(self.workspace.process)
-        process = self.workspace.process
-        assert process is not None
-        process.wait(timeout=180)
+        self.assertIsNotNone(self.workspace.execution.api)
+        self.workspace.wait_for_run(launch["id"], timeout=180)
         status, body = http(self.workspace, "/api/runs")
         self.assertEqual(status, 200, body)
         run = next(item for item in json.loads(body) if item["id"] == launch["id"])

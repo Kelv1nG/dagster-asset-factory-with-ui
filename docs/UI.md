@@ -6,7 +6,7 @@ see [how the app works](HOW_IT_WORKS.md).
 The app runs locally with a compiled Svelte UI. The packaged Windows entry point
 is **Open Workbench.cmd**, followed by its local desktop shortcut; Python and app
 dependencies are included. See [Windows packaging](PACKAGING.md) for packaging
-and its pending native acceptance checks. Analysts do not need Node.js, npm, or
+and its remaining rollout checks. Analysts do not need Node.js, npm, or
 a separate frontend server.
 
 For source development, use an existing Python environment. From the project
@@ -42,8 +42,9 @@ On first launch into an empty workspace, the application copies the monthly sale
 example into `reports/monthly_sales`. Configuration, SQL, source workbook, and
 template edits then belong to this copy. Existing report folders are preserved.
 The workspace also contains `resources` (generated files), `workspaces` (working
-databases), `state` (Dagster history), and `runs` (launch records, report snapshots,
-and console logs). Report folder preferences are saved in `settings.json`.
+databases), `state` (Dagster history and captured logs), `runs` (launch journals),
+and `execution` (cached report snapshots, service ownership and asset status).
+Report folder preferences are saved in `settings.json`.
 Use different workspace paths for independent analyst sandboxes. Only one app
 instance should open a given workspace at a time.
 
@@ -102,8 +103,10 @@ Runs and downloads are filtered by both report name and location.
   are saved separately from report configuration. Source connections edit the
   extraction step's `source` reference.
 - Run saves a changed draft, then executes the entire report for that month
-  using real Dagster assets in a subprocess. One run is allowed at a time per
-  workspace. Progress, failures, and logs appear in the custom UI.
+  through the private Dagster API. Select a node and choose Run this asset to
+  materialize only that asset using existing upstream data. Cancel run remains
+  available in Run activity while execution is busy. One run is allowed at a
+  time per workspace. Progress, failures, and logs appear in the custom UI.
 - Assets shows the same nodes as produced files, with materialization status for
   the selected month. Runs shows persistent launch history and downloadable
   generated workbooks. A dependency link does not automatically select data or
@@ -121,7 +124,8 @@ Runs and downloads are filtered by both report name and location.
   showing it again restores the saved height.
 
 Closing the browser does not stop the application. Exiting the console stops its
-worker; incomplete launches appear as interrupted when reopened. Completed files
+owned Dagster services and workers; reopening reconciles stopped native runs.
+Completed files
 and history persist. There are no schedules, automatic retries, cross-report
 dependencies, authentication, or background Windows services in this prototype.
 The server binds only to loopback and is intended for a trusted local analyst.
@@ -183,8 +187,9 @@ npm test --prefix frontend
 ```
 
 The Python checks use real report copies, Dagster runs, dbt, DuckDB, and reopened
-Excel output. API tests use FastAPI's in-process TestClient; the runtime test also
-starts real loopback Uvicorn servers to check readiness and duplicate launches.
+Excel output. API tests use FastAPI's in-process TestClient; runtime tests also
+start real loopback Uvicorn/Dagster services to check readiness, duplicate launches,
+selection, cancellation and owner-crash recovery on Windows.
 Frontend tests rebuild the
 actual Svelte bundle, then exercise it in jsdom. They cover node editing, JSON
 drafts, dependencies, dragging, run status, history, theme persistence, and pure

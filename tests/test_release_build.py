@@ -63,6 +63,9 @@ class ReleaseBuildTest(unittest.TestCase):
     def test_missing_api_module_or_offline_docs_asset_is_rejected(self):
         for omitted in (
             "my_project/api/dependencies.py",
+            "my_project/dagster_backend/runtime.py",
+            "my_project/dagster_backend/process_host.py",
+            "my_project/dagster_backend/windows_job.py",
             "my_project/ui_static/docs-assets/swagger-ui-bundle.js",
             "my_project/ui_static/docs-assets/swagger-ui.css",
             "my_project/ui_static/docs-assets/favicon-32x32.png",

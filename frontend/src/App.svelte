@@ -172,7 +172,7 @@
             config={model.config}
             layout={model.layout}
             selected={model.selected}
-            statuses={latest?.nodes || {}}
+            statuses={latest?.asset_nodes || latest?.nodes || {}}
             busy={workbench.busy}
             onselect={(id) => { model.selected = id; }}
             onmove={moveNode}
@@ -182,7 +182,7 @@
             onarrange={() => { model.layout = {}; workbench.changed(); }}
           />
         {:else if model.view === 'assets'}
-          <AssetsView nodes={workbench.nodes} edges={workbench.edges} outputs={model.outputs} statuses={latest?.nodes || {}} month={model.month} />
+          <AssetsView nodes={workbench.nodes} edges={workbench.edges} outputs={model.outputs} statuses={latest?.asset_nodes || latest?.nodes || {}} month={model.month} />
         {:else}
           <RunHistory runs={model.runs} reportId={model.reportId} location={model.reportLocation} selectedRun={model.selectedRun} onselect={workbench.selectRun} />
         {/if}
@@ -198,6 +198,7 @@
           onsql={updateSql}
           ondependency={workbench.changeConnection}
           onremove={workbench.remove}
+          onrun={workbench.runAsset}
         />
       {/snippet}
       {#snippet activity()}
@@ -205,6 +206,9 @@
           run={workbench.displayRun}
           files={workbench.activityFiles}
           open={model.activityOpen}
+          activeRun={workbench.activeRun}
+          canceling={model.canceling}
+          oncancel={workbench.cancelRun}
           ontoggle={() => { model.activityOpen = !model.activityOpen; }}
         />
       {/snippet}

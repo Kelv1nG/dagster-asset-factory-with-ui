@@ -1,12 +1,14 @@
 import { defineConfig } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
-import { copyFileSync, mkdirSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 export default defineConfig({
   plugins: [svelte(), {
     name: 'offline-api-docs',
     closeBundle() {
+      const index = fileURLToPath(new URL('../src/my_project/ui_static/index.html', import.meta.url));
+      writeFileSync(index, readFileSync(index, 'utf8').replace(/\r\n?/g, '\n'));
       const output = new URL('../src/my_project/ui_static/docs-assets/', import.meta.url);
       mkdirSync(output, { recursive: true });
       for (const name of ['swagger-ui-bundle.js', 'swagger-ui.css', 'favicon-32x32.png', 'LICENSE', 'NOTICE', 'swagger-ui-bundle.js.LICENSE.txt']) {

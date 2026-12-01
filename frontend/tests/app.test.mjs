@@ -67,6 +67,7 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
   }
   let report = reports.get('local/monthly_sales');
   const failSharedSave = options.conflictOnSave;
+  const blockUpstream = options.upstreamError;
   const buildId = options.buildId || 'development';
   let settings = {
     shared_reports_path: options.shared ? '/team/reports' : null,
@@ -119,9 +120,13 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
       reports.set(`${cloned.location}/${copy.report_id}`, cloned);
       result = { id: copy.report_id, location: cloned.location };
     } else if (url === '/api/runs' && options.method === 'POST') {
-      result = { id: 'launch-one', ...JSON.parse(options.body), status: 'QUEUED', created_at: new Date().toISOString() };
+      if (blockUpstream) return { ok: false, status: 409, json: async () => ({ error: 'Rerun these input assets successfully first: raw', code: 'upstream_rebuild_required', asset_ids: ['raw'] }) };
+      result = { id: 'launch-one', backend: 'dagster-api', ...JSON.parse(options.body), status: 'QUEUED', created_at: new Date().toISOString() };
       result.report_location = result.location || 'local';
       runs.unshift({ ...result, nodes: {}, logs: [] });
+    } else if (url === '/api/runs/launch-one/cancel' && options.method === 'POST') {
+      runs[0].status = 'CANCELING';
+      result = runs[0];
     } else if (url === '/api/runs') {
       const snapshot = JSON.stringify(runs);
       if (delayRuns) {
@@ -154,6 +159,77 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
     close: () => window.close(),
   };
 }
+
+test('running one asset saves its SQL draft and submits only that asset', async () => {
+  const app = await openApp();
+  try {
+    await app.click('[aria-label="Configure summary"]');
+    const sql = app.byId('model-sql');
+    sql.value = 'select 42 as total';
+    sql.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    await tick();
+    assert.ok(app.byId('run-asset'), 'Selected nodes need a Run this asset action');
+    await app.click('#run-asset');
+    await waitFor(() => app.calls.some(({ url, options }) => url === '/api/runs' && options.method === 'POST'));
+    const runIndex = app.calls.findIndex(({ url, options }) => url === '/api/runs' && options.method === 'POST');
+    const saveIndex = app.calls.findIndex(({ url, options }) => url.startsWith('/api/report?') && options.method === 'PUT');
+    assert.ok(saveIndex >= 0 && saveIndex < runIndex);
+    const request = JSON.parse(app.calls[runIndex].options.body);
+    assert.equal(request.asset_id, 'summary');
+    assert.equal(request.month, '2026-10');
+    assert.equal(request.revision, 'local-saved');
+    assert.match(app.document.body.textContent, /summary/);
+  } finally { app.close(); }
+});
+
+test('Cancel run stays available while busy and stale polls cannot undo cancellation', async () => {
+  const app = await openApp();
+  try {
+    await app.click('#run');
+    await waitFor(() => app.runs.length === 1);
+    assert.ok(app.byId('cancel-run'), 'An active run needs a cancellation action');
+    assert.equal(app.byId('cancel-run').disabled, false);
+    app.delayNextRuns();
+    const poll = app.poll();
+    await waitFor(() => app.hasPendingRuns);
+    await app.click('#cancel-run');
+    app.releaseRuns();
+    await poll;
+    assert.match(app.document.body.textContent, /Canceling/);
+    assert.equal(app.byId('run').disabled, true);
+    assert.equal(app.byId('cancel-run').disabled, true);
+    assert.equal(app.calls.filter(({ url }) => url.endsWith('/cancel')).length, 1);
+    app.runs[0].status = 'CANCELED';
+    await app.poll();
+    assert.equal(app.byId('run').disabled, false);
+  } finally { app.close(); }
+});
+
+test('an unconfirmed cancellation offers an explicit retry while execution stays blocked', async () => {
+  const app = await openApp();
+  try {
+    await app.click('#run');
+    await waitFor(() => app.runs.length === 1);
+    app.runs[0].status = 'CANCELING';
+    app.runs[0].cancel_error = 'Cancellation is not confirmed. Retry cancel.';
+    app.runs[0].engine_warning = app.runs[0].cancel_error;
+    await app.poll();
+    assert.equal(app.byId('run').disabled, true);
+    assert.equal(app.byId('cancel-run').disabled, false);
+    assert.match(app.byId('cancel-run').textContent, /Retry cancel/);
+  } finally { app.close(); }
+});
+
+test('an input rebuild requirement is explained without offering report-conflict actions', async () => {
+  const app = await openApp(undefined, undefined, undefined, { upstreamError: true });
+  try {
+    await app.click('[aria-label="Configure summary"]');
+    await app.click('#run-asset');
+    await waitFor(() => app.byId('notice')?.textContent.includes('raw'));
+    assert.equal(app.byId('reload-report'), null);
+    assert.equal(app.runs.length, 0);
+  } finally { app.close(); }
+});
 
 test('compiled Svelte components preserve editing, connections, saving, and asset views', async () => {
   const app = await openApp();

@@ -124,7 +124,7 @@ class AnalystUITest(unittest.TestCase):
         )
         reopened = Workspace(self.workspace.root)
         self.assertEqual(reopened.runs()[0]["status"], "INTERRUPTED")
-        self.assertIsNone(reopened.process)
+        self.assertIsNone(reopened.execution.api)
         self.assertFalse(reopened.outputs("monthly_sales", "2026-10"))
 
     def test_real_manual_run_output_history_failure_and_preserved_output(self):
@@ -132,8 +132,7 @@ class AnalystUITest(unittest.TestCase):
         self.assertIn(self.workspace.runs()[0]["status"], {"QUEUED", "RUNNING"})
         with self.assertRaisesRegex(ValueError, "already running"):
             self.workspace.launch("monthly_sales", "2026-11")
-        assert self.workspace.process is not None
-        self.workspace.process.wait(timeout=120)
+        self.workspace.wait_for_run(entry["id"], timeout=120)
         run = self.workspace.runs()[0]
         self.assertEqual(run["id"], entry["id"])
         self.assertEqual(run["status"], "SUCCESS", run["console"])
@@ -159,9 +158,8 @@ class AnalystUITest(unittest.TestCase):
         data = self.workspace.report("monthly_sales")
         data["sql"]["summary"] = "select * from missing_table"
         self.workspace.save("monthly_sales", data)
-        self.workspace.launch("monthly_sales", "2026-10")
-        assert self.workspace.process is not None
-        self.workspace.process.wait(timeout=120)
+        failed_launch = self.workspace.launch("monthly_sales", "2026-10")
+        self.workspace.wait_for_run(failed_launch["id"], timeout=120)
         failed = self.workspace.runs()[0]
         self.assertEqual(failed["status"], "FAILURE", failed["console"])
         self.assertEqual(failed["nodes"]["summary"], "FAILURE")

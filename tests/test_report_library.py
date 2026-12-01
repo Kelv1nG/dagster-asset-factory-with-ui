@@ -260,7 +260,9 @@ class SharedReportTest(unittest.TestCase):
             "monthly_sales", "2026-10", "shared", saved["revision"]
         )
         snapshot = Path(entry["snapshot_path"])
-        self.assertTrue(snapshot.is_relative_to(self.workspace.root / "runs"))
+        self.assertTrue(
+            snapshot.is_relative_to(self.workspace.root / "execution/snapshots")
+        )
         self.assertEqual(entry["report_location"], "shared")
         (external_assets / "dbt/models/summary.sql").write_text(
             "select * from missing_table"
@@ -269,8 +271,7 @@ class SharedReportTest(unittest.TestCase):
         book.active["A1"] = "Changed after launch"
         book.save(external_assets / "template.xlsx")
         book.close()
-        assert self.workspace.process is not None
-        self.workspace.process.wait(timeout=120)
+        self.workspace.wait_for_run(entry["id"], timeout=120)
         run = self.workspace.runs()[0]
         self.assertEqual(run["status"], "SUCCESS", run["console"])
         output = (

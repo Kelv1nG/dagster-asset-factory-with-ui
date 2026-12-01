@@ -1,0 +1,104 @@
+"""Immutable report revisions shared by native run workers and their code location."""
+
+import hashlib
+import json
+import shutil
+import threading
+from pathlib import Path
+from uuid import uuid4
+
+from my_project.dagster_backend.models import PreparedReport
+from my_project.report_library import (
+    ReportConflict,
+    ReportLibrary,
+    atomic_text,
+    copy_bundle,
+    reference_path,
+    write_configuration,
+)
+
+
+class SnapshotCatalog:
+    def __init__(self, root: Path, library: ReportLibrary):
+        self.root = root.resolve()
+        self.library = library
+        self.folder = self.root / "execution"
+        self.lock = threading.RLock()
+
+    def prepare(self, report_id: str, location: str, revision: str) -> PreparedReport:
+        with self.lock:
+            data = self.library.read(report_id, location)
+            if data["revision"] != revision:
+                raise ReportConflict(
+                    "The report changed before the run started. Reload and try again."
+                )
+            source = self.library.folder(report_id, location).resolve()
+            identity = json.dumps([report_id, location, str(source), revision])
+            snapshot_id = hashlib.sha256(identity.encode()).hexdigest()
+            cache = self.folder / "snapshots"
+            cache.mkdir(parents=True, exist_ok=True)
+            # Keep dbt/model paths below Windows' common path-length limits;
+            # retain and verify the complete digest in the descriptor.
+            destination = cache / snapshot_id[:24]
+            config = data["configuration"]
+            keys = tuple(
+                [
+                    (report_id, "sources", name)
+                    for name in sorted(config.get("sources", {}))
+                ]
+                + [(report_id, name) for name in sorted(config["steps"])]
+            )
+            prepared = PreparedReport(
+                snapshot_id, destination / "report", report_id, location, revision, keys
+            )
+            if destination.is_dir():
+                existing = json.loads(
+                    (destination / "descriptor.json").read_text(encoding="utf-8")
+                )
+                if existing["snapshot_id"] != snapshot_id:
+                    raise ValueError("Report snapshot cache identity collision")
+                return prepared
+            staging = cache / (".s-" + uuid4().hex[:12])
+            try:
+                copied = copy_bundle(source, staging / "report", data, revision)
+                # Definitions and templates are immutable; source workbooks are
+                # read afresh on a rerun, including sources inside the bundle.
+                for name, settings in config.get("sources", {}).items():
+                    copied["sources"][name]["path"] = str(
+                        reference_path(source, settings["path"])
+                    )
+                for name, step in config["steps"].items():
+                    if step.get("source_path"):
+                        copied["steps"][name]["source_path"] = str(
+                            reference_path(source, step["source_path"])
+                        )
+                write_configuration(staging / "report", copied)
+                descriptor = self.descriptor(prepared)
+                atomic_text(staging / "descriptor.json", json.dumps(descriptor))
+                staging.rename(destination)
+            finally:
+                if staging.exists():
+                    assert staging.resolve().is_relative_to(cache.resolve())
+                    shutil.rmtree(staging)
+            return prepared
+
+    @staticmethod
+    def descriptor(prepared: PreparedReport) -> dict:
+        return {
+            "schema": 1,
+            "snapshot_id": prepared.snapshot_id,
+            "snapshot_path": str(prepared.snapshot_path),
+            "report_id": prepared.report_id,
+            "location": prepared.location,
+            "revision": prepared.revision,
+            "asset_keys": prepared.asset_keys,
+        }
+
+    def activate(self, prepared: PreparedReport) -> None:
+        # ExecutionService serializes activation against live/uncertain runs.
+        with self.lock:
+            if not prepared.snapshot_path.is_relative_to(self.folder / "snapshots"):
+                raise ValueError("Invalid report snapshot")
+            atomic_text(
+                self.folder / "active.json", json.dumps(self.descriptor(prepared))
+            )

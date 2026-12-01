@@ -4,10 +4,8 @@ import json
 import os
 import re
 import shutil
-import signal
 import subprocess
 import threading
-from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import quote
 from uuid import uuid4
@@ -21,8 +19,9 @@ from my_project.app_runtime import (
     runtime_environment,
     worker_command,
 )
-from my_project.report_library import ReportConflict, ReportLibrary, copy_bundle
-from my_project.report_workspace import REPORT_PARTITIONS, identifier
+from my_project.dagster_backend.execution import ExecutionService
+from my_project.report_library import ReportLibrary, copy_bundle
+from my_project.report_workspace import identifier
 from my_project.ui_worker import write_json
 
 EXAMPLE = Path(__file__).parent / "defs/monthly_sales"
@@ -38,7 +37,6 @@ class Workspace:
         self.startup_warnings: list[str] = []
         self.lock = threading.RLock()
         self.closed = False
-        self.process: subprocess.Popen | None = None
         for name in ("reports", "resources", "workspaces", "state", "runs"):
             (self.root / name).mkdir(parents=True, exist_ok=True)
         config = self.root / "state/dagster.yaml"
@@ -51,9 +49,12 @@ class Workspace:
                 ignore=shutil.ignore_patterns("__pycache__", "target", "logs"),
             )
         self.library = ReportLibrary(self.root)
+        self.execution = ExecutionService(
+            self.root, self.library, build_id=self.build_id
+        )
         for path in (self.root / "runs").glob("*.json"):
             entry = json.loads(path.read_text(encoding="utf-8"))
-            if entry["status"] in ACTIVE:
+            if entry.get("backend") != "dagster-api" and entry["status"] in ACTIVE:
                 entry["status"] = "INTERRUPTED"
                 write_json(path, entry)
 
@@ -72,14 +73,22 @@ class Workspace:
         }
 
     def health(self) -> dict:
-        if self.session:
-            return self.session.health()
+        health = (
+            self.session.health()
+            if self.session
+            else {
+                "status": "ready",
+                "build_id": self.build_id,
+                "sandbox": str(self.root),
+                "pid": os.getpid(),
+                "instance_id": self.instance_id,
+            }
+        )
         return {
-            "status": "ready",
-            "build_id": self.build_id,
-            "sandbox": str(self.root),
-            "pid": os.getpid(),
-            "instance_id": self.instance_id,
+            **health,
+            "engine": {
+                "status": "ready" if self.execution.runtime.alive() else "unavailable"
+            },
         }
 
     def report(self, report_id: str, location: str = "local") -> dict:
@@ -94,7 +103,7 @@ class Workspace:
             return self.library.configure(data)
 
     def busy(self) -> bool:
-        return self.process is not None and self.process.poll() is None
+        return self.execution.busy()
 
     @staticmethod
     def validate(configuration: dict) -> None:
@@ -166,65 +175,49 @@ class Workspace:
         month: str,
         location: str = "local",
         revision: str | None = None,
+        *,
+        asset_id: str | None = None,
     ) -> dict:
-        with self.lock:
-            if self.closed:
-                raise ValueError("This workspace is stopping; reopen the application")
-            if self.busy():
-                raise ValueError("A report is already running in this sandbox")
-            source = self.report_path(report_id, location)
-            if not re.fullmatch(r"\d{4}-\d{2}", month):
-                raise ValueError("Choose a month as YYYY-MM")
-            if month + "-01" not in REPORT_PARTITIONS.get_partition_keys():
-                raise ValueError("Choose an available month from October 2026 onward")
-            report = self.report(report_id, location)
-            if revision is not None and report["revision"] != revision:
-                raise ReportConflict(
-                    "The report changed before the run started. Reload and try again."
-                )
-            configuration = report["configuration"]
-            if configuration.get("storage_path") is not None:
-                raise ValueError(
-                    "Use the sandbox's default output storage in this prototype"
-                )
-            self.validate(configuration)
-            launch_id = uuid4().hex
-            snapshot = self.root / "runs" / launch_id / "report"
-            configuration = copy_bundle(source, snapshot, report, report["revision"])
-            entry = {
-                "id": launch_id,
-                "report_id": report_id,
-                "report_location": location,
-                "report_source": str(source),
-                "source_revision": report["revision"],
-                "snapshot_path": str(snapshot),
-                "month": month,
-                "status": "QUEUED",
-                "created_at": datetime.now(UTC).isoformat(),
-                "configuration": configuration,
-                "build_id": self.build_id,
-            }
-            path = self.root / "runs" / (entry["id"] + ".json")
-            write_json(path, entry)
-            with path.with_suffix(".log").open("w", encoding="utf-8") as log:
-                self.process = subprocess.Popen(
-                    worker_command("run", str(self.root), str(path)),
-                    stdout=log,
-                    stderr=subprocess.STDOUT,
-                    env=runtime_environment(),
-                    start_new_session=os.name != "nt",
-                    creationflags=subprocess.CREATE_NEW_PROCESS_GROUP
-                    if os.name == "nt"
-                    else 0,
-                )
-            return entry
+        return self.execution.launch(
+            report_id, month, location, revision, asset_id=asset_id
+        )
+
+    def start_engine(self):
+        return self.execution.start()
+
+    def cancel(self, launch_id: str) -> dict:
+        if re.fullmatch(r"[a-f0-9]{32}", launch_id):
+            historical = self._legacy_runs(launch_id)
+            if historical:
+                return historical[0]
+        return self.execution.cancel(launch_id)
+
+    def wait_for_run(self, launch_id: str, timeout: float = 180) -> dict:
+        return self.execution.wait(launch_id, timeout)
 
     def runs(self) -> list[dict]:
+        entries = self.execution.runs() + self._legacy_runs()
+        entries.sort(key=lambda entry: entry["created_at"], reverse=True)
+        return entries[:30]
+
+    def _legacy_runs(self, launch_id: str | None = None) -> list[dict]:
         with self.lock:
+            folder = self.root / "runs"
+            paths = (
+                [folder / (launch_id + ".json")]
+                if launch_id is not None
+                else folder.glob("*.json")
+            )
             entries = [
                 json.loads(path.read_text(encoding="utf-8"))
-                for path in (self.root / "runs").glob("*.json")
+                for path in paths
+                if path.is_file()
             ]
+            entries = [
+                entry for entry in entries if entry.get("backend") != "dagster-api"
+            ]
+            if not entries:
+                return []
             entries.sort(key=lambda entry: entry["created_at"], reverse=True)
             with dg.DagsterInstance.from_config(str(self.root / "state")) as instance:
                 records = {
@@ -320,36 +313,32 @@ class Workspace:
         if location == "shared":
             root = root / "shared"
         root = root / report_id
-        return [
-            {
-                "name": path.name,
-                "stage": path.parent.parent.name,
-                "path": str(path.relative_to(self.root)),
-                "url": "/files/"
-                + quote(path.relative_to(self.root / "resources").as_posix()),
-                "size": path.stat().st_size,
-            }
-            for path in sorted(root.glob(f"*/{month}/*.xlsx"))
-            if path.resolve().is_relative_to(self.root / "resources")
-        ]
+        files = []
+        for path in sorted(root.glob(f"*/{month}/*.xlsx")):
+            if path.name.startswith((".", "~$")) or not path.resolve().is_relative_to(
+                self.root / "resources"
+            ):
+                continue
+            try:
+                size = path.stat().st_size
+            except FileNotFoundError:
+                # Polling can overlap a writer's atomic replace/cleanup.
+                continue
+            files.append(
+                {
+                    "name": path.name,
+                    "stage": path.parent.parent.name,
+                    "path": str(path.relative_to(self.root)),
+                    "url": "/files/"
+                    + quote(path.relative_to(self.root / "resources").as_posix()),
+                    "size": size,
+                }
+            )
+        return files
 
     def close(self) -> None:
-        # A cancelled ASGI request can leave its synchronous launch running in
-        # the thread pool. Drain that operation before stopping its worker and
-        # releasing sandbox ownership; queued launches must never start later.
         with self.lock:
+            if self.closed:
+                return
             self.closed = True
-            if self.busy() and self.process is not None:
-                if os.name == "nt":
-                    subprocess.run(
-                        ["taskkill", "/PID", str(self.process.pid), "/T", "/F"],
-                        check=False,
-                        capture_output=True,
-                    )
-                else:
-                    os.killpg(self.process.pid, signal.SIGTERM)
-                try:
-                    self.process.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    self.process.kill()
-                    self.process.wait()
+        self.execution.close()

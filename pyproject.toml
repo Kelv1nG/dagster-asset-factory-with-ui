@@ -5,6 +5,8 @@ version = "0.1.0"
 dependencies = [
     "dagster==1.13.30",
     "dagster-dbt==0.29.30",
+    "dagster-graphql==1.13.30",
+    "dagster-webserver==1.13.30",
     "dbt-duckdb>=1.9,<2",
     "duckdb==1.5.5",
     "excel-data-reader",
@@ -12,13 +14,13 @@ dependencies = [
     "fastapi==0.165.0",
     "openpyxl==3.1.5",
     "polars==1.43.2",
+    "psutil==7.2.2",
     "uvicorn==0.54.0",
 ]
 
 [dependency-groups]
 dev = [
     "dagster-dg-cli",
-    "dagster-webserver",
     "ruff==0.16.3",
     "ty==0.0.72",
 ]
