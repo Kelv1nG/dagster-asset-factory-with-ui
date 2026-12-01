@@ -1,3 +1,4 @@
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -16,6 +17,16 @@ COLUMN_TYPES = {
     "unit_price": "DECIMAL(18,2)",
     "status": "VARCHAR",
 }
+
+
+def directory_link(link: Path, target: Path) -> None:
+    """Exercise real directory redirects without requiring Windows admin rights."""
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
 
 
 def workspace(root, month=10, report_name="monthly_sales"):

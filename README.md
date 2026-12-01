@@ -80,7 +80,7 @@ validation rules, and migration from separate component instances.
 ## Run the demo
 
 Use Python 3.12 and uv. Keep the sibling `excel-data-reader` and
-`excel-template-writer` repositories under `../related-repositories/`.
+`excel-template-writer` repositories under `../`.
 
 From the project root in Bash:
 

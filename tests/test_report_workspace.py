@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from my_project.report_workspace import ReportWorkspace
+from tests.report_helpers import directory_link
 
 
 class ReportWorkspaceTest(unittest.TestCase):
@@ -16,9 +17,7 @@ class ReportWorkspaceTest(unittest.TestCase):
                 november.mkdir(parents=True)
                 original = november / "previous.xlsx"
                 original.write_bytes(b"November result")
-                (storage / stage / "2026-10").symlink_to(
-                    november, target_is_directory=True
-                )
+                directory_link(storage / stage / "2026-10", november)
                 target = ReportWorkspace(
                     root / "runtime",
                     "sales",
@@ -59,14 +58,14 @@ class ReportWorkspaceTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 target.source_path("../escape")
 
-    def test_symlink_cannot_redirect_published_files_outside_storage(self):
+    def test_directory_link_cannot_redirect_published_files_outside_storage(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             storage = root / "published"
             storage.mkdir()
             outside = root / "outside"
             outside.mkdir()
-            (storage / "sources").symlink_to(outside, target_is_directory=True)
+            directory_link(storage / "sources", outside)
             target = ReportWorkspace(
                 root / "runtime",
                 "sales",

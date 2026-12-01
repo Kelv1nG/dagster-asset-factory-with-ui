@@ -24,7 +24,9 @@ function Write-WorkbenchText([string]$Path, [string]$Value) {
     try {
         $encoding = [Text.UTF8Encoding]::new($false)
         [IO.File]::WriteAllText($temporary, $Value, $encoding)
-        if ([IO.File]::Exists($Path)) { [IO.File]::Replace($temporary, $Path, $null) }
+        # PowerShell 5.1 converts $null to an empty string for .NET string
+        # arguments. File.Replace needs a true null to omit the backup path.
+        if ([IO.File]::Exists($Path)) { [IO.File]::Replace($temporary, $Path, [NullString]::Value) }
         else { [IO.File]::Move($temporary, $Path) }
     } finally {
         if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) }

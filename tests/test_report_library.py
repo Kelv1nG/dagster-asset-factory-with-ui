@@ -17,7 +17,7 @@ from my_project.report_library import (
     write_configuration,
 )
 from my_project.ui import Workspace
-from tests.report_helpers import BUNDLE
+from tests.report_helpers import BUNDLE, directory_link
 from tests.test_ui import http
 
 
@@ -206,7 +206,7 @@ class SharedReportTest(unittest.TestCase):
         local = self.root / "local-package"
         local.mkdir()
         (local / "dbt_project.yml").write_text("name: local_package\nversion: '1.0'\n")
-        (packages / "local_package").symlink_to(local, target_is_directory=True)
+        directory_link(packages / "local_package", local)
         data = self.workspace.report("monthly_sales", "shared")
         snapshot = self.root / "snapshot"
         copy_bundle(folder, snapshot, data)
@@ -215,6 +215,7 @@ class SharedReportTest(unittest.TestCase):
         )
         copied = snapshot / "dbt/dbt_packages/local_package"
         self.assertFalse(copied.is_symlink())
+        self.assertFalse(copied.is_junction())
         self.assertEqual(
             (copied / "dbt_project.yml").read_text(),
             (local / "dbt_project.yml").read_text(),

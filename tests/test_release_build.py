@@ -66,7 +66,7 @@ class ReleaseBuildTest(unittest.TestCase):
             for name in ("excel-data-reader", "excel-template-writer"):
                 wheels.append(
                     build_wheel(
-                        ROOT.parent / "related-repositories" / name, Path(directory)
+                        ROOT.parent / name, Path(directory)
                     )
                 )
             for wheel in wheels:

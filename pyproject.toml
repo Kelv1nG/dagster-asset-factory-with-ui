@@ -38,5 +38,5 @@ registry_modules = [
 ]
 
 [tool.uv.sources]
-excel-data-reader = { path = "../related-repositories/excel-data-reader" }
-excel-template-writer = { path = "../related-repositories/excel-template-writer" }
+excel-data-reader = { path = "../excel-data-reader" }
+excel-template-writer = { path = "../excel-template-writer" }

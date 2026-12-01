@@ -32,6 +32,7 @@ $movedFeed = ''
 
 function Assert-Delivery($Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
 function Invoke-Maintainer([string[]]$Arguments) {
+    Write-Host "Maintainer operation: $($Arguments[0])"
     $null = & $script:publisherPython -I -B -X utf8 -m my_project.releases @Arguments
     if ($LASTEXITCODE -ne 0) { throw "Maintainer command failed: $Arguments" }
 }
@@ -39,6 +40,7 @@ function Get-Ready([string]$Directory) {
     & $script:module { param($Path) Get-WorkbenchReady $Path } $Directory
 }
 function Open-TestWorkbench([string]$Directory, [switch]$Offline) {
+    Write-Host "Opening test sandbox: $Directory (cached: $Offline)"
     $entry = Join-Path $script:feed 'launcher.ps1'
     $arguments = @('-NoProfile', '-File', $entry, '-FeedRoot', $script:feed)
     if ($Offline) {
@@ -78,7 +80,17 @@ function Invoke-LocalApi([string]$Url, [string]$Method = 'GET', $Body = $null) {
         $stream = $request.GetRequestStream()
         try { $stream.Write($bytes, 0, $bytes.Length) } finally { $stream.Dispose() }
     }
-    $response = $request.GetResponse()
+    try { $response = $request.GetResponse() }
+    catch {
+        $failure = $_.Exception
+        while ($null -ne $failure -and $failure -isnot [Net.WebException]) { $failure = $failure.InnerException }
+        if ($null -ne $failure -and $null -ne $failure.Response) {
+            $reader = [IO.StreamReader]::new($failure.Response.GetResponseStream(), [Text.Encoding]::UTF8)
+            try { $details = $reader.ReadToEnd() } finally { $reader.Dispose(); $failure.Response.Dispose() }
+            throw "$Method $Url failed: $details"
+        }
+        throw
+    }
     try {
         $reader = [IO.StreamReader]::new($response.GetResponseStream(), [Text.Encoding]::UTF8)
         try { return (ConvertFrom-Json $reader.ReadToEnd()) } finally { $reader.Dispose() }

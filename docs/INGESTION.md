@@ -1,8 +1,8 @@
 # Excel ingestion contract
 
 This document defines the Dagster integration's selection and type-inference behavior. Update it
-before changing that public contract. The reader's [extraction specification](../../related-repositories/excel-data-reader/SPEC.md)
-and the writer's [rendering specification](../../related-repositories/excel-template-writer/SPEC.md)
+before changing that public contract. The reader's [extraction specification](../../excel-data-reader/SPEC.md)
+and the writer's [rendering specification](../../excel-template-writer/SPEC.md)
 remain authoritative for their respective libraries.
 
 ## Read, infer, persist
@@ -142,7 +142,7 @@ Inference describes observed values, not business intent. An inferred fractional
 quantity is valid Float64 data; an `INTEGER` override makes it invalid. Ordinary
 Excel floating-point values remain floating-point; fixed decimal money requires an
 override or explicit SQL cast. Display formats alone do not establish a financial
-scale. These rules follow the writer's [numeric fidelity notes](../../related-repositories/excel-template-writer/docs/handoffs/numeric-fidelity/NUMERIC_FIDELITY.md).
+scale. These rules follow the writer's [numeric fidelity notes](../../excel-template-writer/docs/handoffs/numeric-fidelity/NUMERIC_FIDELITY.md).
 
 Complete extraction and DataFrame validation precede destination replacement.
 Invalid ingestion preserves the previous DuckDB table and inspection workbook.

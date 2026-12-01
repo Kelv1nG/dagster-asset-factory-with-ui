@@ -12,7 +12,7 @@ import dagster as dg
 import duckdb
 from openpyxl import load_workbook
 
-from tests.report_helpers import SOURCE, workspace
+from tests.report_helpers import SOURCE, directory_link, workspace
 from tests.test_report_component import load_report, source_step
 
 
@@ -30,7 +30,7 @@ class ReportSourceTest(unittest.TestCase):
             resources.mkdir()
             outside = root / "outside"
             outside.mkdir()
-            (resources / "sales").symlink_to(outside, target_is_directory=True)
+            directory_link(resources / "sales", outside)
             loaded = load_report(
                 root / "configuration",
                 report_id="sales",
@@ -52,10 +52,13 @@ class ReportSourceTest(unittest.TestCase):
                 )
             self.assertFalse(result.success)
             self.assertEqual(list(outside.iterdir()), [])
-            (resources / "sales").unlink()
+            if os.name == "nt":
+                (resources / "sales").rmdir()
+            else:
+                (resources / "sales").unlink()
             other_report = resources / "other_report"
             other_report.mkdir()
-            (resources / "sales").symlink_to(other_report, target_is_directory=True)
+            directory_link(resources / "sales", other_report)
             with patch.dict(
                 os.environ,
                 {

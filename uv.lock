@@ -669,7 +669,7 @@ wheels = [
 [[package]]
 name = "excel-data-reader"
 version = "0.6.0"
-source = { directory = "../related-repositories/excel-data-reader" }
+source = { directory = "../excel-data-reader" }
 dependencies = [
     { name = "defusedxml" },
     { name = "openpyxl" },
@@ -694,7 +694,7 @@ dev = [
 [[package]]
 name = "excel-template-writer"
 version = "0.1.0"
-source = { directory = "../related-repositories/excel-template-writer" }
+source = { directory = "../excel-template-writer" }
 dependencies = [
     { name = "openpyxl" },
 ]
@@ -1211,8 +1211,8 @@ requires-dist = [
     { name = "dagster-dbt", specifier = "==0.29.30" },
     { name = "dbt-duckdb", specifier = ">=1.9,<2" },
     { name = "duckdb", specifier = "==1.5.5" },
-    { name = "excel-data-reader", directory = "../related-repositories/excel-data-reader" },
-    { name = "excel-template-writer", directory = "../related-repositories/excel-template-writer" },
+    { name = "excel-data-reader", directory = "../excel-data-reader" },
+    { name = "excel-template-writer", directory = "../excel-template-writer" },
     { name = "openpyxl", specifier = "==3.1.5" },
     { name = "polars", specifier = "==1.43.2" },
 ]
