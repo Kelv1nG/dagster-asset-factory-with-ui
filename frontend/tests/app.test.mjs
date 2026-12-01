@@ -245,6 +245,53 @@ test('adding/removing nodes and dragging preserve layout; run progress and histo
   } finally { app.close(); }
 });
 
+test('the canvas leaves room below nodes and its workspace can grow with the page', async () => {
+  const app = await openApp();
+  try {
+    const node = app.document.querySelector('[data-node="raw"]');
+    node.querySelector('.node-select').dispatchEvent(new app.window.MouseEvent('pointerdown', { bubbles: true, clientX: 100, clientY: 100, button: 0 }));
+    app.window.dispatchEvent(new app.window.MouseEvent('pointermove', { clientX: 100, clientY: 1100 }));
+    app.window.dispatchEvent(new app.window.MouseEvent('pointerup', { clientX: 100, clientY: 1100 }));
+    await tick();
+    const canvas = app.document.querySelector('.canvas');
+    const height = parseFloat(canvas.style.height);
+    assert.ok(height >= parseFloat(node.style.top) + 300, 'Leave space for another node below the lowest node');
+    assert.equal(Number(app.document.querySelector('.edges').getAttribute('height')), height);
+    assert.equal(app.window.getComputedStyle(app.byId('workbench-panels')).height, 'auto');
+    assert.equal(app.window.getComputedStyle(app.document.querySelector('.canvas-panel')).height, 'auto');
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('dragging a node accounts for page scrolling during the drag', async () => {
+  const app = await openApp();
+  try {
+    const node = app.document.querySelector('[data-node="raw"]');
+    const top = parseFloat(node.style.top);
+    node.querySelector('.node-select').dispatchEvent(new app.window.MouseEvent('pointerdown', { bubbles: true, clientX: 100, clientY: 100, button: 0 }));
+    Object.defineProperty(app.window, 'scrollY', { value: 350, configurable: true });
+    app.window.dispatchEvent(new app.window.MouseEvent('pointermove', { clientX: 100, clientY: 120 }));
+    app.window.dispatchEvent(new app.window.MouseEvent('pointerup', { clientX: 100, clientY: 120 }));
+    await tick();
+    assert.equal(parseFloat(node.style.top), top + 370);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('releasing a node after page scrolling applies its final position without another move', async () => {
+  const app = await openApp();
+  try {
+    const node = app.document.querySelector('[data-node="raw"]');
+    const top = parseFloat(node.style.top);
+    node.querySelector('.node-select').dispatchEvent(new app.window.MouseEvent('pointerdown', { bubbles: true, clientX: 100, clientY: 100, button: 0 }));
+    Object.defineProperty(app.window, 'scrollY', { value: 350, configurable: true });
+    app.window.dispatchEvent(new app.window.MouseEvent('pointerup', { clientX: 100, clientY: 100 }));
+    await tick();
+    assert.equal(parseFloat(node.style.top), top + 350);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
 test('dark theme is the default, toggles to light, and restores the saved preference', async () => {
   const app = await openApp();
   try {

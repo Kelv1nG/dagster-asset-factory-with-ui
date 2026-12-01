@@ -12,7 +12,7 @@
   const edges = $derived(edgesFor(config));
   const positions = $derived({ ...layoutFor(config), ...layout });
   const width = $derived(Math.max(650, ...Object.values(positions).map((position) => position.x + 260)));
-  const height = $derived(Math.max(450, ...Object.values(positions).map((position) => position.y + 160)));
+  const height = $derived(Math.max(600, ...Object.values(positions).map((position) => position.y + 320)));
 
   function edgePath(edge) {
     const from = positions[edge.source];
@@ -31,6 +31,7 @@
       id: node.id,
       x: event.clientX,
       y: event.clientY,
+      scrollY: window.scrollY,
       original: positions[node.id],
     };
   }
@@ -38,7 +39,7 @@
   function move(event) {
     if (!drag || busy) return;
     const dx = event.clientX - drag.x;
-    const dy = event.clientY - drag.y;
+    const dy = event.clientY - drag.y + window.scrollY - drag.scrollY;
     if (Math.abs(dx) + Math.abs(dy) < 4) return;
     onmove(drag.id, {
       x: Math.max(15, drag.original.x + dx),
@@ -53,6 +54,7 @@
   }
 
   function release(event) {
+    move(event);
     drag = null;
     if (!connection) return;
     const port = document.elementFromPoint(event.clientX, event.clientY)?.closest('.port-in');
