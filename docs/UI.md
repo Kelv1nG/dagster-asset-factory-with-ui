@@ -41,10 +41,11 @@ documentation assets are bundled locally. Requests use typed models in
 On first launch into an empty workspace, the application copies the monthly sales
 example into `reports/monthly_sales`. Configuration, SQL, source workbook, and
 template edits then belong to this copy. Existing report folders are preserved.
-The workspace also contains `resources` (generated files), `workspaces` (working
+The workspace also contains `output` (generated files), `workspaces` (working
 databases), `state` (Dagster history and captured logs), `runs` (launch journals),
 and `execution` (cached report snapshots, service ownership and asset status).
-Report folder preferences are saved in `settings.json`.
+Report and output folder preferences are saved in `settings.json`. Existing
+`resources` outputs remain readable without being moved.
 Use different workspace paths for independent analyst sandboxes. Only one app
 instance should open a given workspace at a time.
 
@@ -82,13 +83,65 @@ appears and local reports remain available; the shared preference is retained.
 Folder settings require an accessible existing directory when you change them.
 
 Each run first snapshots its configuration, SQL, and template into
-`runs/<launch-id>/report`. External dbt projects and templates are copied into
+`execution/snapshots/<key>/report`. External dbt projects and templates are copied into
 that snapshot, including installed dbt packages; external source workbooks remain
 references to their original locations and must stay accessible. Later edits to the shared bundle do not
-change the running snapshot. Working databases and generated files always stay
-in the sandbox, with shared reports under `workspaces/shared/<report-id>` and
-`resources/shared/<report-id>`. Local reports retain their existing paths.
+change the running snapshot. Working databases stay in the sandbox under
+`workspaces/<report-id>/<period>` (or `workspaces/shared/<report-id>/<period>`).
+Generated files default to `output/<report-id>/<period>/<stage>`; shared reports
+use `output/shared/<report-id>/<period>/<stage>`. The output root and layout can
+be changed in folder settings, including destinations outside the sandbox.
 Runs and downloads are filtered by both report name and location.
+
+## Output folders and report periods
+
+Folder settings has an optional **Output folder** and **Folder layout**. Leave
+the folder blank for `<sandbox>/output`. The default layout is
+`{report}/{period}/{stage}`; each placeholder must appear exactly once as a full
+directory segment. For example, `{period}/{report}/{stage}` groups reports by
+period instead. Literal segments such as `exports/` are allowed. The preview is
+validated by the same resolver as execution; it does not create directories.
+Windows-invalid names, traversal, redirects, and protected-path overlaps are
+rejected. Settings apply to all reports in this sandbox and cannot change while
+a run is preparing, active, or awaiting confirmation.
+Use an empty destination or folders already owned by this sandbox. A small
+`.wb-owner` marker prevents another analyst's sandbox from claiming the same
+generated folders. Existing unregistered workbooks are protected from overwrite.
+
+The stages are `sources` (fetched copies), `inputs` (extracted inspection files),
+`processed` (transformed inspection files), and `reports` (rendered Excel files).
+Output filenames remain configured on report nodes. Assets shows the latest
+published file for each output, even if a layout change left files in several
+roots. A selected historical run shows its own registered files. Missing files
+are marked unavailable; download identifiers cannot browse arbitrary folders.
+Reruns may replace workbook contents at the same path; history preserves paths,
+not immutable versions.
+
+Changing settings does not move old files. The old `resources` layout and links
+remain readable. Extraction-only reruns reuse the latest fetched source copy for
+the same report/location/period, including copies under an earlier layout. SQL
+and report reruns reuse the existing working database. Fetch the source explicitly
+to refresh its copy from the original workbook.
+
+The period is always `YYYY-MM`, for monthly and quarterly reports. It labels the
+output folders; SQL controls data coverage. A quarterly `2026-12` report should
+select `[2026-10-01, 2027-01-01)`. Existing `partition_start` and `partition_end`
+variables retain their monthly meaning. For example, in dbt/DuckDB:
+
+```sql
+-- Monthly: December 2026 when period = 2026-12.
+where transaction_date >= cast('{{ var("partition_start") }}' as date)
+  and transaction_date < cast('{{ var("partition_end") }}' as date)
+
+-- Quarterly: October–December 2026 when period = 2026-12.
+-- Use the quarter's ending month as the label.
+where transaction_date >= cast('{{ var("partition_end") }}' as date) - interval '3 months'
+  and transaction_date < cast('{{ var("partition_end") }}' as date)
+```
+
+Report-node SELECT bindings use the same pattern with `$partition_start` and
+`$partition_end` parameters instead of dbt's `var(...)`. The source/working tables
+must contain all required months; folder naming does not aggregate data.
 
 ## Prototype workflow
 

@@ -95,13 +95,31 @@ execution/sessions/              Service ownership and recovery records
 execution/projections/           Rebuildable per-month asset status
 runs/<id>.json                   Launch journal and native run identity
 state/                           Dagster runs, events and captured logs
+state/output-artifacts/          Durable workbook publication receipts
 workspaces/                      Working DuckDB databases and dbt artifacts
-resources/                       Source snapshots, table previews and final Excel
+output/<report>/<period>/<stage>/ Source snapshots, table previews and final Excel
+resources/                       Older generated files, preserved for compatibility
 ```
 
-Shared definitions can live in a team folder. Working data and generated files
-remain in the local sandbox, with separate Local/Shared paths. Older worker-based
-history and `.log` files remain readable.
+Shared definitions can live in a team folder. Working databases and history stay
+in the sandbox. Folder settings can change the output root and template; shared
+reports receive a `shared` prefix. The resolved output policy is saved with each
+run and included in its Dagster snapshot identity, so later preference edits do
+not redirect that run's paths. Older worker-based history and `.log` files remain
+readable.
+
+After publishing a complete workbook, the native worker saves a receipt in the
+sandbox. FastAPI lists these receipts and serves their registered file identifiers,
+including files outside the sandbox. Receipts survive restarts and successful
+assets before a later cancellation; native journals can rebuild missing receipts.
+Generated stage folders contain a small `.wb-owner` marker, claimed exclusively
+for one sandbox before writing. Another sandbox cannot adopt those folders or
+overwrite unregistered existing workbooks. Downloads verify the opened file's
+final path and stream that same handle, so a folder redirect cannot switch the
+file between checking and opening it.
+An extraction rerun looks up the last fetched source copy for that report's period,
+even when a folder change left it under an older root. Existing `resources` files
+have a compatibility adapter; nothing is moved automatically.
 
 ## Where to look in code
 
@@ -116,6 +134,11 @@ history and `.log` files remain readable.
 | [dagster_backend/snapshots.py](../src/my_project/dagster_backend/snapshots.py) | Cached immutable report revisions. |
 | [dagster_backend/definitions.py](../src/my_project/dagster_backend/definitions.py) | Loads a snapshot as the native `workbench_report` job. |
 | [dagster_backend/history.py](../src/my_project/dagster_backend/history.py) | Monthly status and invalid-input projection. |
+| [output_layout.py](../src/my_project/output_layout.py) | Shared output-template and Windows path validation. |
+| [output_settings.py](../src/my_project/output_settings.py) | Preview, report-original protection and output collision checks. |
+| [output_artifacts.py](../src/my_project/output_artifacts.py) | Publication receipts, legacy files, downloads and source reuse. |
+| [output_ownership.py](../src/my_project/output_ownership.py) | Exclusive sandbox ownership of generated directories. |
+| [output_downloads.py](../src/my_project/output_downloads.py) | Opened-handle verification and workbook streaming. |
 | [components/report.py](../src/my_project/components/report.py) | Builds connected Dagster assets from configuration. |
 | [ui_worker.py](../src/my_project/ui_worker.py) | Short-lived validation; legacy run entry point for compatibility. |
 

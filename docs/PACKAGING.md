@@ -91,7 +91,8 @@ do not execute package build hooks or download parser binaries.
 The runtime is moved to a different folder containing spaces before its own
 interpreter runs the acceptance check. That check imports the native dependencies,
 starts the private Dagster service, executes real dbt through GraphQL, verifies six
-workbook outputs and the October total of 1400, reruns only the SQL summary asset,
+workbook outputs under `output/monthly_sales/2026-10/<stage>` and the October total
+of 1400, reruns only the SQL summary asset,
 cancels a running dbt query, and reruns after cancellation. It also checks that the
 runtime was not changed. Full acceptance requires a fresh sandbox; import-only
 launcher checks do not start services or edit reports.

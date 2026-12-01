@@ -10,7 +10,7 @@ To explore the API, add `/docs` to the app's address in your browser.
 
 ## Run or stop work
 
-- **Run report** runs all steps for the chosen month.
+- **Run report** runs all steps for the chosen report period.
 - Select a node and choose **Run this asset** to rerun just that step using its
   existing inputs. Changed settings are saved first.
 - Choose **Cancel run** in Run activity to stop the active run. Wait for it to end
@@ -19,6 +19,28 @@ To explore the API, add `/docs` to the app's address in your browser.
 
 If a canceled or failed input blocks another asset, rerun that input first.
 Rerunning SQL does not regenerate the final Excel file; run its report node afterward.
+
+## Find your files
+
+New runs save files inside your sandbox:
+
+```text
+output/<report>/<YYYY-MM>/
+  sources/     Fetched workbook copies
+  inputs/      Extracted tables
+  processed/   Transformed tables
+  reports/     Final Excel reports
+```
+
+Open **Report folders** to change the output folder or folder layout. The default
+is `{report}/{period}/{stage}`; a preview shows the resulting report path.
+Leave the output folder blank to use the sandbox default. Shared reports get an
+extra `shared` folder. **Assets** shows full file paths and download links.
+
+Existing files stay where they are and remain accessible. Rerunning to the same
+filename replaces that file; run history does not archive older workbook versions.
+Monthly and quarterly reports both use `YYYY-MM`: a quarterly `2026-12` report
+covers October–December when its SQL selects that range.
 
 ## Stop it
 
