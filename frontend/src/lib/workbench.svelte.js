@@ -78,14 +78,19 @@ export function createWorkbench() {
   async function refreshRuns() {
     const version = ++refreshVersion;
     const { reportId, month, reportLocation } = model;
+    const selectedId = model.selectedRun;
     const [runs, outputs] = await Promise.all([
       api('/api/runs'),
       api(outputsUrl(reportId, month, reportLocation)),
     ]);
+    const selected = selectedId && runs.find((run) => run.id === selectedId);
+    const history = selected ? await api(outputsUrl(selected.report_id, selected.month,
+      selected.report_location || 'local', selected.backend === 'dagster-api' ? selected.id : undefined)) : [];
     if (version !== refreshVersion || reportId !== model.reportId || month !== model.month
       || reportLocation !== model.reportLocation) return;
     model.runs = runs;
     model.outputs = outputs;
+    if (model.selectedRun === selectedId) model.historyOutputs = history;
   }
 
   async function loadReport(reportId, location = 'local') {
@@ -204,6 +209,7 @@ export function createWorkbench() {
       }
       model.runs.unshift({ ...run, nodes: {}, logs: [] });
       model.selectedRun = run.id;
+      model.historyOutputs = [];
       model.activityOpen = true;
       toast(assetId ? `${assetId} started. Follow its progress below.` : 'Report started. Follow its progress below.');
     });
@@ -224,6 +230,7 @@ export function createWorkbench() {
       return model.runs.find((run) => run.id === model.selectedRun) || currentRun();
     },
     get activityFiles() {
+      if (model.selectedRun) return model.historyOutputs;
       const run = this.displayRun;
       return run?.report_id === model.reportId && run?.month === model.month
         && (run?.report_location || 'local') === model.reportLocation
@@ -251,9 +258,11 @@ export function createWorkbench() {
         await api('/api/settings', 'PUT', settings);
         const workspace = await api('/api/workspace');
         const first = workspace.reports[0];
-        await loadReport(first?.id || 'monthly_sales', first?.location || 'local');
+        const current = workspace.reports.find((report) => report.id === model.reportId && (report.location || 'local') === model.reportLocation);
+        const destination = settings.default_location === model.reportLocation ? current || first : first;
+        await loadReport(destination?.id || 'monthly_sales', destination?.location || 'local');
         model.foldersOpen = false;
-        toast('Report folder settings saved. Your sandbox stays local.');
+        toast('Folder settings saved. New runs use the selected output layout.');
       });
     },
     copyReport(location) {
@@ -306,7 +315,7 @@ export function createWorkbench() {
       model.activityOpen = true;
       model.historyOutputs = [];
       try {
-        const files = await api(outputsUrl(run.report_id, run.month, run.report_location || 'local'));
+        const files = await api(outputsUrl(run.report_id, run.month, run.report_location || 'local', run.backend === 'dagster-api' ? run.id : undefined));
         if (model.selectedRun === run.id) model.historyOutputs = files;
       } catch (error) { notify(error.message); }
     },

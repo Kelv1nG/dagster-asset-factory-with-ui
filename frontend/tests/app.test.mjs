@@ -69,10 +69,15 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
   const failSharedSave = options.conflictOnSave;
   const blockUpstream = options.upstreamError;
   const buildId = options.buildId || 'development';
+  const outputFiles = options.outputFiles || [];
+  const historyFiles = options.historyFiles || [];
   let settings = {
     shared_reports_path: options.shared ? '/team/reports' : null,
     local_reports_path: '/sandbox/reports',
     default_location: options.shared ? 'shared' : 'local',
+    output_root: null,
+    output_template: '{report}/{period}/{stage}',
+    default_output_root: '/sandbox/output',
   };
   let runs = [];
   let delayRuns = false;
@@ -96,6 +101,15 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
         .map(([key, value]) => ({ id: value.configuration.report_id, location: key.split('/')[0], steps: 5 }));
       entries.sort((a, b) => Number(b.location === settings.default_location) - Number(a.location === settings.default_location));
       result = { name: 'analyst-sandbox', path: '/sandbox', reports: entries, report_settings: settings, warnings: [], build_id: buildId };
+    } else if (url === '/api/output-preview') {
+      const proposal = JSON.parse(options.body);
+      if (proposal.output_template.includes('..')) {
+        return { ok: false, status: 400, json: async () => ({ error: 'Invalid folder layout' }) };
+      }
+      const root = proposal.output_root || '/sandbox/output';
+      const template = proposal.output_template || '{report}/{period}/{stage}';
+      const relative = template.replace('{report}', proposal.report_id).replace('{period}', proposal.month).replace('{stage}', 'reports');
+      result = { report_path: `${root}${proposal.location === 'shared' ? '/shared' : ''}/${relative}/${proposal.output_filename}` };
     } else if (url === '/api/settings') {
       settings = { ...settings, ...JSON.parse(options.body) };
       result = settings;
@@ -135,7 +149,7 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
       }
       result = JSON.parse(snapshot);
     } else if (url.startsWith('/api/outputs')) {
-      result = [];
+      result = query.get('run_id') ? historyFiles : outputFiles;
     } else {
       throw new Error(`Unexpected request: ${url}`);
     }
@@ -526,6 +540,86 @@ test('folder settings can select a shared default without moving the sandbox', a
     assert.equal(JSON.parse(request.options.body).default_location, 'shared');
     assert.match(app.byId('report-location').textContent, /Shared/);
     assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('output folder settings preview customization and save it with report preferences', async () => {
+  const app = await openApp();
+  try {
+    assert.equal(app.document.querySelector('[aria-label="Report period"]').value, '2026-10');
+    await app.click('#report-folders');
+    await waitFor(() => app.byId('output-path-preview')?.textContent.includes('/sandbox/output/monthly_sales/2026-10/reports/monthly_sales.xlsx'));
+    const root = app.byId('output-root');
+    const layout = app.byId('output-template');
+    assert.equal(root.value, '');
+    assert.equal(layout.value, '{report}/{period}/{stage}');
+    root.value = '/custom';
+    root.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    layout.value = '{period}/{report}/{stage}';
+    layout.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    await waitFor(() => app.byId('output-path-preview')?.textContent.includes('/custom/2026-10/monthly_sales/reports/monthly_sales.xlsx'));
+    app.byId('report-folders-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => !app.byId('report-folders-dialog'));
+    const saved = JSON.parse(app.calls.find(call => call.url === '/api/settings').options.body);
+    assert.equal(saved.output_root, '/custom');
+    assert.equal(saved.output_template, '{period}/{report}/{stage}');
+    assert.equal(saved.default_location, 'local');
+    assert.ok(app.document.querySelector('.page-footer').textContent.includes('/custom'));
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('invalid output preview prevents saving and can be reset to the default', async () => {
+  const app = await openApp();
+  try {
+    await app.click('#report-folders');
+    const layout = app.byId('output-template');
+    assert.ok(layout);
+    layout.value = '../{report}/{period}/{stage}';
+    layout.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    await waitFor(() => app.byId('output-preview-error')?.textContent.includes('Invalid folder layout'));
+    assert.equal(app.byId('save-folder-settings').disabled, true);
+    await app.click('#reset-output-layout');
+    await waitFor(() => !app.byId('save-folder-settings').disabled);
+    assert.equal(layout.value, '{report}/{period}/{stage}');
+  } finally { app.close(); }
+});
+
+test('selecting a run shows its registered files instead of newer files for the same period', async () => {
+  const app = await openApp(undefined, undefined, undefined, {
+    outputFiles: [{ name: 'monthly_sales.xlsx', stage: 'reports', path: '/new/report.xlsx', url: '/api/output-files/new' }],
+    historyFiles: [{ name: 'monthly_sales.xlsx', stage: 'reports', path: '/old/report.xlsx', url: '/api/output-files/old' }],
+  });
+  try {
+    app.runs.push({ id: 'a'.repeat(32), backend: 'dagster-api', report_id: 'monthly_sales', report_location: 'local', month: '2026-10', status: 'SUCCESS', created_at: '2026-12-01T00:00:00Z', nodes: {}, logs: [] });
+    await app.poll();
+    await app.click('#tab-runs');
+    await app.click(`[data-run="${'a'.repeat(32)}"]`);
+    await waitFor(() => app.calls.some(call => call.url.includes(`run_id=${'a'.repeat(32)}`)));
+    await waitFor(() => app.byId('run-detail')?.querySelector('a[href="/api/output-files/old"]'));
+    assert.equal(app.byId('run-detail').querySelector('a[href="/api/output-files/new"]'), null);
+  } finally { app.close(); }
+});
+
+test('output preview includes the shared namespace for a shared report', async () => {
+  const app = await openApp(undefined, undefined, undefined, { shared: true });
+  try {
+    await app.click('#report-folders');
+    await waitFor(() => app.byId('output-path-preview')?.textContent.includes('/sandbox/output/shared/monthly_sales/2026-10/reports/monthly_sales.xlsx'));
+    const proposal = JSON.parse(app.calls.find(call => call.url === '/api/output-preview').options.body);
+    assert.equal(proposal.location, 'shared');
+  } finally { app.close(); }
+});
+
+test('polling adds files published after a run was selected', async () => {
+  const historyFiles = [];
+  const app = await openApp(undefined, undefined, undefined, { historyFiles });
+  try {
+    await app.click('#run');
+    historyFiles.push({ name: 'summary.xlsx', stage: 'processed', path: '/custom/summary.xlsx', url: '/api/output-files/arrived' });
+    app.runs[0].status = 'SUCCESS';
+    await app.poll();
+    await waitFor(() => app.byId('run-detail')?.querySelector('a[href="/api/output-files/arrived"]'));
   } finally { app.close(); }
 });
 

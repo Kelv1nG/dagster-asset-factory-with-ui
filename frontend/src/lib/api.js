@@ -20,8 +20,8 @@ export function reportUrl(reportId, location = 'local') {
   return `/api/report?report=${encodeURIComponent(reportId)}&location=${location}`;
 }
 
-export function outputsUrl(reportId, month, location = 'local') {
-  return `/api/outputs?report=${encodeURIComponent(reportId)}&month=${month}&location=${location}`;
+export function outputsUrl(reportId, month, location = 'local', runId) {
+  return `/api/outputs?report=${encodeURIComponent(reportId)}&month=${month}&location=${location}${runId ? `&run_id=${encodeURIComponent(runId)}` : ''}`;
 }
 
 export function title(value) {

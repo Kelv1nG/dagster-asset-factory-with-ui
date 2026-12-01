@@ -50,10 +50,10 @@
           <details><summary>Process output and diagnostics</summary><pre class="run-logs">{run.console}</pre></details>
         {/if}
         {#if files.length}
-          <p class="file-note">Files for this month{run.asset_id ? ' — other files may be from earlier runs.' : ''}</p>
+            <p class="file-note">Published files · Reruns can replace files at the same path.</p>
           <div class="download-list">
             {#each files as file (file.path)}
-              <a href={file.url} download><Icon name="download" size={14} />{file.name}</a>
+                {#if file.available !== false}<a href={file.url} download title={file.path}><Icon name="download" size={14} />{file.name}</a>{:else}<span class="file-note">{file.name} · File unavailable</span>{/if}
             {/each}
           </div>
         {/if}
@@ -63,7 +63,7 @@
         <Icon name="play" size={22} />
         <div>
           <strong>Your workflow is ready to run</strong>
-          <p>Choose a month and run the report. Progress and errors will appear here.</p>
+            <p>Choose a report period and run the report. Progress and errors will appear here.</p>
         </div>
       </div>
     {/if}

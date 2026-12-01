@@ -121,14 +121,14 @@
       {/each}
     </div>
     <label class="month-picker">
-      <span>Report month</span>
+      <span>Report period</span>
       <input
         id="month"
         type="month"
         min="2026-10"
         value={model.month}
         disabled={model.working}
-        aria-label="Report month"
+        aria-label="Report period"
         onchange={(event) => workbench.selectMonth(event.currentTarget.value)}
       />
     </label>
@@ -221,7 +221,7 @@
     </div>
   {/if}
 
-  <footer class="page-footer"><span>Runs and outputs stay in your local sandbox.</span><span>No schedules · Run when you’re ready</span></footer>
+  <footer class="page-footer"><span>Output: {model.workspace?.report_settings?.output_root || model.workspace?.report_settings?.default_output_root || 'Inside your sandbox: output'}</span><span>No schedules · Run when you’re ready</span></footer>
 </main>
 
 {#if model.toast}<div class="toast" role="status" aria-live="polite">{model.toast}</div>{/if}
@@ -239,6 +239,10 @@
 {#if model.foldersOpen}
   <ReportFolders
     settings={model.workspace?.report_settings}
+    reportId={model.reportId}
+    month={model.month}
+    location={model.reportLocation}
+    outputFilename={Object.values(model.config?.steps || {}).find((step) => step.type === 'excel_report')?.output_filename}
     busy={model.working}
     error={model.notice}
     onsubmit={workbench.configureFolders}

@@ -34,10 +34,14 @@
             </td>
             <td>{parents.join(', ') || '—'}</td>
             <td><StatusBadge status={statuses[node.id]} /></td>
-            <td>{#if file}<a href={file.url} download>{file.name}</a>{:else}<span class="muted">No file yet</span>{/if}</td>
+            <td>{#if file}<div>{#if file.available !== false}<a href={file.url} download title={file.path}>{file.name}</a>{:else}<span class="muted">File unavailable</span>{/if}<small class="output-path">{file.path}</small></div>{:else}<span class="muted">No file yet</span>{/if}</td>
           </tr>
         {/each}
       </tbody>
     </table>
   </div>
 </section>
+
+<style>
+  .output-path { display: block; margin-top: 5px; max-width: 440px; color: var(--muted); overflow-wrap: anywhere; }
+</style>
