@@ -9,7 +9,7 @@ import duckdb
 from openpyxl import Workbook, load_workbook
 from openpyxl.worksheet.table import Table
 
-from my_project.components.excel_table import ExcelTableStep
+from report_workbench.components.excel_table import ExcelTableStep
 from tests.report_helpers import workspace
 
 

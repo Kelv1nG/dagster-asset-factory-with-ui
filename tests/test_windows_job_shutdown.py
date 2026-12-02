@@ -5,7 +5,7 @@ import os
 import unittest
 from unittest.mock import Mock, patch
 
-from my_project.dagster_backend.windows_job import WindowsJob, _Accounting
+from report_workbench.dagster_backend.windows_job import WindowsJob, _Accounting
 
 
 @unittest.skipUnless(os.name == "nt", "Windows kernel job ownership")

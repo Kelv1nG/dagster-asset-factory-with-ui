@@ -55,7 +55,7 @@ class ExcelTableTest(unittest.TestCase):
                 self.assertEqual(exported.active["C2"].value, 12.5)
 
     def test_omitted_and_empty_overrides_infer_every_column(self):
-        from my_project.components.excel_table import ExcelTableStep
+        from report_workbench.components.excel_table import ExcelTableStep
 
         fields = raw_component().model_dump(exclude={"column_types"})
         components = [

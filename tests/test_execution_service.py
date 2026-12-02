@@ -9,9 +9,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from my_project.dagster_backend.execution import ExecutionService
-from my_project.dagster_backend.graphql import DagsterApi
-from my_project.dagster_backend.models import (
+from report_workbench.dagster_backend.execution import ExecutionService
+from report_workbench.dagster_backend.graphql import DagsterApi
+from report_workbench.dagster_backend.models import (
     EngineOperationError,
     EngineUnavailable,
     EventPage,
@@ -19,7 +19,7 @@ from my_project.dagster_backend.models import (
     NativeRun,
     UpstreamRebuildRequired,
 )
-from my_project.workspace import Workspace
+from report_workbench.workspace import Workspace
 
 
 class ExecutionServiceTest(unittest.TestCase):

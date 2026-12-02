@@ -10,8 +10,8 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 
-from my_project.api.app import create_app
-from my_project.ui import Workspace
+from report_workbench.api.app import create_app
+from report_workbench.ui import Workspace
 
 
 def http(workspace, path, method="GET", data=None, origin=None):
@@ -99,7 +99,7 @@ class AnalystUITest(unittest.TestCase):
             (static / "index.html").write_text(
                 '<script src="/assets/app-123.js"></script>'
             )
-            with patch("my_project.api.app.STATIC", static):
+            with patch("report_workbench.api.app.STATIC", static):
                 status, payload = http(self.workspace, "/assets/app-123.js")
                 self.assertEqual(status, 200)
                 self.assertIn(b"compiled app", payload)

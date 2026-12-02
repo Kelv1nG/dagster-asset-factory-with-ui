@@ -8,15 +8,16 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import yaml
 from openpyxl import load_workbook
 
-from my_project.report_library import (
+from report_workbench.report_library import (
     ReportConflict,
     copy_bundle,
     report_lock,
     write_configuration,
 )
-from my_project.ui import Workspace
+from report_workbench.ui import Workspace
 from tests.report_helpers import BUNDLE, directory_link
 from tests.test_ui import http
 
@@ -35,6 +36,15 @@ class SharedReportTest(unittest.TestCase):
             "default_location": "shared",
         }
         self.workspace.configure_reports(self.settings)
+
+    def test_saved_report_keeps_component_type_for_older_releases(self):
+        draft = self.workspace.report("monthly_sales", "shared")
+        draft["sql"]["summary"] = "select 'East' as region, 10 as sales_amount"
+        self.workspace.save("monthly_sales", draft, "shared")
+        saved = yaml.safe_load(
+            (self.shared / "monthly_sales/defs.yaml").read_text(encoding="utf-8")
+        )
+        self.assertEqual(saved["type"], "my_project.components.report.ReportComponent")
 
     def test_settings_persist_and_same_ids_in_shared_and_local_remain_distinct(self):
         reopened = Workspace(self.workspace.root)
@@ -168,7 +178,9 @@ class SharedReportTest(unittest.TestCase):
             write_configuration(destination, configuration)
 
         with (
-            patch("my_project.report_library.write_configuration", start_first_save),
+            patch(
+                "report_workbench.report_library.write_configuration", start_first_save
+            ),
             self.assertRaises(ReportConflict),
         ):
             copy_bundle(folder, snapshot, data)

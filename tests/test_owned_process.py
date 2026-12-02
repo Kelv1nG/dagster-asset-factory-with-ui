@@ -11,7 +11,7 @@ from pathlib import Path
 
 import psutil
 
-from my_project.dagster_backend.owned_process import OwnedProcessTree
+from report_workbench.dagster_backend.owned_process import OwnedProcessTree
 
 CHILD = "import time; time.sleep(60)"
 PARENT = """import json,subprocess,sys,time
@@ -74,7 +74,7 @@ class OwnedProcessTest(unittest.TestCase):
             root = Path(directory)
             code = """import os,sys,time
 from pathlib import Path
-from my_project.dagster_backend.owned_process import OwnedProcessTree
+from report_workbench.dagster_backend.owned_process import OwnedProcessTree
 log=open(sys.argv[2],'w')
 tree=OwnedProcessTree.start([sys.executable,'-c',sys.argv[3],sys.argv[1],sys.argv[4]],cwd=Path(sys.argv[2]).parent,env=dict(os.environ),stdout=log)
 while not Path(sys.argv[1]).exists(): time.sleep(.05)

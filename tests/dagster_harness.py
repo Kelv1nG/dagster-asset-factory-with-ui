@@ -235,7 +235,7 @@ class DagsterHarness:
         while time.monotonic() < deadline:
             for process in psutil.Process(self.process.pid).children(recursive=True):
                 try:
-                    if "my_project.dbt_cli" not in process.cmdline():
+                    if "report_workbench.dbt_cli" not in process.cmdline():
                         continue
                     if any(
                         "On model.trial.slow"

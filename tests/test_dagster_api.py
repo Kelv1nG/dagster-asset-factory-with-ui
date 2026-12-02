@@ -4,8 +4,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from my_project.dagster_backend.graphql import DagsterApi
-from my_project.dagster_backend.models import (
+from report_workbench.dagster_backend.graphql import DagsterApi
+from report_workbench.dagster_backend.models import (
     EngineOperationError,
     EngineUnavailable,
     PreparedReport,

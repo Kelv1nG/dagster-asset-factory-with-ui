@@ -4,9 +4,9 @@ from pathlib import Path
 
 import yaml
 
-from my_project.report_workspace import PROJECT_ROOT, ReportWorkspace
+from report_workbench.report_workspace import PROJECT_ROOT, ReportWorkspace
 
-BUNDLE = PROJECT_ROOT / "src/my_project/defs/monthly_sales"
+BUNDLE = PROJECT_ROOT / "src/report_workbench/defs/monthly_sales"
 SOURCE = BUNDLE / "source.xlsx"
 COLUMN_TYPES = {
     "transaction_id": "VARCHAR",
@@ -41,7 +41,7 @@ def workspace(root, month=10, report_name="monthly_sales"):
 
 
 def raw_component(**overrides):
-    from my_project.components.excel_table import ExcelTableStep
+    from report_workbench.components.excel_table import ExcelTableStep
 
     fields = {
         "source_path": str(SOURCE),
@@ -55,7 +55,7 @@ def raw_component(**overrides):
 
 
 def dbt_component(**overrides):
-    from my_project.components.dbt_table import DbtTableStep
+    from report_workbench.components.dbt_table import DbtTableStep
 
     fields = {
         "depends_on": ["raw"],
@@ -67,7 +67,7 @@ def dbt_component(**overrides):
 
 
 def render_component(**overrides):
-    from my_project.components.excel_report import ExcelReportStep
+    from report_workbench.components.excel_report import ExcelReportStep
 
     configuration = yaml.safe_load((BUNDLE / "defs.yaml").read_text())
     fields = dict(configuration["attributes"]["steps"]["report"])
@@ -78,7 +78,7 @@ def render_component(**overrides):
 
 def ingest_reference_tables(target):
     """Load the example's catalog and targets for direct renderer tests."""
-    from my_project.components.excel_table import ExcelTableStep
+    from report_workbench.components.excel_table import ExcelTableStep
 
     configuration = yaml.safe_load((BUNDLE / "defs.yaml").read_text())
     for name in ("products", "targets"):

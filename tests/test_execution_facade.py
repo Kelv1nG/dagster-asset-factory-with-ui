@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from my_project.workspace import Workspace
+from report_workbench.workspace import Workspace
 
 
 class ExecutionFacadeTest(unittest.TestCase):

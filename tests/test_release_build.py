@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from my_project.release_artifacts import (
+from report_workbench.release_artifacts import (
     archive_release,
     extract_runtime,
     validate_app_wheel,
@@ -39,15 +39,19 @@ class ReleaseBuildTest(unittest.TestCase):
         cls.wheel = build_wheel(ROOT, Path(cls.directory.name))
 
     def test_built_wheel_contains_ui_example_and_runtime_smoke_entry(self):
+        self.assertTrue(self.wheel.name.startswith("report_workbench-"))
         validate_app_wheel(self.wheel)
         with ZipFile(self.wheel) as archive:
             names = set(archive.namelist())
+            self.assertIn("report_workbench/packaging_smoke.py", names)
+            self.assertIn("report_workbench/defs/monthly_sales/source.xlsx", names)
+            self.assertIn("report_workbench/defs/monthly_sales/template.xlsx", names)
+            self.assertIn("report_workbench/bootstrap/launcher.ps1", names)
+            self.assertIn("report_workbench/bootstrap/Workbench.psm1", names)
+            self.assertIn("report_workbench/bootstrap/Open Workbench.cmd", names)
+            self.assertIn("my_project/components/report.py", names)
+            self.assertIn("my_project/ui.py", names)
             self.assertIn("my_project/packaging_smoke.py", names)
-            self.assertIn("my_project/defs/monthly_sales/source.xlsx", names)
-            self.assertIn("my_project/defs/monthly_sales/template.xlsx", names)
-            self.assertIn("my_project/bootstrap/launcher.ps1", names)
-            self.assertIn("my_project/bootstrap/Workbench.psm1", names)
-            self.assertIn("my_project/bootstrap/Open Workbench.cmd", names)
             self.assertFalse(any("__pycache__" in name for name in names))
 
     def test_missing_compiled_asset_is_rejected_even_when_index_exists(self):
@@ -55,20 +59,20 @@ class ReleaseBuildTest(unittest.TestCase):
             broken = Path(directory) / "broken.whl"
             with ZipFile(self.wheel) as source, ZipFile(broken, "w") as target:
                 for name in source.namelist():
-                    if not name.startswith("my_project/ui_static/assets/"):
+                    if not name.startswith("report_workbench/ui_static/assets/"):
                         target.writestr(name, source.read(name))
             with self.assertRaisesRegex(ValueError, "asset"):
                 validate_app_wheel(broken)
 
     def test_missing_api_module_or_offline_docs_asset_is_rejected(self):
         for omitted in (
-            "my_project/api/dependencies.py",
-            "my_project/dagster_backend/runtime.py",
-            "my_project/dagster_backend/process_host.py",
-            "my_project/dagster_backend/windows_job.py",
-            "my_project/ui_static/docs-assets/swagger-ui-bundle.js",
-            "my_project/ui_static/docs-assets/swagger-ui.css",
-            "my_project/ui_static/docs-assets/favicon-32x32.png",
+            "report_workbench/api/dependencies.py",
+            "report_workbench/dagster_backend/runtime.py",
+            "report_workbench/dagster_backend/process_host.py",
+            "report_workbench/dagster_backend/windows_job.py",
+            "report_workbench/ui_static/docs-assets/swagger-ui-bundle.js",
+            "report_workbench/ui_static/docs-assets/swagger-ui.css",
+            "report_workbench/ui_static/docs-assets/favicon-32x32.png",
         ):
             with (
                 self.subTest(omitted=omitted),
@@ -108,7 +112,7 @@ class ReleaseBuildTest(unittest.TestCase):
             code = (
                 "import importlib,json,pathlib,sys; root=pathlib.Path(sys.argv[1]); "
                 "sys.path.insert(0,str(root)); "
-                "names=['my_project.api.app','my_project.components.report','excel_data_reader','excel_template_writer']; "
+                "names=['report_workbench.api.app','report_workbench.components.report','my_project.components.report','my_project.ui','my_project.packaging_smoke','excel_data_reader','excel_template_writer']; "
                 "print(json.dumps({name:pathlib.Path(importlib.import_module(name).__file__).is_relative_to(root) "
                 "for name in names}))"
             )
@@ -122,8 +126,11 @@ class ReleaseBuildTest(unittest.TestCase):
             self.assertEqual(
                 json.loads(result.stdout),
                 {
-                    "my_project.api.app": True,
+                    "report_workbench.api.app": True,
+                    "report_workbench.components.report": True,
                     "my_project.components.report": True,
+                    "my_project.ui": True,
+                    "my_project.packaging_smoke": True,
                     "excel_data_reader": True,
                     "excel_template_writer": True,
                 },

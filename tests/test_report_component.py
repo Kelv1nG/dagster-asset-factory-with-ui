@@ -46,8 +46,21 @@ def load_report(directory, **attributes):
 
 
 class ReportComponentTest(unittest.TestCase):
+    def test_legacy_component_path_loads_renamed_component(self):
+        from my_project.components.report import ReportComponent as LegacyComponent
+        from report_workbench.components.report import ReportComponent
+
+        self.assertIs(LegacyComponent, ReportComponent)
+        with tempfile.TemporaryDirectory() as root:
+            loaded = load_report(
+                root,
+                report_id="sales",
+                steps={"raw": source_step()},
+            )
+            self.assertIsInstance(loaded, dg.Definitions)
+
     def test_nested_step_fields_resolve_dagster_templates(self):
-        from my_project.components.report import ReportComponent
+        from report_workbench.components.report import ReportComponent
 
         resolved = ReportComponent.resolve_from_yaml(
             yaml.safe_dump(
@@ -92,7 +105,7 @@ class ReportComponentTest(unittest.TestCase):
         self.assertEqual(report["scalar_bindings"], {"total": "SELECT 1"})
 
     def test_step_collection_fields_resolve_dagster_templates(self):
-        from my_project.components.report import ReportComponent
+        from report_workbench.components.report import ReportComponent
 
         resolved = ReportComponent.resolve_from_yaml(
             yaml.safe_dump(

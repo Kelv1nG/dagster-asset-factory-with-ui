@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from my_project.output_layout import OutputPolicy
+from report_workbench.output_layout import OutputPolicy
 from tests.report_helpers import directory_link
 
 

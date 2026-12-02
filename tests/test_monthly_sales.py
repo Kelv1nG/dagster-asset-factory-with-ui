@@ -9,7 +9,7 @@ import duckdb
 import yaml
 from openpyxl import load_workbook
 
-from my_project.definitions import defs
+from report_workbench.definitions import defs
 from tests.report_helpers import BUNDLE
 
 

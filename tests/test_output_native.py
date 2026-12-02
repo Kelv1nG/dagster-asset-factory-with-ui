@@ -7,7 +7,7 @@ from pathlib import Path
 
 from openpyxl import load_workbook
 
-from my_project.workspace import Workspace
+from report_workbench.workspace import Workspace
 
 
 class OutputNativeTest(unittest.TestCase):

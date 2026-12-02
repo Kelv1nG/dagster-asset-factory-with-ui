@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { JSDOM, VirtualConsole } from 'jsdom';
 
-const output = new URL('../../src/my_project/ui_static/', import.meta.url);
+const output = new URL('../../src/report_workbench/ui_static/', import.meta.url);
 const html = readFileSync(new URL('index.html', output), 'utf8');
 const script = html.match(/<script[^>]+type="module"[^>]+src="([^"]+)"/)[1];
 const bundle = readFileSync(new URL(script.slice(1), output), 'utf8');

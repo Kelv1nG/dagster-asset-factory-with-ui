@@ -13,8 +13,8 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 
-from my_project.api.app import create_app
-from my_project.ui import Workspace
+from report_workbench.api.app import create_app
+from report_workbench.ui import Workspace
 from tests.report_helpers import directory_link
 from tests.test_ui import http
 

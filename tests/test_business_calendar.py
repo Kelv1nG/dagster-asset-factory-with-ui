@@ -3,7 +3,7 @@
 import unittest
 from datetime import date
 
-from my_project.business_calendar import BusinessCalendar
+from report_workbench.business_calendar import BusinessCalendar
 
 
 class BusinessCalendarTest(unittest.TestCase):

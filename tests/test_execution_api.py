@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from my_project.workspace import Workspace
+from report_workbench.workspace import Workspace
 from tests.test_ui import http
 
 

@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from my_project.packaging_smoke import run_smoke
+from report_workbench.packaging_smoke import run_smoke
 
 
 class PackagingSmokeTest(unittest.TestCase):
@@ -28,9 +28,9 @@ class PackagingSmokeTest(unittest.TestCase):
             )
             with (
                 patch.object(sys, "executable", str(root / "python/python.exe")),
-                patch("my_project.packaging_smoke.check_imports"),
+                patch("report_workbench.packaging_smoke.check_imports"),
                 patch(
-                    "my_project.packaging_smoke.payload_hashes",
+                    "report_workbench.packaging_smoke.payload_hashes",
                     side_effect=AssertionError(
                         "Import checks must not rescan the runtime"
                     ),

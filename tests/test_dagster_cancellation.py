@@ -7,7 +7,7 @@ from pathlib import Path
 
 import psutil
 
-from my_project.workspace import Workspace
+from report_workbench.workspace import Workspace
 
 
 class NativeCancellationTest(unittest.TestCase):
@@ -51,7 +51,7 @@ class NativeCancellationTest(unittest.TestCase):
                 try:
                     command = process.cmdline()
                     if (
-                        "my_project.dbt_cli" not in command
+                        "report_workbench.dbt_cli" not in command
                         or "--log-path" not in command
                     ):
                         continue

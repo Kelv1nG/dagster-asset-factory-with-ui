@@ -1,5 +1,5 @@
 [project]
-name = "my_project"
+name = "report-workbench"
 requires-python = ">=3.12,<3.13"
 version = "0.1.0"
 dependencies = [
@@ -30,15 +30,16 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-force-include = { "pyproject.toml" = "pyproject.toml", "packaging/launcher" = "my_project/bootstrap" }
+packages = ["src/report_workbench", "src/my_project"]
+force-include = { "pyproject.toml" = "pyproject.toml", "packaging/launcher" = "report_workbench/bootstrap" }
 
 [tool.dg]
 directory_type = "project"
 
 [tool.dg.project]
-root_module = "my_project"
+root_module = "report_workbench"
 registry_modules = [
-    "my_project.components.*",
+    "report_workbench.components.*",
 ]
 
 [tool.uv.sources]

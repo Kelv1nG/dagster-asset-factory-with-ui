@@ -11,10 +11,10 @@ from unittest.mock import patch
 import dagster as dg
 import yaml
 
-from my_project.dagster_backend.definitions import load_definitions
-from my_project.dagster_backend.snapshots import SnapshotCatalog
-from my_project.report_library import ReportConflict, write_configuration
-from my_project.workspace import Workspace
+from report_workbench.dagster_backend.definitions import load_definitions
+from report_workbench.dagster_backend.snapshots import SnapshotCatalog
+from report_workbench.report_library import ReportConflict, write_configuration
+from report_workbench.workspace import Workspace
 from tests.report_helpers import directory_link
 
 

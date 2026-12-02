@@ -1,0 +1,449 @@
+"""Report definitions can live on a shared drive while execution stays local."""
+
+import hashlib
+import json
+import os
+import shutil
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from copy import deepcopy
+from pathlib import Path
+from uuid import uuid4
+
+import yaml
+
+from report_workbench.output_layout import DEFAULT_TEMPLATE
+from report_workbench.report_workspace import identifier
+
+IGNORED = {"target", "logs", "__pycache__", ".git"}
+
+
+class ReportConflict(ValueError):
+    """The report changed after it was opened or another writer is saving it."""
+
+
+@contextmanager
+def report_lock(folder: Path) -> Iterator[None]:
+    """Serialize app saves; the OS releases the lock if a process exits."""
+    with (folder / ".workbench-save.lock").open("a+b") as handle:
+        if handle.tell() == 0:
+            handle.write(b"0")
+            handle.flush()
+        handle.seek(0)
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            raise ReportConflict(
+                "Another analyst is saving this report. Reload and try again."
+            ) from error
+        # Closing the handle releases its lock on both supported platforms.
+        yield
+
+
+@contextmanager
+def report_read_lock(folder: Path) -> Iterator[None]:
+    """Avoid opening a bundle halfway through a save, including on read-only shares."""
+    path = folder / ".workbench-save.lock"
+    if not path.exists():
+        yield
+        # The first save creates this permanent marker before editing any files.
+        if path.exists():
+            raise ReportConflict("The report is being saved. Reload and try again.")
+        return
+    with path.open("rb") as handle:
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBRLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except OSError as error:
+            raise ReportConflict(
+                "The report is being saved. Reload and try again."
+            ) from error
+        yield
+
+
+def atomic_text(path: Path, content: str) -> None:
+    """Replace a single authored file without exposing a partially written file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".workbench-{uuid4().hex}.tmp")
+    try:
+        temporary.write_text(content, encoding="utf-8")
+        if path.exists():
+            shutil.copymode(path, temporary)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def bundle_files(folder: Path) -> Iterator[Path]:
+    """Skip runtime artifacts and editor lock files when copying a report."""
+
+    def walk(directory: Path, ancestors: set[Path]) -> Iterator[Path]:
+        resolved = directory.resolve()
+        if resolved in ancestors:
+            raise ValueError("Report dependencies contain a directory link cycle")
+        for path in sorted(directory.iterdir()):
+            relative = path.relative_to(folder)
+            if (
+                path.name in IGNORED
+                or path.name.startswith((".~", "~$", ".workbench-"))
+                or path.name.endswith(".tmp")
+            ):
+                continue
+            if (
+                not path.resolve().is_relative_to(folder.resolve())
+                and "dbt_packages" not in relative.parts
+            ):
+                raise ValueError(
+                    "Use configured external paths instead of symlinks out of a report folder"
+                )
+            if path.is_dir():
+                yield from walk(path, ancestors | {resolved})
+            elif path.is_file():
+                yield path
+
+    yield from walk(folder, set())
+
+
+def reference_path(folder: Path, value: str) -> Path:
+    """Resolve authored paths using the same home expansion as execution."""
+    return (folder / Path(value).expanduser()).resolve()
+
+
+def read_configuration(folder: Path) -> dict:
+    return yaml.safe_load((folder / "defs.yaml").read_text(encoding="utf-8"))[
+        "attributes"
+    ]
+
+
+def model_path(folder: Path, step: dict) -> Path:
+    model = identifier(step["dbt_model"])
+    path = (
+        folder / step.get("project_dir", "dbt") / "models" / f"{model}.sql"
+    ).resolve()
+    if not path.is_relative_to(folder.resolve()):
+        raise ValueError("The SQL editor supports models inside the report folder")
+    return path
+
+
+def revision(folder: Path) -> str:
+    """Fingerprint the bundle and any externally referenced templates/projects."""
+    files = {str(path.relative_to(folder)): path for path in bundle_files(folder)}
+    configuration = read_configuration(folder)
+    for step in configuration["steps"].values():
+        if step["type"] == "excel_report":
+            path = reference_path(folder, step["template_path"])
+            if not path.is_relative_to(folder.resolve()):
+                files[f"template:{path}"] = path
+        elif step["type"] == "dbt_table":
+            project = reference_path(folder, step.get("project_dir", "dbt"))
+            if not project.is_relative_to(folder.resolve()) and project.is_dir():
+                for path in bundle_files(project):
+                    files[f"project:{path}"] = path
+    digest = hashlib.sha256()
+    for name, path in sorted(files.items()):
+        digest.update(name.encode())
+        digest.update(b"\0")
+        if path.exists():
+            with path.open("rb") as stream:
+                while chunk := stream.read(1024 * 1024):
+                    digest.update(chunk)
+        else:
+            digest.update(b"missing")
+    return digest.hexdigest()
+
+
+def write_configuration(folder: Path, configuration: dict) -> None:
+    document = {
+        "type": "my_project.components.report.ReportComponent",
+        "attributes": configuration,
+    }
+    atomic_text(folder / "defs.yaml", yaml.safe_dump(document, sort_keys=False))
+
+
+def copy_bundle(
+    source: Path, destination: Path, data: dict, expected_revision: str | None = None
+) -> dict:
+    """Copy authored files and preserve the meaning of relative external paths."""
+    copied = False
+    try:
+        with report_read_lock(source):
+            result = _copy_bundle(source, destination, data, expected_revision)
+            copied = True
+        return result
+    except Exception:
+        if copied:
+            shutil.rmtree(destination)
+        raise
+
+
+def _copy_bundle(
+    source: Path, destination: Path, data: dict, expected_revision: str | None
+) -> dict:
+    if destination.resolve().is_relative_to(source.resolve()):
+        raise ValueError("A report folder cannot contain its sandbox run directory")
+    before = revision(source)
+    if expected_revision is not None and before != expected_revision:
+        raise ReportConflict(
+            "The report changed before the run started. Reload and try again."
+        )
+    destination.mkdir(parents=True, exist_ok=False)
+    try:
+        for path in bundle_files(source):
+            if path.name == "defs.yaml":
+                continue
+            target = destination / path.relative_to(source)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, target)
+        configuration = deepcopy(data["configuration"])
+        configuration["storage_path"] = None
+
+        def input_reference(settings: dict, key: str) -> None:
+            if settings.get(key):
+                path = reference_path(source, settings[key])
+                settings[key] = (
+                    str(path.relative_to(source.resolve()))
+                    if path.is_relative_to(source.resolve())
+                    else str(path)
+                )
+
+        for settings in configuration.get("sources", {}).values():
+            input_reference(settings, "path")
+        for name, step in configuration["steps"].items():
+            input_reference(step, "source_path")
+            if step["type"] == "excel_report":
+                template = reference_path(source, step["template_path"])
+                if not template.is_relative_to(source.resolve()):
+                    local = destination / "_templates" / f"{name}.xlsx"
+                    local.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(template, local)
+                    step["template_path"] = str(local.relative_to(destination))
+                else:
+                    step["template_path"] = str(template.relative_to(source.resolve()))
+            elif step["type"] == "dbt_table":
+                project = reference_path(source, step.get("project_dir", "dbt"))
+                if not project.is_relative_to(source.resolve()):
+                    local = destination / "_dbt" / name
+                    for path in bundle_files(project):
+                        target = local / path.relative_to(project)
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(path, target)
+                    step["project_dir"] = str(local.relative_to(destination))
+                else:
+                    step["project_dir"] = str(project.relative_to(source.resolve()))
+        for name, content in data.get("sql", {}).items():
+            step = configuration["steps"].get(name)
+            if step and step["type"] == "dbt_table":
+                atomic_text(model_path(destination, step), content)
+        atomic_text(destination / ".ui-layout.json", json.dumps(data.get("layout", {})))
+        if revision(source) != before:
+            raise ReportConflict(
+                "The report changed while being copied. Reload and try again."
+            )
+        # Catalogs discover new reports only after the complete bundle is ready.
+        write_configuration(destination, configuration)
+        return configuration
+    except Exception:
+        shutil.rmtree(destination)
+        raise
+
+
+class ReportLibrary:
+    def __init__(self, workspace: Path):
+        self.workspace = workspace
+        self.local = workspace / "reports"
+        self.settings_path = workspace / "settings.json"
+        self.settings = {
+            "shared_reports_path": None,
+            "default_location": "local",
+            "output_root": None,
+            "output_template": DEFAULT_TEMPLATE,
+        }
+        if self.settings_path.exists():
+            self.settings.update(
+                json.loads(self.settings_path.read_text(encoding="utf-8"))
+            )
+
+    def configure(self, settings: dict) -> dict:
+        from report_workbench.output_settings import validate_policy
+
+        if "shared_reports_path" in settings and "default_location" not in settings:
+            settings = {
+                **settings,
+                "default_location": "shared"
+                if settings["shared_reports_path"]
+                else "local",
+            }
+        settings = {**self.settings, **settings}
+        shared = str(settings.get("shared_reports_path") or "").strip()
+        location = settings.get("default_location", "shared" if shared else "local")
+        if location not in {"shared", "local"}:
+            raise ValueError("Choose Shared or Local for the default report location")
+        if shared:
+            path = Path(shared).expanduser().resolve()
+            if not path.is_dir():
+                raise ValueError(
+                    "The shared reports folder must exist and be accessible from this computer"
+                )
+            if path == self.local:
+                raise ValueError(
+                    "Choose a shared reports folder different from the local reports folder"
+                )
+            shared = str(path)
+        elif location == "shared":
+            raise ValueError(
+                "Set a shared reports folder before choosing Shared as the default"
+            )
+        proposed = {
+            **settings,
+            "shared_reports_path": shared or None,
+            "default_location": location,
+        }
+        policy = validate_policy(self, proposed)
+        proposed["output_root"] = (
+            str(policy.root) if proposed.get("output_root") else None
+        )
+        proposed["output_template"] = policy.template
+        atomic_text(self.settings_path, json.dumps(proposed, indent=2))
+        self.settings = proposed
+        return self.describe()
+
+    def describe(self) -> dict:
+        return {
+            **self.settings,
+            "local_reports_path": str(self.local),
+            "default_output_root": str(self.workspace / "output"),
+        }
+
+    def root(self, location: str) -> Path:
+        if location == "local":
+            return self.local
+        if location != "shared" or not self.settings["shared_reports_path"]:
+            raise ValueError("Configure a shared reports folder first")
+        path = Path(self.settings["shared_reports_path"])
+        if not path.is_dir():
+            raise ValueError(
+                "The shared reports folder is unavailable. Use a local report or reconnect the share."
+            )
+        return path
+
+    def folder(self, report_id: str, location: str) -> Path:
+        identifier(report_id)
+        root = self.root(location)
+        path = root / report_id
+        if (
+            not path.resolve().is_relative_to(root.resolve())
+            or not (path / "defs.yaml").is_file()
+        ):
+            raise ValueError("Report does not exist in the selected location")
+        return path
+
+    def catalog(self) -> tuple[list[dict], list[str]]:
+        reports, warnings = [], []
+        locations = [str(self.settings["default_location"])]
+        locations += [
+            location for location in ("local", "shared") if location not in locations
+        ]
+        for location in locations:
+            if location == "shared" and not self.settings["shared_reports_path"]:
+                continue
+            try:
+                root = self.root(location)
+                for path in sorted(root.glob("*/defs.yaml")):
+                    configuration = read_configuration(path.parent)
+                    reports.append(
+                        {
+                            "id": path.parent.name,
+                            "location": location,
+                            "steps": len(configuration["steps"]),
+                        }
+                    )
+            except (OSError, ValueError, KeyError, yaml.YAMLError) as error:
+                warnings.append(str(error))
+        return reports, warnings
+
+    def read(self, report_id: str, location: str) -> dict:
+        with report_read_lock(self.folder(report_id, location)):
+            return self._read(report_id, location)
+
+    def _read(self, report_id: str, location: str) -> dict:
+        folder = self.folder(report_id, location)
+        before = revision(folder)
+        configuration = read_configuration(folder)
+        sql = {}
+        for name, step in configuration["steps"].items():
+            if step["type"] == "dbt_table":
+                try:
+                    path = model_path(folder, step)
+                    sql[name] = (
+                        path.read_text(encoding="utf-8") if path.exists() else ""
+                    )
+                except ValueError:
+                    pass
+        layout = folder / ".ui-layout.json"
+        result = {
+            "configuration": configuration,
+            "sql": sql,
+            "layout": json.loads(layout.read_text(encoding="utf-8"))
+            if layout.exists()
+            else {},
+            "revision": before,
+            "location": location,
+            "path": str(folder),
+        }
+        if revision(folder) != before:
+            raise ReportConflict(
+                "The report changed while opening it. Reload and try again."
+            )
+        return result
+
+    def save(
+        self,
+        report_id: str,
+        data: dict,
+        location: str,
+        validate: Callable[[dict], None],
+    ) -> dict:
+        folder = self.folder(report_id, location)
+        expected = data.get("revision")
+        with report_lock(folder):
+
+            def check_revision() -> None:
+                if not expected or revision(folder) != expected:
+                    raise ReportConflict(
+                        "This report changed since you opened it. Reload it or save your draft as a local copy."
+                    )
+
+            check_revision()
+            configuration = data["configuration"]
+            if configuration["report_id"] != report_id:
+                raise ValueError("Save a copy to use a different report ID")
+            if configuration.get("storage_path") is not None:
+                raise ValueError(
+                    "Use the sandbox's default output storage in this prototype"
+                )
+            validate(configuration)
+            models = []
+            for name, content in data.get("sql", {}).items():
+                step = configuration["steps"].get(name)
+                if step and step["type"] == "dbt_table":
+                    models.append((model_path(folder, step), str(content)))
+            layout = json.dumps(data.get("layout", {}))
+            check_revision()
+            for path, content in models:
+                atomic_text(path, content)
+            atomic_text(folder / ".ui-layout.json", layout)
+            write_configuration(folder, configuration)
+            return self._read(report_id, location)

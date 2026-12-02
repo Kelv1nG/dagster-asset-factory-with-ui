@@ -3,7 +3,7 @@ import unittest
 from datetime import UTC, datetime
 from pathlib import Path
 
-from my_project.report_workspace import ReportWorkspace
+from report_workbench.report_workspace import ReportWorkspace
 from tests.report_helpers import directory_link
 
 

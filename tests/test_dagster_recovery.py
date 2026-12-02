@@ -10,8 +10,8 @@ from pathlib import Path
 
 import psutil
 
-from my_project.dagster_backend.owned_process import OwnedProcessTree
-from my_project.workspace import Workspace
+from report_workbench.dagster_backend.owned_process import OwnedProcessTree
+from report_workbench.workspace import Workspace
 
 
 @unittest.skipUnless(os.name == "nt", "Native Windows owner-crash acceptance")
@@ -46,7 +46,7 @@ class DagsterRecoveryTest(unittest.TestCase):
                                 try:
                                     command = process.cmdline()
                                     if (
-                                        "my_project.dbt_cli" not in command
+                                        "report_workbench.dbt_cli" not in command
                                         or "--log-path" not in command
                                     ):
                                         continue

@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from my_project.dbt_cli import run_model
+from report_workbench.dbt_cli import run_model
 
 
 class DbtInterruptionTest(unittest.TestCase):
@@ -16,10 +16,10 @@ class DbtInterruptionTest(unittest.TestCase):
         process.poll.return_value = None
         with (
             tempfile.TemporaryDirectory() as directory,
-            patch("my_project.dbt_cli.os.name", "nt"),
-            patch("my_project.dbt_cli.subprocess.Popen", return_value=process),
+            patch("report_workbench.dbt_cli.os.name", "nt"),
+            patch("report_workbench.dbt_cli.subprocess.Popen", return_value=process),
             patch(
-                "my_project.dbt_cli.subprocess.run",
+                "report_workbench.dbt_cli.subprocess.run",
                 side_effect=subprocess.TimeoutExpired("taskkill", 10),
             ),
             self.assertRaises(KeyboardInterrupt),

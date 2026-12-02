@@ -7,9 +7,9 @@ export default defineConfig({
   plugins: [svelte(), {
     name: 'offline-api-docs',
     closeBundle() {
-      const index = fileURLToPath(new URL('../src/my_project/ui_static/index.html', import.meta.url));
+      const index = fileURLToPath(new URL('../src/report_workbench/ui_static/index.html', import.meta.url));
       writeFileSync(index, readFileSync(index, 'utf8').replace(/\r\n?/g, '\n'));
-      const output = new URL('../src/my_project/ui_static/docs-assets/', import.meta.url);
+      const output = new URL('../src/report_workbench/ui_static/docs-assets/', import.meta.url);
       mkdirSync(output, { recursive: true });
       for (const name of ['swagger-ui-bundle.js', 'swagger-ui.css', 'favicon-32x32.png', 'LICENSE', 'NOTICE', 'swagger-ui-bundle.js.LICENSE.txt']) {
         copyFileSync(
@@ -20,7 +20,7 @@ export default defineConfig({
     },
   }],
   build: {
-    outDir: '../src/my_project/ui_static',
+    outDir: '../src/report_workbench/ui_static',
     emptyOutDir: true,
     manifest: true,
   },

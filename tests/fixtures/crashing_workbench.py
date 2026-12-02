@@ -6,8 +6,8 @@ import sys
 import time
 from pathlib import Path
 
-from my_project.report_library import atomic_text
-from my_project.workspace import Workspace
+from report_workbench.report_library import atomic_text
+from report_workbench.workspace import Workspace
 
 
 def main():

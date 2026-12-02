@@ -11,7 +11,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 import yaml
 
-from my_project.dagster_backend.runtime import DagsterRuntime
+from report_workbench.dagster_backend.runtime import DagsterRuntime
 
 
 class DagsterRuntimeTest(unittest.TestCase):

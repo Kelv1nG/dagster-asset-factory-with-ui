@@ -13,13 +13,13 @@ from unittest.mock import Mock, patch
 
 import dagster as dg
 
-from my_project.dagster_backend.graphql import DagsterApi
-from my_project.dagster_backend.models import NativeRun
-from my_project.output_artifacts import ArtifactStore
-from my_project.output_layout import OutputPolicy
-from my_project.report_library import write_configuration
-from my_project.report_workspace import ReportWorkspace
-from my_project.workspace import Workspace
+from report_workbench.dagster_backend.graphql import DagsterApi
+from report_workbench.dagster_backend.models import NativeRun
+from report_workbench.output_artifacts import ArtifactStore
+from report_workbench.output_layout import OutputPolicy
+from report_workbench.report_library import write_configuration
+from report_workbench.report_workspace import ReportWorkspace
+from report_workbench.workspace import Workspace
 
 
 class OutputReviewTest(unittest.TestCase):

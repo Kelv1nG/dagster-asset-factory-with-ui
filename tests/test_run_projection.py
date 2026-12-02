@@ -4,8 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from my_project.dagster_backend.history import RunProjection
-from my_project.dagster_backend.models import UpstreamRebuildRequired
+from report_workbench.dagster_backend.history import RunProjection
+from report_workbench.dagster_backend.models import UpstreamRebuildRequired
 
 
 class RunProjectionTest(unittest.TestCase):

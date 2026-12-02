@@ -5,9 +5,9 @@ import time
 import unittest
 from pathlib import Path
 
-from my_project.dagster_backend.runtime import DagsterRuntime
-from my_project.dagster_backend.snapshots import SnapshotCatalog
-from my_project.workspace import Workspace
+from report_workbench.dagster_backend.runtime import DagsterRuntime
+from report_workbench.dagster_backend.snapshots import SnapshotCatalog
+from report_workbench.workspace import Workspace
 
 
 class NativeReportTest(unittest.TestCase):

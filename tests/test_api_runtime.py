@@ -25,7 +25,7 @@ class ApiRuntimeTest(unittest.TestCase):
                 return [
                     sys.executable,
                     "-m",
-                    "my_project.ui",
+                    "report_workbench.ui",
                     "--workspace",
                     str(sandbox),
                     "--port",

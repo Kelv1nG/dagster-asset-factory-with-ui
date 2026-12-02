@@ -4,9 +4,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from my_project.output_artifacts import ArtifactStore
-from my_project.output_layout import OutputPolicy
-from my_project.workspace import Workspace
+from report_workbench.output_artifacts import ArtifactStore
+from report_workbench.output_layout import OutputPolicy
+from report_workbench.workspace import Workspace
 from tests.report_helpers import directory_link
 from tests.test_ui import http
 

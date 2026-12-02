@@ -5,7 +5,7 @@ from pathlib import Path
 
 import dagster as dg
 
-from my_project.dbt_cli import run_model
+from report_workbench.dbt_cli import run_model
 
 ROOT = Path(__file__).parent
 VERSION = (ROOT / "version.txt").read_text(encoding="utf-8")

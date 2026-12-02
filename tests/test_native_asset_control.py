@@ -5,15 +5,15 @@ import time
 import unittest
 from pathlib import Path
 
-from my_project.workspace import Workspace
+from report_workbench.workspace import Workspace
 
 # Test-only checkpoint at each real Python asset's entry. The run worker loads
 # this through the same code-location entry; production modules stay unchanged.
 CHECKPOINT = """
 import time as _test_time
 from pathlib import Path as _TestPath
-from my_project.components.excel_table import ExcelTableStep as _TestTable
-from my_project.components.excel_report import ExcelReportStep as _TestReport
+from report_workbench.components.excel_table import ExcelTableStep as _TestTable
+from report_workbench.components.excel_report import ExcelReportStep as _TestReport
 _test_root = _TestPath(__file__).parent
 def _test_gate(original):
     def run(self, *args, **kwargs):

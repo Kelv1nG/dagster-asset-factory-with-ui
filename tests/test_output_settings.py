@@ -5,8 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from my_project.report_library import write_configuration
-from my_project.workspace import Workspace
+from report_workbench.report_library import write_configuration
+from report_workbench.workspace import Workspace
 from tests.test_ui import http
 
 

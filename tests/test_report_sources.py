@@ -77,7 +77,7 @@ class ReportSourceTest(unittest.TestCase):
     def test_direct_ingestion_cannot_replace_its_original_with_an_inspection_export(
         self,
     ):
-        from my_project.components.excel_table import ExcelTableStep
+        from report_workbench.components.excel_table import ExcelTableStep
 
         with tempfile.TemporaryDirectory() as root:
             target = workspace(root)
@@ -297,7 +297,7 @@ class ReportSourceTest(unittest.TestCase):
             self.assertTrue((root / "runtime/sales/2026-10/data.duckdb").is_file())
 
     def test_explicit_refresh_replaces_snapshot_without_modifying_original(self):
-        from my_project.report_sources import ReportSource
+        from report_workbench.report_sources import ReportSource
 
         with tempfile.TemporaryDirectory() as root:
             target = workspace(root)
@@ -316,7 +316,7 @@ class ReportSourceTest(unittest.TestCase):
             self.assertEqual(metadata["source_path"], str(target.source_path("pack")))
 
     def test_failed_copy_and_missing_original_preserve_the_last_snapshot(self):
-        from my_project.report_sources import ReportSource
+        from report_workbench.report_sources import ReportSource
 
         with tempfile.TemporaryDirectory() as root:
             target = workspace(root)
@@ -332,7 +332,8 @@ class ReportSourceTest(unittest.TestCase):
 
             with (
                 patch(
-                    "my_project.report_sources.shutil.copyfile", side_effect=fail_copy
+                    "report_workbench.report_sources.shutil.copyfile",
+                    side_effect=fail_copy,
                 ),
                 self.assertRaisesRegex(OSError, "copy interrupted"),
             ):
@@ -347,7 +348,7 @@ class ReportSourceTest(unittest.TestCase):
             self.assertEqual(target.source_path("pack").read_bytes(), previous)
 
     def test_original_cannot_be_the_snapshot_destination(self):
-        from my_project.report_sources import ReportSource
+        from report_workbench.report_sources import ReportSource
 
         with tempfile.TemporaryDirectory() as root:
             target = workspace(root)
@@ -359,7 +360,7 @@ class ReportSourceTest(unittest.TestCase):
             self.assertEqual(destination.read_bytes(), previous)
 
     def test_missing_named_snapshot_fails_before_extraction(self):
-        from my_project.components.excel_table import ExcelTableStep
+        from report_workbench.components.excel_table import ExcelTableStep
 
         with tempfile.TemporaryDirectory() as root:
             target = workspace(root)
