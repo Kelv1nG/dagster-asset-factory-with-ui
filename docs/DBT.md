@@ -6,7 +6,7 @@ raw → summary → report and read-only renderer query bindings.
 
 ## One report, one folder
 
-The full example is under [`src/my_project/defs/monthly_sales/`](../src/my_project/defs/monthly_sales/).
+The full example is under [`src/report_workbench/defs/monthly_sales/`](../src/report_workbench/defs/monthly_sales/).
 Its `dbt/` subfolder contains `dbt_project.yml`, `profiles.yml`, and `models/summary.sql`.
 There is no schema.yml, source metadata, additional staging/totals model, or dbt
 model-test directory. The two small setup files are required dbt scaffolding and
@@ -39,7 +39,7 @@ local to this report's project.
 ## Runtime contract
 
 The `dbt_table` step invokes the real dbt CLI through the current Python
-interpreter (`sys.executable -m my_project.dbt_cli`). The wrapper invokes dbt's
+interpreter (`sys.executable -m report_workbench.dbt_cli`). The wrapper invokes dbt's
 exported CLI entry point once. This keeps relocated application
 bundles independent of installed `dbt` executables and build-machine paths.
 It supplies CLI variables for the absolute partition database path and inclusive

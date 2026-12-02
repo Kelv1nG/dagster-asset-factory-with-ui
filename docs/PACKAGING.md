@@ -145,13 +145,16 @@ Initialize a deployment directory separately from report configuration storage.
 Install the stable bootstrap before publishing the first release:
 
 ```powershell
-uv run python -m my_project.releases init --feed "\\server\ReportWorkbench" --shared-reports "\\server\TeamReports"
+uv run python -m report_workbench.releases init --feed "\\server\ReportWorkbench" --shared-reports "\\server\TeamReports"
 ```
 
 Initialization is idempotent when files/defaults match. It refuses to replace an
 existing different bootstrap or deployment default. Application publication does
 not change these bootstrap files. Initial shared-folder defaults are applied to a
 new sandbox; an analyst's existing `settings.json` wins.
+The bootstrap retains its original `my_project` entry points; new releases include
+small wrappers for them, so an existing launcher can install the renamed package
+and older releases remain available for rollback.
 This native-backend branch changes launcher wait limits. Its local acceptance uses
 a fresh deployment and cache. Existing deployment bootstraps need an explicit
 refresh before rollout; publishing an application ZIP does not update them.
@@ -164,8 +167,8 @@ bootstrap scripts are not replaced. Publication and rollback use the same
 exclusive operating-system file lock.
 
 ```powershell
-uv run python -m my_project.releases publish --archive ".\dist\releases\0.1.0-20261129.1\workbench-win-x64.zip" --feed "\\server\ReportWorkbench"
-uv run python -m my_project.releases rollback --build-id "0.1.0-20261129.1" --feed "\\server\ReportWorkbench"
+uv run python -m report_workbench.releases publish --archive ".\dist\releases\0.1.0-20261129.1\workbench-win-x64.zip" --feed "\\server\ReportWorkbench"
+uv run python -m report_workbench.releases rollback --build-id "0.1.0-20261129.1" --feed "\\server\ReportWorkbench"
 ```
 
 Rollback verifies a retained archive and its receipt before changing the pointer.

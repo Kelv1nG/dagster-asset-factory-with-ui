@@ -3,6 +3,8 @@
 Each report folder contains one `defs.yaml` using `ReportComponent`. The report
 owns its stable identity; its steps contain processing settings and local
 dependencies. The same shape lets a future UI supply report identity once.
+The `my_project` type path is kept for compatibility with existing report files
+and older releases. New application code imports `report_workbench`.
 
 ```yaml
 type: my_project.components.report.ReportComponent

@@ -16,7 +16,7 @@ UNC/SMB and manual desktop/browser acceptance remain pending.
 
 For source development:
 
-Run `uv run python -m my_project.ui --workspace ./analyst-sandbox` to open the
+Run `uv run python -m report_workbench.ui --workspace ./analyst-sandbox` to open the
 custom report editor. On Windows, double-click `launch-ui.bat` after installing
 the project dependencies. The prototype copies the demo into your own sandbox,
 supports editable nodes and dependencies, and runs real reports with progress,
@@ -45,7 +45,7 @@ monthly_sales/sources/sales_pack
 ## The complete report folder
 
 ```text
-src/my_project/defs/monthly_sales/
+src/report_workbench/defs/monthly_sales/
 ├── defs.yaml
 ├── source.xlsx
 ├── template.xlsx
@@ -59,9 +59,9 @@ src/my_project/defs/monthly_sales/
         └── summary.sql        # The report's transformation
 ```
 
-Start with the [report guide](src/my_project/defs/monthly_sales/README.md),
-[configuration](src/my_project/defs/monthly_sales/defs.yaml), or
-[SQL model](src/my_project/defs/monthly_sales/dbt/models/summary.sql).
+Start with the [report guide](src/report_workbench/defs/monthly_sales/README.md),
+[configuration](src/report_workbench/defs/monthly_sales/defs.yaml), or
+[SQL model](src/report_workbench/defs/monthly_sales/dbt/models/summary.sql).
 There is no schema.yml, dbt source declaration, extra model, or dbt data-test file
 in this minimal example.
 
@@ -76,6 +76,8 @@ report's identity.
 
 `defs.yaml` declares `type: my_project.components.report.ReportComponent`. Its
 attributes contain one stable `report_id`, named `sources`, and a `steps` mapping.
+The old type spelling stays in report files so retained releases can still open
+them after rollback; current application imports use `report_workbench`.
 The demo's three inputs use `source: sales_pack` and share one saved workbook.
 `storage_path: null` uses the local default `resources/<report_id>`; an explicit
 path selects a complete report storage folder. Step names become

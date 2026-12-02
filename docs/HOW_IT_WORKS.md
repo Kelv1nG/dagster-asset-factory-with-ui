@@ -126,21 +126,21 @@ have a compatibility adapter; nothing is moved automatically.
 | File | Responsibility |
 | --- | --- |
 | [workbench.svelte.js](../frontend/src/lib/workbench.svelte.js) | Browser draft, run/rerun/cancel actions and polling. |
-| [api/runs.py](../src/my_project/api/runs.py) | Typed REST routes for runs and cancellation. |
-| [workspace.py](../src/my_project/workspace.py) | Report editing, file access and the execution facade. |
-| [dagster_backend/execution.py](../src/my_project/dagster_backend/execution.py) | Submission journal, cancellation and reconciliation. |
-| [dagster_backend/graphql.py](../src/my_project/dagster_backend/graphql.py) | Native GraphQL operations and response decoding. |
-| [dagster_backend/runtime.py](../src/my_project/dagster_backend/runtime.py) | Private services, readiness, ownership and shutdown. |
-| [dagster_backend/snapshots.py](../src/my_project/dagster_backend/snapshots.py) | Cached immutable report revisions. |
-| [dagster_backend/definitions.py](../src/my_project/dagster_backend/definitions.py) | Loads a snapshot as the native `workbench_report` job. |
-| [dagster_backend/history.py](../src/my_project/dagster_backend/history.py) | Monthly status and invalid-input projection. |
-| [output_layout.py](../src/my_project/output_layout.py) | Shared output-template and Windows path validation. |
-| [output_settings.py](../src/my_project/output_settings.py) | Preview, report-original protection and output collision checks. |
-| [output_artifacts.py](../src/my_project/output_artifacts.py) | Publication receipts, legacy files, downloads and source reuse. |
-| [output_ownership.py](../src/my_project/output_ownership.py) | Exclusive sandbox ownership of generated directories. |
-| [output_downloads.py](../src/my_project/output_downloads.py) | Opened-handle verification and workbook streaming. |
-| [components/report.py](../src/my_project/components/report.py) | Builds connected Dagster assets from configuration. |
-| [ui_worker.py](../src/my_project/ui_worker.py) | Short-lived validation; legacy run entry point for compatibility. |
+| [api/runs.py](../src/report_workbench/api/runs.py) | Typed REST routes for runs and cancellation. |
+| [workspace.py](../src/report_workbench/workspace.py) | Report editing, file access and the execution facade. |
+| [dagster_backend/execution.py](../src/report_workbench/dagster_backend/execution.py) | Submission journal, cancellation and reconciliation. |
+| [dagster_backend/graphql.py](../src/report_workbench/dagster_backend/graphql.py) | Native GraphQL operations and response decoding. |
+| [dagster_backend/runtime.py](../src/report_workbench/dagster_backend/runtime.py) | Private services, readiness, ownership and shutdown. |
+| [dagster_backend/snapshots.py](../src/report_workbench/dagster_backend/snapshots.py) | Cached immutable report revisions. |
+| [dagster_backend/definitions.py](../src/report_workbench/dagster_backend/definitions.py) | Loads a snapshot as the native `workbench_report` job. |
+| [dagster_backend/history.py](../src/report_workbench/dagster_backend/history.py) | Monthly status and invalid-input projection. |
+| [output_layout.py](../src/report_workbench/output_layout.py) | Shared output-template and Windows path validation. |
+| [output_settings.py](../src/report_workbench/output_settings.py) | Preview, report-original protection and output collision checks. |
+| [output_artifacts.py](../src/report_workbench/output_artifacts.py) | Publication receipts, legacy files, downloads and source reuse. |
+| [output_ownership.py](../src/report_workbench/output_ownership.py) | Exclusive sandbox ownership of generated directories. |
+| [output_downloads.py](../src/report_workbench/output_downloads.py) | Opened-handle verification and workbook streaming. |
+| [components/report.py](../src/report_workbench/components/report.py) | Builds connected Dagster assets from configuration. |
+| [ui_worker.py](../src/report_workbench/ui_worker.py) | Short-lived validation; legacy run entry point for compatibility. |
 
 Start normally and add `/docs` to the app's address to explore our FastAPI routes.
 See the [Windows quick start](WINDOWS_QUICKSTART.md) for operating instructions.
