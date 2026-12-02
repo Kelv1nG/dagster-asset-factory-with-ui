@@ -9,12 +9,19 @@ $ErrorActionPreference = 'Stop'
 $modulePath = Join-Path (Split-Path -Parent $PSScriptRoot) 'launcher\Workbench.psm1'
 $module = Import-Module $modulePath -Force -PassThru
 $identity = [Guid]::NewGuid().ToString('N')
-$testRoot = Join-Path $env:TEMP ("wd" + $identity.Substring(0, 8))
+$tempRoot = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\', '/') + '\'
+$testRoot = [IO.Path]::GetFullPath((Join-Path $env:TEMP ("wd" + $identity.Substring(0, 8))))
+if (-not $testRoot.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase)) { throw 'The delivery test root must remain inside the temporary directory.' }
 $null = New-Item -ItemType Directory -Path $testRoot -ErrorAction Stop
 $feed = Join-Path $testRoot 'deployment feed'
 if ($NetworkTestRoot) {
     if (-not $NetworkTestRoot.StartsWith('\\')) { throw 'NetworkTestRoot must be a writable UNC test share, not the live deployment folder.' }
-    $feed = Join-Path $NetworkTestRoot ("wa" + $identity.Substring(0, 12))
+    $networkRoot = [IO.Path]::GetFullPath($NetworkTestRoot).TrimEnd('\', '/') + '\'
+    $feed = [IO.Path]::GetFullPath((Join-Path $NetworkTestRoot ("wa" + $identity.Substring(0, 12))))
+    if (-not $feed.StartsWith($networkRoot, [StringComparison]::OrdinalIgnoreCase)) { throw 'The network test feed must remain inside the named test share.' }
+} else {
+    $feed = [IO.Path]::GetFullPath($feed)
+    if (-not $feed.StartsWith($testRoot + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'The test feed must remain inside the delivery test root.' }
 }
 if (-not $Receipt) { $Receipt = Join-Path $env:TEMP "WorkbenchDelivery-$identity.json" }
 $cache = Join-Path $testRoot 'local cache'
@@ -24,16 +31,17 @@ $publisher = Join-Path $testRoot 'p'
 $checks = [ordered]@{
     fresh_install = 'not_run'; duplicate_launch = 'not_run'; independent_sandboxes = 'not_run'
     report_execution = 'not_run'; update_started_during_run = 'not_run'; active_version_reused = 'not_run'
-    reopen_current = 'not_run'; settings_preserved = 'not_run'; offline_cached_launcher = 'not_run'
-    rollback_after_close = 'not_run'; unc_feed = 'not_run'
+    reopen_current = 'not_run'; settings_preserved = 'not_run'; saved_report_compatible = 'not_run'
+    offline_cached_launcher = 'not_run'; rollback_after_close = 'not_run'; rollback_report_run = 'not_run'; unc_feed = 'not_run'
 }
 $publisherPython = ''
+$publisherModule = ''
 $movedFeed = ''
 
 function Assert-Delivery($Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
 function Invoke-Maintainer([string[]]$Arguments) {
     Write-Host "Maintainer operation: $($Arguments[0])"
-    $null = & $script:publisherPython -I -B -X utf8 -m my_project.releases @Arguments
+    $null = & $script:publisherPython -I -B -X utf8 -m $script:publisherModule @Arguments
     if ($LASTEXITCODE -ne 0) { throw "Maintainer command failed: $Arguments" }
 }
 function Get-Ready([string]$Directory) {
@@ -96,6 +104,15 @@ function Invoke-LocalApi([string]$Url, [string]$Method = 'GET', $Body = $null) {
         try { return (ConvertFrom-Json $reader.ReadToEnd()) } finally { $reader.Dispose() }
     } finally { $response.Dispose() }
 }
+function Wait-TestRun([string]$Url, [string]$RunId) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(180)
+    while ($true) {
+        $finished = @(Invoke-LocalApi "$Url/api/runs") | Where-Object { $_.id -ceq $RunId } | Select-Object -First 1
+        if ($finished.status -eq 'SUCCESS') { return $finished }
+        if ($finished.status -in @('FAILURE','INTERRUPTED') -or [DateTime]::UtcNow -ge $deadline) { throw "The report did not complete successfully: $($finished.console)" }
+        Start-Sleep -Milliseconds 250
+    }
+}
 
 try {
     $first = (Resolve-Path -LiteralPath $FirstArchive).Path
@@ -103,6 +120,8 @@ try {
     $metadata = ConvertFrom-Json ([IO.File]::ReadAllText((Join-Path $publisher 'release.json')))
     $firstId = $metadata.build_id
     $publisherPython = Join-Path $publisher 'python\python.exe'
+    $publisherModule = 'report_workbench.releases'
+    if (@($metadata.wheels | Where-Object { $_.name -ceq 'my-project' }).Count -gt 0) { $publisherModule = 'my_project.releases' }
     Invoke-Maintainer @('init', '--feed', $feed)
     Invoke-Maintainer @('publish', '--archive', $first, '--feed', $feed)
     $initial = Open-TestWorkbench ($sandbox + '\')
@@ -133,13 +152,7 @@ try {
         Assert-Delivery ($same.Pid -eq $initial.Pid -and $same.BuildId -ceq $firstId) 'Publication changed the running application.'
         $checks.active_version_reused = 'passed'
     }
-    $deadline = [DateTime]::UtcNow.AddSeconds(180)
-    while ($true) {
-        $finished = @(Invoke-LocalApi "$($initial.Url)/api/runs") | Where-Object { $_.id -ceq $run.id } | Select-Object -First 1
-        if ($finished.status -eq 'SUCCESS') { break }
-        if ($finished.status -in @('FAILURE','INTERRUPTED') -or [DateTime]::UtcNow -ge $deadline) { throw "The report did not complete successfully: $($finished.console)" }
-        Start-Sleep -Milliseconds 250
-    }
+    $finished = Wait-TestRun $initial.Url $run.id
     Assert-Delivery ($finished.build_id -ceq $firstId) 'The run lost the application build identity.'
     $files = @(Invoke-LocalApi "$($initial.Url)/api/outputs?report=monthly_sales&month=2026-10&location=local")
     Assert-Delivery ($files.Count -eq 6) 'The report did not produce six workbooks.'
@@ -154,6 +167,11 @@ try {
         $checks.reopen_current = 'passed'
         Assert-Delivery ((Get-FileHash -LiteralPath (Join-Path $sandbox 'settings.json') -Algorithm SHA256).Hash -ceq $settingsHash) 'Updating replaced saved report preferences.'
         $checks.settings_preserved = 'passed'
+        $updatedDraft = Invoke-LocalApi "$($updated.Url)/api/report?report=monthly_sales&location=local"
+        $null = Invoke-LocalApi "$($updated.Url)/api/report?report=monthly_sales&location=local" 'PUT' $updatedDraft
+        $definition = [IO.File]::ReadAllText((Join-Path $sandbox 'reports\monthly_sales\defs.yaml'))
+        Assert-Delivery ($definition -match '(?m)^type:\s*my_project\.components\.report\.ReportComponent\s*$') 'Saving with the renamed app changed the rollback-compatible report type.'
+        $checks.saved_report_compatible = 'passed'
         Close-TestWorkbench $sandbox
     }
     $movedFeed = "$feed-offline"
@@ -172,6 +190,11 @@ try {
         Assert-Delivery ($rolledBack.BuildId -ceq $firstId) 'Rollback did not select the retained release.'
         Assert-Delivery ((Get-FileHash -LiteralPath (Join-Path $sandbox 'settings.json') -Algorithm SHA256).Hash -ceq $settingsHash) 'Rollback replaced saved report preferences.'
         $checks.rollback_after_close = 'passed'
+        $rollbackDraft = Invoke-LocalApi "$($rolledBack.Url)/api/report?report=monthly_sales&location=local"
+        $rollbackRun = Invoke-LocalApi "$($rolledBack.Url)/api/runs" 'POST' @{ report_id = 'monthly_sales'; month = '2026-10'; location = 'local'; revision = $rollbackDraft.revision; asset_id = 'summary' }
+        $rollbackFinished = Wait-TestRun $rolledBack.Url $rollbackRun.id
+        Assert-Delivery ($rollbackFinished.build_id -ceq $firstId) 'The rollback run used the wrong release.'
+        $checks.rollback_report_run = 'passed'
     }
     if ($NetworkTestRoot) { $checks.unc_feed = 'passed' }
     $result = [ordered]@{
