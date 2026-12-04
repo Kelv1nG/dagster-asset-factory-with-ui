@@ -54,13 +54,25 @@ run records. Reopening a running sandbox uses its existing loopback UI; a stale
 endpoint from a crashed process does not prevent recovery. Packaged launches use
 an automatically assigned loopback port and expose their build ID for support.
 
+## Create a report
+
+Click **Create report** in the sidebar, enter a unique name, and choose Local or
+Shared. The report opens with **Workbook → Excel table → Excel report** connected.
+Set the workbook path, worksheet and Excel table name, then set the report's
+template path and bindings. You supply the workbook and template; the starter
+does not include sample files. Paths can be absolute, or relative to the report
+folder shown in the header.
+
+**Save a report copy** creates an independent copy of the selected report,
+including its current settings and SQL.
+
 ## Shared report folders
 
 Open **Report folders** in the sidebar, enter an existing network directory such
 as `\\server\TeamReports`, and choose **Shared** as the default. The directory
 contains report subfolders, each with its own `defs.yaml`, SQL, and template.
-The app does not populate the shared directory automatically; use **Save a report
-copy** to copy a local example there, or place existing report bundles there.
+Use **Create report** to start a report there, **Save a report copy** to copy a
+local example, or place existing report bundles there.
 The same report name can exist in both locations; sidebar labels show which copy
 you are opening. These preferences belong to each analyst's sandbox.
 
@@ -201,7 +213,7 @@ frontend/src/
     AssetsView.svelte          # Materialization status and generated files
     RunHistory.svelte          # Previous report executions
     RunActivity.svelte         # Live logs and output downloads
-    NameDialog.svelte          # Add-node and save-copy dialogs
+    NameDialog.svelte          # Create-report, add-node and save-copy dialogs
     ReportFolders.svelte       # Shared/local folder preferences
     Icon.svelte                # Shared SVG icons
     StatusBadge.svelte         # Run and asset status
