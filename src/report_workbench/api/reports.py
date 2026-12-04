@@ -1,11 +1,16 @@
-"""Load, validate/save, and copy report definitions."""
+"""Create, load, validate/save, and copy report definitions."""
 
 from typing import Any
 
 from fastapi import APIRouter
 
 from report_workbench.api.dependencies import WorkspaceDependency
-from report_workbench.api.schemas import CopyReportRequest, Location, ReportDraft
+from report_workbench.api.schemas import (
+    CopyReportRequest,
+    CreateReportRequest,
+    Location,
+    ReportDraft,
+)
 
 router = APIRouter(prefix="/api", tags=["Reports"])
 
@@ -27,6 +32,13 @@ def save_report(
     location: Location = "local",
 ) -> dict[str, Any]:
     return workspace.save(report, draft.model_dump(), location)
+
+
+@router.post("/reports/create", summary="Create a report with a starter workflow")
+def create_report(
+    request: CreateReportRequest, workspace: WorkspaceDependency
+) -> dict[str, Any]:
+    return workspace.create(request.report_id, request.location)
 
 
 @router.post("/reports", summary="Create an independent copy of a report")

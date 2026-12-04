@@ -137,6 +137,14 @@ class Workspace:
                 raise ValueError("Wait for the active run to finish before saving")
             return self.library.save(report_id, data, location, self.validate)
 
+    def create(self, report_id: str, location: str = "local") -> dict:
+        with self.lock:
+            if self.busy():
+                raise ValueError(
+                    "Wait for the active run to finish before creating a report"
+                )
+            return self.library.create(report_id, location, self.validate)
+
     def duplicate(
         self,
         report_id: str,

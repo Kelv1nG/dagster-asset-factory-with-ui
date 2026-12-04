@@ -28,6 +28,11 @@ class ReportDraft(BaseModel):
     revision: str | None = None
 
 
+class CreateReportRequest(BaseModel):
+    report_id: str = Field(min_length=1, description="ID for the new starter report")
+    location: Location = "local"
+
+
 class CopyReportRequest(BaseModel):
     report_id: str = Field(min_length=1, description="ID for the new report copy")
     copy_from: str = Field(min_length=1, description="Existing report ID")

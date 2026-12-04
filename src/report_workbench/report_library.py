@@ -5,7 +5,7 @@ import json
 import os
 import shutil
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from copy import deepcopy
 from pathlib import Path
 from uuid import uuid4
@@ -74,9 +74,10 @@ def report_read_lock(folder: Path) -> Iterator[None]:
         yield
 
 
-def atomic_text(path: Path, content: str) -> None:
+def atomic_text(path: Path, content: str, *, create_parent: bool = True) -> None:
     """Replace a single authored file without exposing a partially written file."""
-    path.parent.mkdir(parents=True, exist_ok=True)
+    if create_parent:
+        path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".workbench-{uuid4().hex}.tmp")
     try:
         temporary.write_text(content, encoding="utf-8")
@@ -170,7 +171,11 @@ def write_configuration(folder: Path, configuration: dict) -> None:
         "type": "my_project.components.report.ReportComponent",
         "attributes": configuration,
     }
-    atomic_text(folder / "defs.yaml", yaml.safe_dump(document, sort_keys=False))
+    atomic_text(
+        folder / "defs.yaml",
+        yaml.safe_dump(document, sort_keys=False),
+        create_parent=False,
+    )
 
 
 def copy_bundle(
@@ -408,6 +413,50 @@ class ReportLibrary:
                 "The report changed while opening it. Reload and try again."
             )
         return result
+
+    def create(
+        self, report_id: str, location: str, validate: Callable[[dict], None]
+    ) -> dict:
+        """Publish a configurable starter without inheriting an existing bundle."""
+        identifier(report_id)
+        destination = self.root(location) / report_id
+        configuration = {
+            "report_id": report_id,
+            "storage_path": None,
+            "sources": {"workbook": {"path": "source.xlsx"}},
+            "steps": {
+                "raw": {
+                    "type": "excel_table",
+                    "source": "workbook",
+                    "sheet": "Sheet1",
+                    "table_name": "Table1",
+                    "target_table": "inputs.data",
+                },
+                "report": {
+                    "type": "excel_report",
+                    "depends_on": ["raw"],
+                    "template_path": "template.xlsx",
+                    "output_filename": f"{report_id}.xlsx",
+                    "table_bindings": {},
+                    "scalar_bindings": {},
+                },
+            },
+        }
+        validate(configuration)
+        try:
+            destination.mkdir(exist_ok=False)
+        except FileExistsError as error:
+            raise ValueError(
+                "A report with that ID already exists in the destination folder"
+            ) from error
+        try:
+            # Catalogs discover the report only after its configuration is complete.
+            write_configuration(destination, configuration)
+        except Exception:
+            with suppress(FileNotFoundError):
+                shutil.rmtree(destination)
+            raise
+        return {"id": report_id, "location": location}
 
     def save(
         self,
