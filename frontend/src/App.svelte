@@ -67,10 +67,12 @@
   reportLocation={model.reportLocation}
   view={model.view}
   busy={!model.config || workbench.busy}
+  createBusy={!model.workspace || workbench.busy}
   working={model.working}
   {theme}
   onreport={workbench.selectReport}
   onview={(view) => { model.view = view; }}
+  oncreate={workbench.createReport}
   onduplicate={duplicate}
   ontheme={changeTheme}
   onfolders={() => { workbench.notify(); model.foldersOpen = true; }}
@@ -216,8 +218,11 @@
   {:else}
     <div class="empty-state">
       <Icon name="folder" size={30} />
-      <strong>{model.working ? 'Opening your workspace…' : 'Workspace unavailable'}</strong>
-      {#if !model.working}<button class="button secondary" onclick={workbench.init}>Try again</button>{/if}
+      <strong>{model.working ? 'Opening your workspace…' : model.workspace ? 'Choose a report or create a new one' : 'Workspace unavailable'}</strong>
+      {#if !model.working}
+        {#if model.workspace}<button class="button primary" disabled={workbench.busy} onclick={workbench.createReport}>Create report</button>{/if}
+        <button class="button secondary" onclick={workbench.init}>Try again</button>
+      {/if}
     </div>
   {/if}
 

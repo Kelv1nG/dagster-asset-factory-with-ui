@@ -239,8 +239,10 @@ export function createWorkbench() {
     async init() {
       await perform(async () => {
         const workspace = await api('/api/workspace');
+        model.workspace = workspace;
         const first = workspace.reports[0];
-        await loadReport(first?.id || 'monthly_sales', first?.location || 'local');
+        if (first) await loadReport(first.id, first.location || 'local');
+        else if (workspace.warnings?.length) notify(workspace.warnings.join('\n'));
       });
     },
     async selectReport(reportId, location = 'local') {
@@ -264,6 +266,11 @@ export function createWorkbench() {
         model.foldersOpen = false;
         toast('Folder settings saved. New runs use the selected output layout.');
       });
+    },
+    createReport() {
+      model.dialog = {
+        action: 'create', location: model.workspace?.report_settings?.default_location || 'local',
+      };
     },
     copyReport(location) {
       const target = location || (model.reportLocation === 'shared' ? 'local'
@@ -321,18 +328,30 @@ export function createWorkbench() {
     },
     submitName(name, location = 'local') {
       const { action, type } = model.dialog;
+      if (action === 'create' && model.dirty
+        && !confirm('Discard your unsaved changes and create a new report?')) return;
       model.dialog = null;
       if (action === 'add') {
         addNode(name, type);
         return;
       }
       return perform(async () => {
-        await api('/api/reports', 'POST', {
-          report_id: name, copy_from: model.reportId,
-          copy_from_location: model.reportLocation, location, draft: draft(),
-        });
+        if (action === 'create') {
+          await api('/api/reports/create', 'POST', { report_id: name, location });
+        } else {
+          await api('/api/reports', 'POST', {
+            report_id: name, copy_from: model.reportId,
+            copy_from_location: model.reportLocation, location, draft: draft(),
+          });
+        }
         await loadReport(name, location);
-        toast('Created an independent report copy.');
+        if (action === 'create') {
+          model.view = 'workflow';
+          notify('Starter workflow created. Set your workbook path, worksheet and table name, then the template and bindings before running.', 'info');
+          toast('Report created. Configure its starter nodes to get started.');
+        } else {
+          toast('Created an independent report copy.');
+        }
       });
     },
     remove(node) {

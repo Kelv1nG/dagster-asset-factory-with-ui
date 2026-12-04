@@ -2,7 +2,7 @@
   import Icon from './Icon.svelte';
   import { title } from '../lib/api.js';
 
-  let { workspace, reportId, reportLocation, view, busy, working, theme, onreport, onview, onduplicate, ontheme, onfolders } = $props();
+  let { workspace, reportId, reportLocation, view, busy, createBusy, working, theme, onreport, onview, oncreate, onduplicate, ontheme, onfolders } = $props();
 </script>
 
 <aside class="sidebar">
@@ -42,6 +42,9 @@
         <Icon name="workflow" size={16} /><span>{title(report.id)}<small>{title(report.location || 'local')}</small></span>
       </button>
     {/each}
+    <button id="create-report" class="sidebar-add" disabled={createBusy} onclick={oncreate}>
+      <Icon name="plus" size={16} />Create report
+    </button>
     <button class="sidebar-add" disabled={busy} onclick={onduplicate}>
       <Icon name="copy" size={16} />Save a report copy
     </button>

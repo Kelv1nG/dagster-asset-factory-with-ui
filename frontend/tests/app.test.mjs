@@ -65,7 +65,9 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
       ...fixture(), location, revision: `${location}-1`, path: `/${location}/monthly_sales`,
     });
   }
+  if (options.emptyReports) reports.clear();
   let report = reports.get('local/monthly_sales');
+  const failInitialReport = options.failInitialReport;
   const failSharedSave = options.conflictOnSave;
   const blockUpstream = options.upstreamError;
   const buildId = options.buildId || 'development';
@@ -98,7 +100,7 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
     if (url === '/api/workspace') {
       const entries = [...reports.entries()]
         .filter(([key]) => settings.shared_reports_path || key.startsWith('local/'))
-        .map(([key, value]) => ({ id: value.configuration.report_id, location: key.split('/')[0], steps: 5 }));
+        .map(([key, value]) => ({ id: value.configuration.report_id, location: key.split('/')[0], steps: Object.keys(value.configuration.steps).length }));
       entries.sort((a, b) => Number(b.location === settings.default_location) - Number(a.location === settings.default_location));
       result = { name: 'analyst-sandbox', path: '/sandbox', reports: entries, report_settings: settings, warnings: [], build_id: buildId };
     } else if (url === '/api/output-preview') {
@@ -121,8 +123,27 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
       reports.set(`${location}/${reportId}`, report);
       result = report;
     } else if (url.startsWith('/api/report?')) {
+      if (failInitialReport && reportId === 'monthly_sales') {
+        return { ok: false, status: 409, json: async () => ({ error: 'The report is locked. Try again later.' }) };
+      }
       report = reports.get(`${location}/${reportId}`);
+      if (!report) return { ok: false, status: 400, json: async () => ({ error: 'Report does not exist.' }) };
       result = report;
+    } else if (url === '/api/reports/create') {
+      const created = JSON.parse(options.body);
+      const location = created.location || 'local';
+      reports.set(`${location}/${created.report_id}`, {
+        configuration: {
+          report_id: created.report_id, storage_path: null,
+          sources: { workbook: { path: 'source.xlsx' } },
+          steps: {
+            raw: { type: 'excel_table', source: 'workbook', sheet: 'Sheet1', table_name: 'Table1', target_table: 'inputs.data' },
+            report: { type: 'excel_report', depends_on: ['raw'], template_path: 'template.xlsx', output_filename: `${created.report_id}.xlsx`, table_bindings: {}, scalar_bindings: {} },
+          },
+        },
+        sql: {}, layout: {}, location, revision: 'created-1', path: `/${location}/${created.report_id}`,
+      });
+      result = { id: created.report_id, location };
     } else if (url === '/api/reports') {
       const copy = JSON.parse(options.body);
       const source = copy.draft || reports.get(`${copy.copy_from_location || 'local'}/${copy.copy_from}`);
@@ -158,7 +179,10 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
     return { ok: true, json: async () => window.JSON.parse(JSON.stringify(result)) };
   };
   window.eval(bundle);
-  await waitFor(() => document.querySelectorAll('.node').length === 6);
+  await waitFor(() => options.failInitialReport
+    ? document.querySelector('#notice')
+    : options.emptyReports ? !document.querySelector('#create-report').disabled
+      : document.querySelectorAll('.node').length === 6);
   return {
     window, document, errors, calls,
     get report() { return report; },
@@ -172,6 +196,94 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
     poll: async () => { await timers[0](); await tick(); },
     close: () => window.close(),
   };
+}
+
+test('Create report opens an independent starter without copying the selected draft', async () => {
+  const app = await openApp();
+  try {
+    await app.click('[aria-label="Configure summary"]');
+    const sql = app.byId('model-sql');
+    sql.value = 'select 999 as experiment';
+    sql.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    await app.click('#create-report');
+    assert.match(app.byId('name-dialog').textContent, /Create report/);
+    assert.equal(app.byId('new-name').value, '');
+    app.byId('new-name').value = 'new_report';
+    app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => app.document.querySelectorAll('.node').length === 3);
+    const request = app.calls.find(({ url }) => url === '/api/reports/create');
+    assert.deepEqual(JSON.parse(request.options.body), { report_id: 'new_report', location: 'local' });
+    assert.equal(app.calls.filter(({ url, options }) => options.method === 'PUT' || url === '/api/reports').length, 0);
+    assert.equal(app.byId('draft-state').textContent, 'All changes saved');
+    assert.ok(app.document.querySelector('[data-report="new_report"].active'));
+    assert.match(app.byId('notice').textContent, /workbook.*template/i);
+    assert.ok(app.document.querySelector('[data-field="table_name"]'));
+    assert.deepEqual(app.report.sql, {});
+    assert.equal(app.reports.get('local/monthly_sales').sql.summary, 'select * from inputs.sales');
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('Create report uses the shared default and checks names in the chosen destination', async () => {
+  const app = await openApp(undefined, undefined, undefined, { shared: true });
+  try {
+    await app.click('#create-report');
+    const destination = app.document.querySelector('#name-dialog select');
+    assert.equal(destination.value, 'shared');
+    const name = app.byId('new-name');
+    name.value = 'MONTHLY_SALES';
+    name.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    await tick();
+    assert.equal(name.checkValidity(), false);
+    assert.ok(!app.calls.some(({ url }) => url === '/api/reports/create'));
+    name.value = 'team_report';
+    name.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => app.document.querySelector('[data-report="team_report"]'));
+    assert.deepEqual(JSON.parse(app.calls.find(({ url }) => url === '/api/reports/create').options.body), { report_id: 'team_report', location: 'shared' });
+    assert.match(app.byId('report-location').textContent, /Shared/);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('canceling Create report preserves an unsaved draft and creates nothing', async () => {
+  const app = await openApp();
+  try {
+    await app.click('[aria-label="Configure summary"]');
+    const sql = app.byId('model-sql');
+    sql.value = 'select 123 as keep_me';
+    sql.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    app.window.confirm = () => false;
+    await app.click('#create-report');
+    if (app.byId('name-form')) {
+      app.byId('new-name').value = 'new_report';
+      app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+      app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+      await tick();
+    }
+    assert.ok(!app.calls.some(({ url }) => url === '/api/reports/create'));
+    assert.equal(app.byId('model-sql').value, 'select 123 as keep_me');
+    assert.equal(app.byId('draft-state').textContent, 'Unsaved changes');
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+for (const condition of ['failInitialReport', 'emptyReports']) {
+  test(`Create report is available when ${condition}`, async () => {
+    const app = await openApp(undefined, undefined, undefined, { [condition]: true });
+    try {
+      assert.equal(app.byId('create-report').disabled, false);
+      await app.click('#create-report');
+      app.byId('new-name').value = 'fresh_report';
+      app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+      app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+      await waitFor(() => app.document.querySelectorAll('.node').length === 3);
+      assert.equal(app.report.configuration.report_id, 'fresh_report');
+      assert.deepEqual(app.errors, []);
+    } finally { app.close(); }
+  });
 }
 
 test('running one asset saves its SQL draft and submits only that asset', async () => {
