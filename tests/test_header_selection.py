@@ -6,6 +6,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import duckdb
+import yaml
 from openpyxl import Workbook, load_workbook
 from openpyxl.worksheet.table import Table
 
@@ -65,6 +66,134 @@ def selected_step(source, **overrides):
 
 
 class HeaderSelectionTest(unittest.TestCase):
+    def test_period_headers_resolve_names_and_types_for_each_selected_month(self):
+        header = (
+            "Sales {{ (reporting_period - 1M).calendar_end:MMDDYYYY }}"
+            " - {{ reporting_period.business_end:MMDDYYYY }}"
+        )
+        with tempfile.TemporaryDirectory() as root:
+            source = Path(root) / "period.xlsx"
+            step = selected_step(
+                source,
+                columns=["region", header],
+                column_types={header: "DECIMAL(18,2)"},
+            )
+            for month, expected in (
+                (10, "Sales 09302026 - 10302026"),
+                (11, "Sales 10312026 - 11302026"),
+            ):
+                with self.subTest(month=month):
+                    scattered_source(source)
+                    workbook = load_workbook(source)
+                    workbook["Data"]["D5"] = expected
+                    workbook.save(source)
+                    workbook.close()
+                    target = workspace(root, month)
+                    step.run(target, "orders")
+                    with duckdb.connect(str(target.database_path)) as connection:
+                        result = connection.execute("SELECT * FROM inputs.orders")
+                        self.assertEqual(
+                            [column[0] for column in result.description],
+                            ["region", expected],
+                        )
+                        self.assertEqual(
+                            result.fetchall(),
+                            [("East", Decimal("12.50")), ("West", Decimal("20.00"))],
+                        )
+                    exported = load_workbook(target.inputs_dir / "orders.xlsx")
+                    self.assertEqual(exported.active["B1"].value, expected)
+                    exported.close()
+            self.assertEqual(step.columns, ["region", header])
+            self.assertEqual(step.column_types, {header: "DECIMAL(18,2)"})
+
+    def test_dagster_defers_period_headers_and_preserves_scoped_templates(self):
+        from report_workbench.components.report import ReportComponent
+
+        expression = "{{ (reporting_period - 1M).business_end:MMDDYYYY }}"
+        for columns, scope, expected in (
+            (
+                ["{{ prefix }} " + expression],
+                {"prefix": "Sales"},
+                ["Sales " + expression],
+            ),
+            ("{{ headers }}", {"headers": [expression]}, [expression]),
+            ([expression], {"reporting_period": "wrong_load_time_value"}, [expression]),
+        ):
+            with self.subTest(columns=columns):
+                resolved = ReportComponent.resolve_from_yaml(
+                    yaml.safe_dump(
+                        {
+                            "report_id": "sales",
+                            "steps": {
+                                "raw": {
+                                    "type": "excel_table",
+                                    "source_path": "unused.xlsx",
+                                    "sheet": "Data",
+                                    "columns": columns,
+                                    "column_types": "{{ overrides }}",
+                                    "target_table": "inputs.sales",
+                                }
+                            },
+                        }
+                    ),
+                    scope={**scope, "overrides": {expected[0]: "INTEGER"}},
+                )
+                self.assertEqual(resolved.steps["raw"].columns, expected)
+                self.assertEqual(
+                    resolved.steps["raw"].column_types, {expected[0]: "INTEGER"}
+                )
+
+    def test_invalid_period_selectors_preserve_previous_results(self):
+        with tempfile.TemporaryDirectory() as root:
+            source = Path(root) / "scattered.xlsx"
+            scattered_source(source)
+            target = workspace(root)
+            selected_step(source).run(target, "orders")
+            previous = (target.inputs_dir / "orders.xlsx").read_bytes()
+            for settings, message in (
+                (
+                    {"columns": ["{{ reporting_period.business_end:asdfasdf }}"]},
+                    "asdfasdf",
+                ),
+                (
+                    {"columns": ["{{ reporting_period.business_end:MMDDYYYY }}"]},
+                    "10302026",
+                ),
+                (
+                    {
+                        "columns": [
+                            "{{ reporting_period.business_end:MMDDYYYY }}",
+                            "10302026",
+                        ]
+                    },
+                    "[Dd]uplicate.*10302026",
+                ),
+                (
+                    {
+                        "column_types": {
+                            "{{ reporting_period.business_end:MMDDYYYY }}": "INTEGER",
+                            "10302026": "DOUBLE",
+                        }
+                    },
+                    "[Dd]uplicate.*10302026",
+                ),
+            ):
+                with (
+                    self.subTest(settings=settings),
+                    self.assertRaisesRegex(RuntimeError, message),
+                ):
+                    selected_step(source, **settings).run(target, "orders")
+                self.assertEqual(
+                    (target.inputs_dir / "orders.xlsx").read_bytes(), previous
+                )
+                with duckdb.connect(str(target.database_path)) as connection:
+                    self.assertEqual(
+                        connection.execute(
+                            "SELECT SUM(amount) FROM inputs.orders"
+                        ).fetchone(),
+                        (Decimal("32.50"),),
+                    )
+
     def test_normalized_headers_keep_configured_names_types_and_source_coordinates(
         self,
     ):

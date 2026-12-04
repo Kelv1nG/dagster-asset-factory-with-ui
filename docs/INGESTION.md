@@ -77,6 +77,46 @@ To use a native Excel Table instead, omit `columns` and set
 `table_name: SalesTransactions`. Its authored table bounds and full source column
 order are retained. Supplying neither selector or both is an error.
 
+### Reporting-period dates in column headers
+
+Type runtime date placeholders directly into header strings:
+
+```yaml
+      columns:
+        - region
+        - "my HEADER {{ (reporting_period - 1M).business_end:MMDDYYYY }} - {{ reporting_period.business_end:MMDDYYYY }}"
+      column_types:
+        "my HEADER {{ (reporting_period - 1M).business_end:MMDDYYYY }} - {{ reporting_period.business_end:MMDDYYYY }}": DECIMAL(18,2)
+```
+
+`reporting_period` is the selected reporting month, including historical reruns;
+it never refers to the machine's current date. For October 2026, the example
+selects `my HEADER 09302026 - 10302026`.
+
+The grammar is `{{ reporting_period.<rule>:<format> }}` or
+`{{ (reporting_period +/- nM).<rule>:<format> }}`. `n` is a nonnegative integer;
+`M` means calendar months. Whitespace around expressions is optional. Shift to
+the target month first, then choose its `calendar_end` (last calendar date) or
+`business_end` (last business day). Month arithmetic crosses year boundaries and
+accounts for leap years. The default business calendar excludes weekends only;
+no regional holidays are assumed. The resolver helper accepts an existing
+`BusinessCalendar` for callers supplying holidays or custom business-day rules.
+
+Formats use uppercase `YYYY`, `YY`, `MM`, and `DD`, with optional `/`, `-`, `.`,
+space, or `_` separators. Examples: `MMDDYYYY`, `DD/MM/YYYY`, `YYYY-MM-DD`,
+`YYYY-MM`. A format must contain at least one token. Unknown tokens, unsupported
+expressions, missing formats, unbalanced delimiters, and out-of-range month shifts
+fail with the offending header. These placeholders do not evaluate Python or
+arbitrary expressions.
+
+Placeholders resolve in the report integration before reader discovery, not
+during Dagster definition loading. Existing Dagster scoped templates still work.
+Literal headers and native named-table selection keep their existing behavior.
+Resolved names become the DuckDB and inspection-workbook headers. `column_types`
+keys can use the same placeholders or the resolved text. Duplicate resolved
+selectors or override keys fail before replacement, as do missing/ambiguous
+matches; previous table data and inspection output are preserved.
+
 To constrain selected columns, add `column_types` under the raw step using the
 existing DuckDB type names:
 

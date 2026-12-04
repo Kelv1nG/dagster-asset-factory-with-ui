@@ -10,6 +10,10 @@ from excel_data_reader import ExcelReader
 from pydantic import Field, model_validator
 
 from report_workbench.inspection_exports import export_table
+from report_workbench.period_headers import (
+    resolve_header_templates,
+    resolve_period_header,
+)
 from report_workbench.report_sources import copy_source
 from report_workbench.report_workspace import (
     PROJECT_ROOT,
@@ -34,6 +38,7 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
         table_name: Workbook-authored Excel Table name; exclusive with columns.
         columns: Required header names used to find a table, in output order.
             Headers may be reordered or nonadjacent on the worksheet.
+            Reporting-period date placeholders resolve before discovery.
         column_types: Optional DuckDB-style type overrides; other columns are inferred.
         target_table: Destination in schema.table form, such as inputs.sales.
     """
@@ -44,7 +49,14 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
     source_path: Annotated[str, Field(min_length=1)] | None = None
     sheet: str
     table_name: Annotated[str, Field(min_length=1)] | None = None
-    columns: Annotated[list[str], Field(min_length=1)] | None = None
+    columns: Annotated[
+        Annotated[list[str], Field(min_length=1)] | None,
+        dg.Resolver(
+            resolve_header_templates,
+            model_field_type=list[str] | str | None,
+            inject_before_resolve=False,
+        ),
+    ] = None
     column_types: dict[str, str] = Field(default_factory=dict)
     target_table: str
 
@@ -98,29 +110,42 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
             staged = workspace.source_path(f"{asset_name}_source")
             # Direct-path compatibility keeps the latest complete ingestion attempt.
             copy_source(source, staged)
+        columns = self.columns
         try:
+            if columns is not None:
+                resolved: list[str] = []
+                for header in columns:
+                    name = resolve_period_header(
+                        header, workspace.partition_start.date()
+                    )
+                    if name in resolved:
+                        raise ValueError(f"Duplicate resolved column header: {name!r}")
+                    resolved.append(name)
+                columns = resolved
+            column_types: dict[str, str] = {}
+            for header, kind in self.column_types.items():
+                name = resolve_period_header(header, workspace.partition_start.date())
+                if name in column_types:
+                    raise ValueError(f"Duplicate resolved type override: {name!r}")
+                column_types[name] = kind
             with ExcelReader.open(staged) as reader:
                 if self.table_name is not None:
                     table = reader.get_table(self.table_name, sheet=self.sheet)
                 else:
                     # Discovery preserves requested column order and rejects ambiguity.
-                    assert self.columns is not None  # Enforced by validate_selector.
-                    match = reader.find_tables(
-                        self.columns, sheet=self.sheet
-                    ).require_one()
+                    assert columns is not None  # Enforced by validate_selector.
+                    match = reader.find_tables(columns, sheet=self.sheet).require_one()
                     # Keep configured names stable across normalized source spellings.
                     # Replacing only names retains raw labels and physical coordinates.
                     match = replace(
                         match,
                         columns=tuple(
                             replace(column, name=name)
-                            for name, column in zip(
-                                self.columns, match.columns, strict=True
-                            )
+                            for name, column in zip(columns, match.columns, strict=True)
                         ),
                     )
                     table = reader.extract(match)
-            frame = table_frame(table, self.column_types)
+            frame = table_frame(table, column_types)
             with duckdb.connect(str(workspace.database_path)) as connection:
                 # Use the generic Arrow stream interface without requiring PyArrow.
                 connection.register("_excel_source", ArrowFrame(frame))
@@ -144,7 +169,7 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
             selection = (
                 f"table {self.table_name}"
                 if self.table_name is not None
-                else f"columns {self.columns}"
+                else f"columns {self.columns}, resolved to {columns}"
             )
             raise RuntimeError(
                 f"Reading {source}, sheet {self.sheet}, {selection}: {error}"

@@ -32,7 +32,7 @@
   {#if field.key === 'path'}
     <small>A local file or a network path accessible from your computer.</small>
   {:else if field.key === 'columns'}
-    <small>Use the column names exactly as they appear in Excel.</small>
+    <small>Use the column names from Excel. Dates can use {'{{ reporting_period.business_end:MMDDYYYY }}'} or {'{{ (reporting_period - 1M).calendar_end:MMDDYYYY }}'}.</small>
   {:else if field.key === 'column_types'}
     <small>Optional. Leave {'{}'} to infer column types.</small>
   {/if}
