@@ -1,6 +1,5 @@
 """Build a report's asset graph from named steps sharing one report identity."""
 
-import os
 from functools import partial
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
@@ -119,7 +118,10 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
         originals = [
             project_path(source.path, base_path) for source in self.sources.values()
         ]
-        outputs = [workspace.source_path(name) for name in self.sources]
+        outputs = [
+            workspace.source_path(name, source.filename_for(name))
+            for name, source in self.sources.items()
+        ]
         for name, step in self.steps.items():
             if isinstance(step, ExcelTableStep):
                 outputs.append(workspace.inputs_dir / f"{name}.xlsx")
@@ -131,11 +133,11 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
             else:
                 originals.append(project_path(step.template_path, base_path))
                 outputs.append(workspace.report_path(step.output_filename))
-        destinations = [os.path.normcase(str(path.resolve())) for path in outputs]
+        destinations = [str(path.resolve()).casefold() for path in outputs]
         if len(set(destinations)) != len(destinations):
             raise ValueError("Generated workbook paths must be distinct")
         for original in originals:
-            if os.path.normcase(str(original.resolve())) in destinations:
+            if str(original.resolve()).casefold() in destinations:
                 raise ValueError(
                     f"Original workbook conflicts with a generated path: {original}"
                 )
@@ -162,14 +164,16 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
             identifier(name)
         for name, step in self.steps.items():
             identifier(name)
-            if (
-                isinstance(step, ExcelTableStep)
-                and step.source_path is not None
-                and f"{name}_source".casefold() in source_names
-            ):
-                raise ValueError(
-                    f"Direct source snapshot name conflicts with named source {name + '_source'!r}"
-                )
+            if isinstance(step, ExcelTableStep) and step.source_path is not None:
+                direct_filename = f"{name}_source.xlsx"
+                for source_name, source in self.sources.items():
+                    if (
+                        source.filename_for(source_name).casefold()
+                        == direct_filename.casefold()
+                    ):
+                        raise ValueError(
+                            f"Direct source snapshot name conflicts with named source {source_name!r}"
+                        )
             if (
                 isinstance(step, ExcelTableStep)
                 and step.source is not None
@@ -214,16 +218,23 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
             dependencies = [
                 dg.AssetKey([self.report_id, upstream]) for upstream in step.depends_on
             ]
+            run_kwargs: dict[str, Any] = {
+                "asset_name": name,
+                "base_path": context.path,
+            }
             if isinstance(step, ExcelTableStep) and step.source is not None:
                 dependencies.append(
                     dg.AssetKey([self.report_id, "sources", step.source])
+                )
+                run_kwargs["source_filename"] = self.sources[step.source].filename_for(
+                    step.source
                 )
             definitions.append(
                 component_definitions(
                     self.report_id,
                     dg.AssetKey([self.report_id, name]),
                     dependencies,
-                    partial(step.run, asset_name=name, base_path=context.path),
+                    partial(step.run, **run_kwargs),
                     storage_path=storage,
                     validate_paths=validate_paths,
                 )

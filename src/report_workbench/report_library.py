@@ -423,7 +423,9 @@ class ReportLibrary:
         configuration = {
             "report_id": report_id,
             "storage_path": None,
-            "sources": {"workbook": {"path": "source.xlsx"}},
+            "sources": {
+                "workbook": {"path": "source.xlsx", "filename_mode": "original"}
+            },
             "steps": {
                 "raw": {
                     "type": "excel_table",

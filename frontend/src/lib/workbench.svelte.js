@@ -1,6 +1,6 @@
 import { api, outputsUrl, reportUrl } from './api.js';
-import { connect, disconnect, nodesFor, edgesFor, removeNode } from './graph.mjs';
-import { FIELD_LABELS, parseSetting } from './settings.js';
+import { connect, disconnect, nodesFor, edgesFor, removeNode, renameNode } from './graph.mjs';
+import { FIELD_LABELS, parseSetting, stopBodyMode } from './settings.js';
 
 export function createWorkbench() {
   const model = $state({
@@ -122,6 +122,17 @@ export function createWorkbench() {
     if (!Object.keys(model.config.steps).length) {
       throw new Error('Add at least one processing step before saving.');
     }
+    for (const [name, settings] of Object.entries(model.config.steps)) {
+      if (settings.type !== 'excel_table' || settings.table_name != null) continue;
+      const mode = stopBodyMode(settings);
+      if (mode === 'default') continue;
+      if (!settings[mode].trim()) {
+        throw new Error(`${name}: Enter a value for ${FIELD_LABELS[mode]}.`);
+      }
+      if (!settings.marker_header?.trim()) {
+        throw new Error(`${name}: Choose a header in ${FIELD_LABELS.marker_header}.`);
+      }
+    }
     return {
       configuration: model.config,
       layout: model.layout,
@@ -142,9 +153,27 @@ export function createWorkbench() {
     const draftKey = `${node.id}:${key}`;
     try {
       const value = parseSetting(key, text);
-      if (key === 'source' && !value) delete node.settings.source;
-      else node.settings[key] = value;
+      if (key === 'stop_body') {
+        const marker = node.settings[stopBodyMode(node.settings)] ?? '';
+        delete node.settings.stop_before;
+        delete node.settings.stop_at;
+        if (value === 'default') delete node.settings.marker_header;
+        else node.settings[value] = marker;
+      } else if ((key === 'source' || key === 'marker_header') && !value) {
+        delete node.settings[key];
+      } else {
+        if (key === 'columns' && node.settings.columns?.includes(node.settings.marker_header)
+          && !value.includes(node.settings.marker_header)) {
+          delete node.settings.marker_header;
+        }
+        node.settings[key] = value;
+      }
       if (key === 'source' && value) delete node.settings.source_path;
+      if (node.type === 'source' && key === 'filename_mode') {
+        if (value === 'original') delete node.settings.output_filename;
+        else node.settings.output_filename ??= `${node.name}.xlsx`;
+      }
+      if (node.type === 'source' && key === 'output_filename') node.settings.filename_mode = 'custom';
       delete model.invalidValues[draftKey];
       notify();
     } catch (error) {
@@ -171,7 +200,7 @@ export function createWorkbench() {
     const config = model.config;
     if (type === 'source') {
       config.sources ||= {};
-      config.sources[name] = { path: 'source.xlsx' };
+      config.sources[name] = { path: 'source.xlsx', filename_mode: 'original' };
       model.selected = `source:${name}`;
     } else {
       const settings = {
@@ -283,6 +312,11 @@ export function createWorkbench() {
         initialName: sameNameExists ? `${model.reportId}_${target === 'local' && model.reportLocation === 'shared' ? 'local' : 'copy'}` : model.reportId,
       };
     },
+    rename(node) {
+      model.dialog = {
+        action: 'rename', type: node.type, nodeId: node.id, initialName: node.name,
+      };
+    },
     async selectMonth(month) {
       if (!month || model.working) return;
       model.month = month;
@@ -327,9 +361,38 @@ export function createWorkbench() {
       } catch (error) { notify(error.message); }
     },
     submitName(name, location = 'local') {
-      const { action, type } = model.dialog;
+      const { action, type, nodeId } = model.dialog;
       if (action === 'create' && model.dirty
         && !confirm('Discard your unsaved changes and create a new report?')) return;
+      if (action === 'rename') {
+        const oldName = nodeId.startsWith('source:') ? nodeId.slice(7) : nodeId;
+        if (name === oldName) {
+          model.dialog = null;
+          return;
+        }
+        try {
+          const newId = renameNode(model.config, nodeId, name);
+          for (const values of [model.layout, model.sql]) {
+            if (Object.hasOwn(values, nodeId)) {
+              values[newId] = values[nodeId];
+              delete values[nodeId];
+            }
+          }
+          for (const key of Object.keys(model.invalidValues)) {
+            if (key.startsWith(nodeId + ':')) {
+              model.invalidValues[newId + key.slice(nodeId.length)] = model.invalidValues[key];
+              delete model.invalidValues[key];
+            }
+          }
+          model.selected = newId;
+          model.dialog = null;
+          notify();
+          changed();
+        } catch (error) {
+          notify(error.message);
+        }
+        return;
+      }
       model.dialog = null;
       if (action === 'add') {
         addNode(name, type);

@@ -44,7 +44,10 @@ class CreateReportTest(unittest.TestCase):
         config = draft["configuration"]
         self.assertEqual(config["report_id"], "new_report")
         self.assertIsNone(config["storage_path"])
-        self.assertEqual(config["sources"], {"workbook": {"path": "source.xlsx"}})
+        self.assertEqual(
+            config["sources"],
+            {"workbook": {"path": "source.xlsx", "filename_mode": "original"}},
+        )
         self.assertEqual(
             config["steps"]["raw"],
             {

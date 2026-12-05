@@ -161,7 +161,7 @@
           <div class="node-subtitle">
             <span title={subtitle(node)}>{subtitle(node)}</span>
             <span class="node-state" data-status={status?.toLowerCase()}>
-              {status === 'SUCCESS' ? '✓ Done' : status ? title(status.toLowerCase()) : 'Not run'}
+              {status === 'SUCCESS' ? '✓ Done' : status === 'RUNNING' && node.type === 'source' ? 'Getting file…' : status ? title(status.toLowerCase()) : 'Not run'}
             </span>
           </div>
           {#if node.type !== 'source'}

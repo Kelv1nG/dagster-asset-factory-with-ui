@@ -2,9 +2,9 @@
   import Icon from './Icon.svelte';
   import SettingField from './SettingField.svelte';
   import { TYPES } from '../lib/graph.mjs';
-  import { fieldsFor } from '../lib/settings.js';
+  import { FIELD_LABELS, fieldsFor, sourceFilename, stopBodyMode } from '../lib/settings.js';
 
-  let { node, config, sql, invalidValues, busy, onfield, onsql, ondependency, onremove, onrun } = $props();
+  let { node, config, sql, invalidValues, busy, onfield, onsql, ondependency, onrename, onremove, onrun } = $props();
   const type = $derived(node ? TYPES[node.type] : null);
   const upstream = $derived(node ? Object.keys(config.steps).filter((name) => name !== node.id) : []);
 
@@ -31,7 +31,90 @@
           disabled={busy}
           onchange={(key, text) => onfield(node, key, text)}
         />
+        {#if field.key === 'columns'}
+          {@const stopMode = stopBodyMode(node.settings)}
+          <label class="field">
+            <span>{FIELD_LABELS.stop_body}</span>
+            <select
+              data-field="stop_body"
+              disabled={busy}
+              value={stopMode}
+              onchange={(event) => onfield(node, 'stop_body', event.currentTarget.value)}
+            >
+              <option value="default">After two blank rows</option>
+              <option value="stop_before">Stop before marker</option>
+              <option value="stop_at">Stop at marker</option>
+            </select>
+          </label>
+          {#if stopMode !== 'default'}
+            {@const markerHeader = node.settings.marker_header || ''}
+            {@const availableColumns = Array.isArray(field.value)
+              ? field.value.filter((column) => typeof column === 'string' && column.trim()) : []}
+            <SettingField
+              field={{ key: stopMode, label: FIELD_LABELS[stopMode], kind: 'text', value: node.settings[stopMode], required: true }}
+              nodeId={node.id}
+              {invalidValues}
+              disabled={busy}
+              onchange={(key, text) => onfield(node, key, text)}
+            />
+            {#if Array.isArray(field.value)}
+              <label class="field">
+                <span>{FIELD_LABELS.marker_header}</span>
+                <select
+                  data-field="marker_header"
+                  disabled={busy}
+                  required
+                  value={markerHeader}
+                  onchange={(event) => onfield(node, 'marker_header', event.currentTarget.value)}
+                >
+                  <option value="">Choose a column</option>
+                  {#if markerHeader && !availableColumns.includes(markerHeader)}
+                    <option value={markerHeader}>@{markerHeader} (from report YAML)</option>
+                  {/if}
+                  {#each availableColumns as column}
+                    <option value={column}>@{column}</option>
+                  {/each}
+                </select>
+                <small>@header refers to the selected output column to search.</small>
+              </label>
+            {:else}
+              <SettingField
+                field={{ key: 'marker_header', label: FIELD_LABELS.marker_header, kind: 'text', value: markerHeader, required: true }}
+                nodeId={node.id}
+                {invalidValues}
+                disabled={busy}
+                onchange={(key, text) => onfield(node, key, text)}
+              />
+              <small>Enter a header produced by the column list expression.</small>
+            {/if}
+          {/if}
+        {/if}
       {/each}
+      {#if node.type === 'source'}
+        <label class="field">
+          <span>Saved copy filename</span>
+          <select
+            data-field="filename_mode"
+            disabled={busy}
+            value={node.settings.filename_mode === 'original' ? 'original' : 'custom'}
+            onchange={(event) => onfield(node, 'filename_mode', event.currentTarget.value)}
+          >
+            <option value="original">Keep original filename</option>
+            <option value="custom">Use custom filename</option>
+          </select>
+          <small>The workbook is copied when this asset runs. Saved copy: {sourceFilename(node)}</small>
+        </label>
+        {#if node.settings.filename_mode !== 'original'}
+          <SettingField
+            field={{ key: 'output_filename', label: 'Custom filename', kind: 'text', value: sourceFilename(node) }}
+            nodeId={node.id}
+            sources={config.sources}
+            {invalidValues}
+            disabled={busy}
+            onchange={(key, text) => onfield(node, key, text)}
+          />
+        {/if}
+      {/if}
       {#if node.type === 'dbt_table'}
         <label class="field">
           Model SQL
@@ -67,6 +150,7 @@
     <footer>
       <span>Changes apply when saved</span>
       <button id="run-asset" class="button small secondary" disabled={busy} onclick={() => onrun(node.id)}>Run this asset</button>
+      <button id="rename-node" class="button small secondary" disabled={busy} onclick={() => onrename(node)}>Rename</button>
       <button id="delete-node" class="text-danger" disabled={busy} onclick={() => onremove(node)}>Remove node</button>
     </footer>
   {:else}

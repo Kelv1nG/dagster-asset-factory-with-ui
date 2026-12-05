@@ -11,6 +11,40 @@ from report_workbench.workspace import Workspace
 
 
 class OutputNativeTest(unittest.TestCase):
+    def test_custom_source_copy_is_published_and_used_by_an_extraction_only_run(self):
+        with tempfile.TemporaryDirectory(prefix="named source ") as directory:
+            app = Workspace(Path(directory) / "sandbox")
+            try:
+                draft = app.report("monthly_sales")
+                draft["configuration"]["sources"]["sales_pack"].update(
+                    {
+                        "filename_mode": "custom",
+                        "output_filename": "Network Orders.xlsx",
+                    }
+                )
+                app.save("monthly_sales", draft)
+
+                fetch = app.launch(
+                    "monthly_sales", "2026-10", asset_id="source:sales_pack"
+                )
+                fetched = app.wait_for_run(fetch["id"])
+                self.assertEqual(fetched["status"], "SUCCESS", fetched.get("console"))
+                source_files = app.outputs(
+                    "monthly_sales", "2026-10", run_id=fetch["id"]
+                )
+                self.assertEqual(
+                    [(file["asset_id"], file["name"]) for file in source_files],
+                    [("source:sales_pack", "Network Orders.xlsx")],
+                )
+
+                raw = app.launch("monthly_sales", "2026-10", asset_id="raw")
+                extracted = app.wait_for_run(raw["id"])
+                self.assertEqual(
+                    extracted["status"], "SUCCESS", extracted.get("console")
+                )
+            finally:
+                app.close()
+
     def test_layout_change_reuses_fetched_source_and_database_for_selected_assets(self):
         with tempfile.TemporaryDirectory(prefix="output rerun ") as directory:
             root = Path(directory)

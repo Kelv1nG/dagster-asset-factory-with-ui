@@ -70,6 +70,33 @@ class DagsterSnapshotsTest(unittest.TestCase):
             descriptor["output_policy"]["template"], "{period}/{report}/{stage}"
         )
 
+    def test_changing_only_excel_marker_text_gets_a_new_loadable_snapshot(self):
+        draft = self.workspace.report("monthly_sales")
+        draft["configuration"]["steps"]["raw"].update(
+            stop_before="END", marker_header="transaction_id"
+        )
+        saved = self.workspace.save("monthly_sales", draft)
+        first = self.prepare()
+
+        saved["configuration"]["steps"]["raw"]["stop_before"] = "TOTAL"
+        self.workspace.save("monthly_sales", saved)
+        second = self.prepare()
+        self.assertNotEqual(first.snapshot_id, second.snapshot_id)
+
+        for snapshot, marker in ((first, "END"), (second, "TOTAL")):
+            config = yaml.safe_load(
+                (snapshot.snapshot_path / "defs.yaml").read_text(encoding="utf-8")
+            )["attributes"]
+            raw = config["steps"]["raw"]
+            self.assertEqual(raw["stop_before"], marker)
+            self.assertEqual(raw["marker_header"], "transaction_id")
+
+        self.catalog.activate(second)
+        with patch.dict(os.environ):
+            dg.Definitions.validate_loadable(
+                load_definitions(self.workspace.root / "execution/active.json")
+            )
+
     def test_native_definitions_have_named_job_and_live_source_references(self):
         prepared = self.prepare()
         self.catalog.activate(prepared)

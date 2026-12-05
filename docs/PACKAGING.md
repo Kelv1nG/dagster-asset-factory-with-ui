@@ -70,6 +70,20 @@ C:\Work\repositories\
   excel-template-writer\
 ```
 
+Use an `excel-data-reader` checkout whose `BodyPolicy.stop_at` and
+`BodyPolicy.stop_before` methods accept `header=`. Some checkouts share the
+same `0.6.0` version even though their marker APIs differ. The relocated
+runtime smoke check calls both methods to verify this capability. To check the
+reader installed in the build environment, run the probe from the repository root.
+
+```powershell
+uv run --no-sync python -c "from excel_data_reader import BodyPolicy; assert BodyPolicy.stop_at('END', header='column1').marker_header == 'column1'; assert BodyPolicy.stop_before('END', header='column1').marker_header == 'column1'"
+```
+
+If the probe fails, check that the sibling checkout has the `header=` API.
+Then refresh the installed reader with
+`uv sync --locked --reinstall-package excel-data-reader` and rerun the probe.
+
 From the repository root in PowerShell:
 
 ```powershell

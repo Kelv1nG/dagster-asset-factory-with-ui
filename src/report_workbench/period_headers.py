@@ -20,6 +20,22 @@ _SEPARATORS = re.compile(r"[/ ._\-]*")
 _TOKEN = re.compile(r"YYYY|YY|MM|DD")
 
 
+def resolve_header_reference_template(
+    context: dg.ResolutionContext, value: str | None
+) -> str | None:
+    """Resolve a scoped header reference while preserving runtime placeholders."""
+    if value is None:
+        return None
+    return _resolve_header_text(context, value)
+
+
+def _resolve_header_text(context: dg.ResolutionContext, value: str) -> str:
+    protected = _RUNTIME_PLACEHOLDER.sub(
+        lambda match: "{% raw %}" + match[0] + "{% endraw %}", value
+    )
+    return context.resolve_value(protected, as_type=str)
+
+
 def resolve_header_templates(
     context: dg.ResolutionContext, value: list[str] | str | None
 ) -> list[str] | str | None:
@@ -30,12 +46,7 @@ def resolve_header_templates(
     """
     if isinstance(value, list):
         return [
-            context.at_path(index).resolve_value(
-                _RUNTIME_PLACEHOLDER.sub(
-                    lambda match: "{% raw %}" + match[0] + "{% endraw %}", header
-                ),
-                as_type=str,
-            )
+            _resolve_header_text(context.at_path(index), header)
             for index, header in enumerate(value)
         ]
     if value is None:

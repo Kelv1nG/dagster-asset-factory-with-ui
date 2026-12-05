@@ -83,6 +83,18 @@ class OutputSettingsTest(unittest.TestCase):
         self.assertIsNone(self.app.execution.api)
         self.assertEqual(list((self.app.root / "runs").glob("*.json")), [])
 
+    def test_output_preferences_validate_the_configured_source_filename(self):
+        config = self.app.report("monthly_sales")["configuration"]
+        config["sources"]["sales_pack"].update(
+            {
+                "filename_mode": "custom",
+                "output_filename": "bad:name.xlsx",
+            }
+        )
+        write_configuration(self.app.root / "reports/monthly_sales", config)
+        with self.assertRaisesRegex(ValueError, "Windows|filename"):
+            self.app.configure_reports({"output_root": str(self.root / "exports")})
+
     def test_output_folder_cannot_overlap_report_definitions(self):
         before = self.app.library.describe()
         with self.assertRaisesRegex(ValueError, "protected|overlap"):

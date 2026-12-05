@@ -40,6 +40,7 @@ attributes:
   sources:
     sales_pack:
       path: source.xlsx
+      filename_mode: original
   steps:
     raw:
       type: excel_table
@@ -50,14 +51,20 @@ attributes:
 ```
 
 `source: sales_pack` automatically depends on the monthly source-fetch asset.
-The fetch copies the original once to the report's `sources/<month>/sales_pack.xlsx`;
-all selections read that same copy. Table-only reruns reuse it even if the original
-has changed or is unavailable. A full run includes the fetch and refreshes it.
+With `filename_mode: original`, the fetch copies the original once to the
+report's `sources/<month>/source.xlsx`; all selections read that same copy.
+Use `filename_mode: custom` with `output_filename: saved-copy.xlsx` to choose a
+different name for the published copy. The output filename must be a plain,
+Windows-safe `.xlsx` filename, with no folder path. Existing sources without a
+filename mode continue using `<source asset name>.xlsx`. Table-only reruns reuse
+the latest successful fetch even if the original has changed or is unavailable.
+After changing the configured filename, fetch the source again before running
+its table steps. A full run includes the fetch and refreshes it.
 
 Direct `source_path: source.xlsx` remains supported instead of `source`. It stages
 an individual `<step>_source.xlsx` in `sources/<month>` on each ingestion attempt.
 Configure exactly one of `source` or `source_path`. A direct step's generated
-snapshot name cannot collide with a named report source.
+snapshot name cannot collide with a named report source's selected filename.
 
 `columns` declares the required header names, not their cell positions. The reader
 finds matching headers on one row, requires exactly one matching table, then
@@ -69,13 +76,39 @@ overrides use those same names even when the source spelling differs. Source-cel
 coordinates remain available for conversion errors.
 
 For header-discovered blocks, two consecutive rows blank across the selected
-columns end the data body; trailing blank rows are excluded. This separates the
-sample's vertically scattered blocks. Missing or ambiguous matches fail before
-destination replacement. An empty `columns` list is invalid.
+columns end the data body by default. Trailing blank rows are excluded. This
+separates the sample's vertically scattered blocks. Missing or ambiguous
+matches fail before destination replacement. An empty `columns` list is invalid.
 
 To use a native Excel Table instead, omit `columns` and set
 `table_name: SalesTransactions`. Its authored table bounds and full source column
 order are retained. Supplying neither selector or both is an error.
+
+### Stop markers in selected columns
+
+Set `stop_before` to exclude the marker row, or `stop_at` to include it.
+Set exactly one of these fields and supply `marker_header` with one of the
+configured `columns` entries.
+
+```yaml
+      columns: [transaction_id, region]
+      stop_before: END
+      marker_header: transaction_id
+```
+
+The marker is literal text. The reader compares whole text cells using the same
+normalization as header matching. It searches only the selected header's physical
+column, starting below the header and continuing to the worksheet's apparent
+bottom. The report step offers no row range. A missing or repeated marker rejects
+that header projection, including repeats farther down the worksheet. Another
+matching header block can still be chosen if its projection has one valid marker.
+
+`stop_before` trims blank selected-column rows immediately before the marker and
+keeps internal blank rows. `stop_at` keeps every row through the marker. In
+`stop_at` mode the marker text is part of the output and can fail a strict type
+override on its column. Native Excel Tables always use their authored bounds.
+Marker settings require a header-discovered block and fail for both `table_name`
+selection and header selection that resolves to a native Excel Table.
 
 ### Reporting-period dates in column headers
 
@@ -112,6 +145,8 @@ arbitrary expressions.
 Placeholders resolve in the report integration before reader discovery, not
 during Dagster definition loading. Existing Dagster scoped templates still work.
 Literal headers and native named-table selection keep their existing behavior.
+For a marker boundary on a reporting-period column, copy the configured column
+expression into `marker_header`. It resolves to the same header for each run.
 Resolved names become the DuckDB and inspection-workbook headers. `column_types`
 keys can use the same placeholders or the resolved text. Duplicate resolved
 selectors or override keys fail before replacement, as do missing/ambiguous

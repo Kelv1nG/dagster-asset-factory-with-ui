@@ -46,6 +46,32 @@ class SharedReportTest(unittest.TestCase):
         )
         self.assertEqual(saved["type"], "my_project.components.report.ReportComponent")
 
+    def test_renamed_sql_asset_saves_and_reloads_with_its_model_file(self):
+        draft = self.workspace.report("monthly_sales", "shared")
+        config = draft["configuration"]
+        config["steps"]["regional_summary"] = config["steps"].pop("summary")
+        config["steps"]["report"]["depends_on"] = ["regional_summary"]
+        draft["sql"]["regional_summary"] = draft["sql"].pop("summary")
+        draft["layout"] = {"regional_summary": {"x": 400, "y": 100}}
+
+        saved = self.workspace.save("monthly_sales", draft, "shared")
+        self.assertNotIn("summary", saved["configuration"]["steps"])
+        self.assertEqual(
+            saved["configuration"]["steps"]["report"]["depends_on"],
+            ["regional_summary"],
+        )
+        self.assertEqual(
+            saved["sql"]["regional_summary"], draft["sql"]["regional_summary"]
+        )
+        self.assertEqual(saved["layout"], draft["layout"])
+        self.assertTrue(
+            (self.shared / "monthly_sales/dbt/models/summary.sql").is_file()
+        )
+        reloaded = self.workspace.report("monthly_sales", "shared")
+        self.assertEqual(reloaded["configuration"], saved["configuration"])
+        self.assertEqual(reloaded["sql"], saved["sql"])
+        self.assertEqual(reloaded["layout"], saved["layout"])
+
     def test_settings_persist_and_same_ids_in_shared_and_local_remain_distinct(self):
         reopened = Workspace(self.workspace.root)
         overview = reopened.overview()
@@ -121,6 +147,23 @@ class SharedReportTest(unittest.TestCase):
         self.assertTrue(
             (self.workspace.root / "reports/my_sales/template.xlsx").is_file()
         )
+
+    def test_excel_marker_settings_survive_save_reload_and_duplicate(self):
+        draft = self.workspace.report("monthly_sales", "shared")
+        raw = draft["configuration"]["steps"]["raw"]
+        raw.update(stop_before="END", marker_header="transaction_id")
+        self.workspace.save("monthly_sales", draft, "shared")
+
+        reloaded = self.workspace.report("monthly_sales", "shared")
+        reloaded_raw = reloaded["configuration"]["steps"]["raw"]
+        self.assertEqual(reloaded_raw["stop_before"], "END")
+        self.assertEqual(reloaded_raw["marker_header"], "transaction_id")
+
+        self.workspace.duplicate("my_sales", "monthly_sales", "shared", "local")
+        copied = self.workspace.report("my_sales", "local")
+        copied_raw = copied["configuration"]["steps"]["raw"]
+        self.assertEqual(copied_raw["stop_before"], "END")
+        self.assertEqual(copied_raw["marker_header"], "transaction_id")
 
     def test_unavailable_share_keeps_local_reports_usable_without_changing_settings(
         self,

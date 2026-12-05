@@ -14,6 +14,9 @@ from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
 
+from excel_data_reader import BodyPolicy
+
+from report_workbench.packaging_smoke import check_imports
 from report_workbench.release_artifacts import (
     archive_release,
     extract_runtime,
@@ -112,6 +115,9 @@ class ReleaseBuildTest(unittest.TestCase):
             code = (
                 "import importlib,json,pathlib,sys; root=pathlib.Path(sys.argv[1]); "
                 "sys.path.insert(0,str(root)); "
+                "from excel_data_reader import BodyPolicy; "
+                "assert BodyPolicy.stop_at('END', header='column1').marker_header == 'column1'; "
+                "assert BodyPolicy.stop_before('END', header='column1').marker_header == 'column1'; "
                 "names=['report_workbench.api.app','report_workbench.components.report','my_project.components.report','my_project.ui','my_project.packaging_smoke','excel_data_reader','excel_template_writer']; "
                 "print(json.dumps({name:pathlib.Path(importlib.import_module(name).__file__).is_relative_to(root) "
                 "for name in names}))"
@@ -135,6 +141,20 @@ class ReleaseBuildTest(unittest.TestCase):
                     "excel_template_writer": True,
                 },
             )
+
+
+class ReleaseSmokeTest(unittest.TestCase):
+    def test_import_check_rejects_reader_without_header_keyword(self):
+        for method in ("stop_at", "stop_before"):
+            with (
+                self.subTest(method=method),
+                patch.object(Path, "is_relative_to", return_value=True),
+                patch.object(BodyPolicy, method, side_effect=lambda marker: None),
+                self.assertRaisesRegex(
+                    ValueError, rf"excel_data_reader.*{method}.*header"
+                ),
+            ):
+                check_imports(ROOT)
 
 
 class ReleaseArtifactTest(unittest.TestCase):

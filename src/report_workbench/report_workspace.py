@@ -10,7 +10,7 @@ from pathlib import Path
 
 import dagster as dg
 
-from report_workbench.output_layout import OutputPolicy
+from report_workbench.output_layout import OutputPolicy, validate_workbook_filename
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 REPORT_PARTITIONS = dg.MonthlyPartitionsDefinition(
@@ -124,13 +124,26 @@ class ReportWorkspace:
     def reports_dir(self) -> Path:
         return self._published_directory("reports")
 
-    def source_path(self, name: str) -> Path:
+    def source_path(self, name: str, filename: str | None = None) -> Path:
         """Locate a named source snapshot within this report month's source folder.
 
         Args:
             name: A source identifier from the report configuration.
+            filename: Chosen published basename, or the legacy asset-based name.
         """
-        path = self.sources_dir / f"{identifier(name)}.xlsx"
+        identifier(name)
+        selected_filename = validate_workbook_filename(
+            filename if filename is not None else f"{name}.xlsx"
+        )
+        if self.output_policy is not None:
+            return self.output_policy.file_path(
+                self.report_name,
+                self.partition_start.strftime("%Y-%m"),
+                "sources",
+                selected_filename,
+                self.report_location,
+            )
+        path = self.sources_dir / selected_filename
         if not path.resolve().is_relative_to(self.sources_dir):
             raise ValueError("Source path escapes report storage")
         return path
@@ -146,7 +159,7 @@ class ReportWorkspace:
             raise ValueError("Output path escapes the workspace")
         return path
 
-    def fetched_source_path(self, name: str) -> Path:
+    def fetched_source_path(self, name: str, filename: str | None = None) -> Path:
         """Read the latest fetched copy even if output preferences changed."""
         identifier(name)
         if self.sandbox_path is not None:
@@ -157,13 +170,14 @@ class ReportWorkspace:
                 self.partition_start.strftime("%Y-%m"),
                 self.report_location,
                 name,
+                filename,
             )
             if path is not None:
                 return path
             raise FileNotFoundError(
                 f"Fetch source {name!r} first; no fetched copy is registered for this period"
             )
-        return self.source_path(name)
+        return self.source_path(name, filename)
 
     def record_publications(
         self, metadata: dict, asset_key: dg.AssetKey, launch_id: str

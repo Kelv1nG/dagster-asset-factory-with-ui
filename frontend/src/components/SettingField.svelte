@@ -1,5 +1,5 @@
 <script>
-  let { field, nodeId, sources, invalidValues, disabled, onchange } = $props();
+  let { field, nodeId, sources = {}, invalidValues, disabled, onchange } = $props();
   const draftKey = $derived(`${nodeId}:${field.key}`);
   const invalid = $derived(Object.hasOwn(invalidValues, draftKey));
   const value = $derived(
@@ -27,7 +27,14 @@
       onchange={(event) => onchange(field.key, event.currentTarget.value)}
     ></textarea>
   {:else}
-    <input data-field={field.key} {disabled} {value} spellcheck="false" oninput={(event) => onchange(field.key, event.currentTarget.value)} />
+    <input
+      data-field={field.key}
+      {disabled}
+      {value}
+      required={field.required}
+      spellcheck="false"
+      oninput={(event) => onchange(field.key, event.currentTarget.value)}
+    />
   {/if}
   {#if field.key === 'path'}
     <small>A local file or a network path accessible from your computer.</small>
@@ -35,5 +42,7 @@
     <small>Use the column names from Excel. Dates can use {'{{ reporting_period.business_end:MMDDYYYY }}'} or {'{{ (reporting_period - 1M).calendar_end:MMDDYYYY }}'}.</small>
   {:else if field.key === 'column_types'}
     <small>Optional. Leave {'{}'} to infer column types.</small>
+  {:else if field.key === 'stop_at'}
+    <small>The marker row is included in the imported table.</small>
   {/if}
 </label>

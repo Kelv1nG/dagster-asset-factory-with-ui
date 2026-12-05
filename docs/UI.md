@@ -63,6 +63,14 @@ template path and bindings. You supply the workbook and template; the starter
 does not include sample files. Paths can be absolute, or relative to the report
 folder shown in the header.
 
+For a Workbook node, **Saved copy filename** controls the workbook copied into
+the period's `sources` output folder. New nodes keep the original filename by
+default; choose **Use custom filename** to give the copy a different `.xlsx`
+name. The asset name stays the same. Existing reports that have no filename
+setting continue using `<asset name>.xlsx` until you change the option. The
+node shows **Getting file…** while the copy runs. If you change a source's
+saved filename, fetch it again before running only a downstream table asset.
+
 **Save a report copy** creates an independent copy of the selected report,
 including its current settings and SQL.
 
@@ -122,7 +130,8 @@ generated folders. Existing unregistered workbooks are protected from overwrite.
 
 The stages are `sources` (fetched copies), `inputs` (extracted inspection files),
 `processed` (transformed inspection files), and `reports` (rendered Excel files).
-Output filenames remain configured on report nodes. Assets shows the latest
+Report output filenames remain configured on report nodes; source copy names
+follow each Workbook node's saved filename option. Assets shows the latest
 published file for each output, even if a layout change left files in several
 roots. A selected historical run shows its own registered files. Missing files
 are marked unavailable; download identifiers cannot browse arbitrary folders.
@@ -160,9 +169,21 @@ must contain all required months; folder naming does not aggregate data.
 - Choose a report and month (the example has October and November 2026 data).
 - Select a node to edit its settings. SQL steps include a model editor. Workbook
   paths may point to local files or mounted shares accessible to the analyst.
+- In an Excel table node configured with **Column headers**, **Stop body**
+  defaults to **After two blank rows**. Choose **Stop before marker** to exclude
+  the marker row or **Stop at marker** to import it. Enter the marker text and
+  select an `@header` under **Search in selected column**. The reader checks
+  whole cells in that column below the header through the worksheet's apparent
+  bottom. Excel Tables retain their authored bounds.
 - Add extraction, transformation, or rendering steps; connect an output port to
   an input port, or edit the dependency list in the settings panel. Connections
   control execution order; SQL and query bindings still name their input tables.
+- Select a node and choose **Rename** to change its asset name after creation.
+  Source links and step dependencies follow the new name. Its workbook filename,
+  destination table, SQL model name, and report output filename stay as configured.
+  Existing run history keeps the old asset name; run the renamed asset to publish
+  a result under its new identity. Older Workbook nodes retain their previous
+  saved-copy filename when renamed.
 - Save validates with the existing ReportComponent before replacing configuration.
   Invalid dependencies and cycles leave the saved report intact. Node positions
   are saved separately from report configuration. Source connections edit the

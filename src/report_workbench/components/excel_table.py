@@ -6,11 +6,18 @@ from typing import Annotated, Literal, Self
 
 import dagster as dg
 import duckdb
-from excel_data_reader import ExcelReader
+from excel_data_reader import (
+    BodyPolicy,
+    ExcelReader,
+    MatchSource,
+    TableQuery,
+    normalize_header,
+)
 from pydantic import Field, model_validator
 
 from report_workbench.inspection_exports import export_table
 from report_workbench.period_headers import (
+    resolve_header_reference_template,
     resolve_header_templates,
     resolve_period_header,
 )
@@ -39,6 +46,9 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
         columns: Required header names used to find a table, in output order.
             Headers may be reordered or nonadjacent on the worksheet.
             Reporting-period date placeholders resolve before discovery.
+        stop_at: Literal text marker whose row is included in the body.
+        stop_before: Literal text marker whose row is excluded from the body.
+        marker_header: Selected header whose physical column is searched for the marker.
         column_types: Optional DuckDB-style type overrides; other columns are inferred.
         target_table: Destination in schema.table form, such as inputs.sales.
     """
@@ -56,6 +66,12 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
             model_field_type=list[str] | str | None,
             inject_before_resolve=False,
         ),
+    ] = None
+    stop_at: Annotated[str | None, dg.Resolver.passthrough()] = None
+    stop_before: Annotated[str | None, dg.Resolver.passthrough()] = None
+    marker_header: Annotated[
+        str | None,
+        dg.Resolver(resolve_header_reference_template, inject_before_resolve=False),
     ] = None
     column_types: dict[str, str] = Field(default_factory=dict)
     target_table: str
@@ -76,11 +92,52 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
             raise ValueError("Configure exactly one of table_name or columns")
         return self
 
+    @model_validator(mode="after")
+    def validate_marker_boundary(self) -> Self:
+        """Require a single marker mode and an unambiguous selected header."""
+        if self.stop_at is not None and self.stop_before is not None:
+            raise ValueError("Configure only one of stop_at or stop_before")
+        if self.stop_at is None and self.stop_before is None:
+            if self.marker_header is not None:
+                raise ValueError("marker_header requires stop_at or stop_before")
+            return self
+        if self.table_name is not None:
+            raise ValueError(
+                "Marker boundaries require columns and cannot use table_name"
+            )
+        if self.marker_header is None:
+            raise ValueError("marker_header is required with stop_at or stop_before")
+
+        self._marker_body_policy(self.marker_header)
+        self._marker_column_index()
+        return self
+
+    def _marker_body_policy(self, header: str) -> BodyPolicy:
+        if self.stop_at is not None:
+            return BodyPolicy.stop_at(self.stop_at, header=header)
+        assert self.stop_before is not None  # A marker mode is configured.
+        return BodyPolicy.stop_before(self.stop_before, header=header)
+
+    def _marker_column_index(self) -> int:
+        assert self.columns is not None and self.marker_header is not None
+        header = normalize_header(self.marker_header)
+        indexes = [
+            index
+            for index, name in enumerate(self.columns)
+            if normalize_header(name) == header
+        ]
+        if len(indexes) != 1:
+            raise ValueError(
+                f"marker_header {self.marker_header!r} must match exactly one entry in columns"
+            )
+        return indexes[0]
+
     def run(
         self,
         workspace: ReportWorkspace,
         asset_name: str,
         base_path: Path = PROJECT_ROOT,
+        source_filename: str | None = None,
     ) -> dict[str, str | int]:
         """Stage and extract a workbook, replacing only this asset's destination.
 
@@ -88,6 +145,7 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
             workspace: The selected report/month's database and output directories.
             asset_name: Step name supplied by the containing report.
             base_path: Report configuration folder for resolving relative input paths.
+            source_filename: Published name of a referenced named source workbook.
 
         Returns:
             Dagster metadata with database, staged source, and preview paths,
@@ -97,7 +155,9 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
         identifier(asset_name)
         destination = table_identifier(self.target_table)
         if self.source is not None:
-            source = staged = workspace.fetched_source_path(self.source)
+            source = staged = workspace.fetched_source_path(
+                self.source, source_filename
+            )
             if not staged.is_file():
                 raise FileNotFoundError(f"Fetch source {self.source!r} first: {staged}")
         else:
@@ -134,7 +194,22 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
                 else:
                     # Discovery preserves requested column order and rejects ambiguity.
                     assert columns is not None  # Enforced by validate_selector.
-                    match = reader.find_tables(columns, sheet=self.sheet).require_one()
+                    if self.marker_header is None:
+                        match = reader.find_tables(
+                            columns, sheet=self.sheet
+                        ).require_one()
+                    else:
+                        marker_header = columns[self._marker_column_index()]
+                        query = TableQuery(
+                            required_headers=tuple(columns),
+                            sheet=self.sheet,
+                            body=self._marker_body_policy(marker_header),
+                        )
+                        match = reader.query_tables(query).require_one()
+                        if match.source is MatchSource.NATIVE_TABLE:
+                            raise ValueError(
+                                f"Marker boundary cannot be applied to native Excel Table {match.name!r}"
+                            )
                     # Keep configured names stable across normalized source spellings.
                     # Replacing only names retains raw labels and physical coordinates.
                     match = replace(

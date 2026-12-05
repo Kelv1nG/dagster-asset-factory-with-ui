@@ -3,11 +3,25 @@ import unittest
 from datetime import UTC, datetime
 from pathlib import Path
 
+from report_workbench.output_layout import OutputPolicy
 from report_workbench.report_workspace import ReportWorkspace
 from tests.report_helpers import directory_link
 
 
 class ReportWorkspaceTest(unittest.TestCase):
+    def test_named_source_filename_obeys_managed_output_path_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = ReportWorkspace(
+                root / "runtime",
+                "sales",
+                datetime(2026, 10, 1, tzinfo=UTC),
+                datetime(2026, 11, 1, tzinfo=UTC),
+                output_policy=OutputPolicy(root / "output"),
+            )
+            with self.assertRaisesRegex(ValueError, "too long"):
+                target.source_path("pack", "x" * 240 + ".xlsx")
+
     def test_a_month_directory_cannot_redirect_to_another_month(self):
         for stage in ("sources", "inputs", "processed", "reports"):
             with self.subTest(stage=stage), tempfile.TemporaryDirectory() as directory:

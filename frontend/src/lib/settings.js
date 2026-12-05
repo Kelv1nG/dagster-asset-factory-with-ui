@@ -5,6 +5,10 @@ export const FIELD_LABELS = {
   sheet: 'Worksheet',
   columns: 'Column headers',
   table_name: 'Excel table name',
+  stop_body: 'Stop body',
+  stop_before: 'Stop before marker text',
+  stop_at: 'Stop at marker text',
+  marker_header: 'Search in selected column',
   target_table: 'Destination table',
   column_types: 'Column type overrides',
   dbt_model: 'Model name',
@@ -16,6 +20,12 @@ export const FIELD_LABELS = {
 };
 
 const JSON_FIELDS = new Set(['columns', 'column_types', 'table_bindings', 'scalar_bindings']);
+
+export function stopBodyMode(settings) {
+  if (settings.stop_before != null) return 'stop_before';
+  if (settings.stop_at != null) return 'stop_at';
+  return 'default';
+}
 
 export function parseSetting(key, text) {
   if (!JSON_FIELDS.has(key)) return text;
@@ -37,7 +47,7 @@ export function fieldsFor(node) {
     excel_table: [
       settings.source_path !== undefined ? 'source_path' : 'source',
       'sheet',
-      settings.table_name !== undefined ? 'table_name' : 'columns',
+      settings.table_name != null ? 'table_name' : 'columns',
       'target_table',
       'column_types',
     ],
@@ -50,4 +60,11 @@ export function fieldsFor(node) {
     kind: JSON_FIELDS.has(key) ? 'json' : key === 'source' ? 'source' : 'text',
     value: settings[key] ?? (key === 'columns' ? [] : JSON_FIELDS.has(key) ? {} : key === 'project_dir' ? 'dbt' : ''),
   }));
+}
+
+export function sourceFilename(node) {
+  if (node.settings.filename_mode === 'original') {
+    return node.settings.path.split(/[\\/]/).pop();
+  }
+  return node.settings.output_filename ?? `${node.name}.xlsx`;
 }

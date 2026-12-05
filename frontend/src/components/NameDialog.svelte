@@ -9,6 +9,7 @@
   let destination = $state('local');
   const duplicate = $derived(request.action === 'copy');
   const creating = $derived(request.action === 'create');
+  const renaming = $derived(request.action === 'rename');
   const reportAction = $derived(duplicate || creating);
 
   onMount(() => {
@@ -35,8 +36,8 @@
 <dialog bind:this={dialog} id="name-dialog" oncancel={(event) => { event.preventDefault(); oncancel(); }}>
   <form id="name-form" onsubmit={submit}>
     <span class="dialog-icon"><Icon name="plus" size={22} /></span>
-    <h2>{creating ? 'Create report' : duplicate ? 'Save a report copy' : `Add ${TYPES[request.type].label.toLowerCase()}`}</h2>
-    <p>{creating ? 'Start with Workbook → Excel table → Excel report. Configure the nodes with your own workbook and template before running.' : duplicate ? 'Create an independent copy with its own outputs.' : 'Choose a unique name for this node.'}</p>
+    <h2>{creating ? 'Create report' : duplicate ? 'Save a report copy' : renaming ? `Rename ${TYPES[request.type].label.toLowerCase()}` : `Add ${TYPES[request.type].label.toLowerCase()}`}</h2>
+    <p>{creating ? 'Start with Workbook → Excel table → Excel report. Configure the nodes with your own workbook and template before running.' : duplicate ? 'Create an independent copy with its own outputs.' : renaming ? 'Change this asset’s name. Its connections stay linked; past runs keep the old name.' : 'Choose a unique name for this node.'}</p>
     <label class="field">Name
       <input
         id="new-name"
@@ -61,7 +62,7 @@
     {/if}
     <div class="dialog-actions">
       <button type="button" class="button secondary" onclick={oncancel}>Cancel</button>
-      <button type="submit" class="button primary">{creating ? 'Create report' : duplicate ? 'Save copy' : 'Add node'}</button>
+      <button type="submit" class="button primary">{creating ? 'Create report' : duplicate ? 'Save copy' : renaming ? 'Rename asset' : 'Add node'}</button>
     </div>
   </form>
 </dialog>

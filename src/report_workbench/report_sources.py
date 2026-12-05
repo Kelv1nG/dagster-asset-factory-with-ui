@@ -2,11 +2,13 @@
 
 import shutil
 from pathlib import Path
+from typing import Annotated, Literal, Self
 
 import dagster as dg
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from report_workbench.inspection_exports import atomic_output
+from report_workbench.output_layout import validate_workbook_filename
 from report_workbench.report_workspace import (
     PROJECT_ROOT,
     ReportWorkspace,
@@ -38,9 +40,37 @@ class ReportSource(dg.Model, dg.Resolvable):
 
     Attributes:
         path: Original workbook path, relative to the report folder or absolute.
+        filename_mode: Original basename or a custom replacement. Omitted settings
+            keep the legacy source-asset filename.
+        output_filename: Replacement basename when filename_mode is custom.
     """
 
     path: str = Field(min_length=1)
+    filename_mode: Literal["original", "custom"] | None = None
+    output_filename: Annotated[str, Field(min_length=1)] | None = None
+
+    @model_validator(mode="after")
+    def validate_filename_settings(self) -> Self:
+        if self.filename_mode == "custom" and self.output_filename is None:
+            raise ValueError(
+                "Set an output filename when replacing the source filename"
+            )
+        if self.filename_mode != "custom" and self.output_filename is not None:
+            raise ValueError("Output filename requires custom filename mode")
+        if self.filename_mode == "custom":
+            self.filename_for("source")
+        return self
+
+    def filename_for(self, source_name: str) -> str:
+        """Resolve the published name without changing the source asset identity."""
+        if self.filename_mode == "original":
+            filename = Path(self.path).name
+        elif self.filename_mode == "custom":
+            assert self.output_filename is not None
+            filename = self.output_filename
+        else:
+            filename = source_name + ".xlsx"
+        return validate_workbook_filename(filename)
 
     def fetch(
         self,
@@ -60,7 +90,7 @@ class ReportSource(dg.Model, dg.Resolvable):
         """
         workspace.create()
         original = project_path(self.path, base_path)
-        snapshot = workspace.source_path(source_name)
+        snapshot = workspace.source_path(source_name, self.filename_for(source_name))
         copy_source(original, snapshot)
         return {
             "original_path": str(original),

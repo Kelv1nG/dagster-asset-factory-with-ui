@@ -13,6 +13,7 @@ from report_workbench.output_layout import (
     OutputPolicy,
     exact_path,
     validate_identity,
+    validate_workbook_filename,
 )
 from report_workbench.output_ownership import MARKER, check_directory, claim_directory
 from report_workbench.report_library import atomic_text
@@ -212,9 +213,16 @@ class ArtifactStore:
             files, key=lambda file: (STAGES.index(file["stage"]), file["name"])
         )
 
-    def source(self, report: str, period: str, location: str, name: str) -> Path | None:
+    def source(
+        self,
+        report: str,
+        period: str,
+        location: str,
+        name: str,
+        filename: str | None = None,
+    ) -> Path | None:
         validate_identity(report, period, location)
-        filename = name + ".xlsx"
+        filename = validate_workbook_filename(filename or name + ".xlsx")
         entries = [
             entry
             for entry in self.entries()
@@ -252,6 +260,8 @@ class ArtifactStore:
             return path
         if entries:
             return None  # A direct-path snapshot is not a named source fetch.
+        if filename.casefold() != (name + ".xlsx").casefold():
+            return None  # A custom name requires a registered named-source fetch.
         for file in self.legacy(report, period, location):
             if (
                 file["stage"] == "sources"
@@ -288,7 +298,20 @@ class ArtifactStore:
                 continue
             outputs = []
             if asset.startswith("source:"):
-                outputs.append(("sources", asset.removeprefix("source:") + ".xlsx"))
+                source_name = asset.removeprefix("source:")
+                source_config = config.get("sources", {}).get(source_name)
+                if source_config is None:
+                    filename = source_name + ".xlsx"
+                else:
+                    from report_workbench.report_sources import ReportSource
+
+                    try:
+                        filename = ReportSource(**source_config).filename_for(
+                            source_name
+                        )
+                    except (TypeError, ValueError):
+                        continue
+                outputs.append(("sources", filename))
             elif asset in config.get("steps", {}):
                 step = config["steps"][asset]
                 if step["type"] == "excel_table":

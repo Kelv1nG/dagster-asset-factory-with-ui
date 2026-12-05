@@ -75,3 +75,37 @@ export function removeNode(config, id) {
     for (const step of Object.values(config.steps)) step.depends_on = (step.depends_on || []).filter(name => name !== id);
   }
 }
+
+export function renameNode(config, oldId, newName) {
+  const node = nodesFor(config).find((item) => item.id === oldId);
+  if (!node) throw new Error('Choose an existing asset to rename.');
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(newName)) {
+    throw new Error('Use letters, numbers, and underscores; start with a letter or underscore.');
+  }
+  if (nodesFor(config).some((item) => item.id !== oldId && item.name.toLowerCase() === newName.toLowerCase())) {
+    throw new Error('Choose a name that is not already used.');
+  }
+  if (newName === node.name) return oldId;
+
+  const source = node.type === 'source';
+  const collection = source ? config.sources : config.steps;
+  if (source && node.settings.filename_mode == null) {
+    node.settings.filename_mode = 'custom';
+    node.settings.output_filename = `${node.name}.xlsx`;
+  }
+  const renamed = Object.fromEntries(Object.entries(collection).map(
+    ([name, settings]) => [name === node.name ? newName : name, settings],
+  ));
+  if (source) {
+    config.sources = renamed;
+    for (const step of Object.values(config.steps)) {
+      if (step.source === node.name) step.source = newName;
+    }
+    return `source:${newName}`;
+  }
+  config.steps = renamed;
+  for (const step of Object.values(config.steps)) {
+    if (step.depends_on) step.depends_on = step.depends_on.map((name) => name === node.name ? newName : name);
+  }
+  return newName;
+}

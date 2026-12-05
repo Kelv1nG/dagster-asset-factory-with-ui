@@ -112,6 +112,65 @@ class OutputArtifactsTest(unittest.TestCase):
             self.store.source("monthly_sales", "2026-12", "local", "sales_pack"), path
         )
 
+    def test_named_source_reuse_requires_the_configured_filename(self):
+        old, _ = self.publish(
+            asset="source:sales_pack", stage="sources", filename="sales_pack.xlsx"
+        )
+        self.assertIsNone(
+            self.store.source(
+                "monthly_sales", "2026-12", "local", "sales_pack", "Incoming Sales.xlsx"
+            )
+        )
+        new, _ = self.publish(
+            root="new",
+            asset="source:sales_pack",
+            stage="sources",
+            filename="Incoming Sales.xlsx",
+            content=b"new fetch",
+        )
+        self.assertEqual(
+            self.store.source(
+                "monthly_sales", "2026-12", "local", "sales_pack", "Incoming Sales.xlsx"
+            ),
+            new,
+        )
+        self.assertEqual(old.read_bytes(), b"complete")
+
+    def test_reconcile_recovers_a_source_with_a_custom_filename(self):
+        policy = OutputPolicy(self.root / "new")
+        path = policy.file_path(
+            "monthly_sales", "2026-12", "sources", "Incoming Sales.xlsx"
+        )
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"fetched")
+        self.store.reconcile(
+            {
+                "id": "a" * 32,
+                "output_policy": policy.as_dict(),
+                "report_id": "monthly_sales",
+                "report_location": "local",
+                "month": "2026-12",
+                "created_at": "2026-12-01T00:00:00+00:00",
+                "nodes": {"source:sales_pack": "SUCCESS"},
+                "configuration": {
+                    "sources": {
+                        "sales_pack": {
+                            "path": "Original.xlsx",
+                            "filename_mode": "custom",
+                            "output_filename": "Incoming Sales.xlsx",
+                        }
+                    },
+                    "steps": {},
+                },
+            }
+        )
+        self.assertEqual(
+            self.store.source(
+                "monthly_sales", "2026-12", "local", "sales_pack", "Incoming Sales.xlsx"
+            ),
+            path,
+        )
+
     def test_legacy_sources_are_reusable_without_a_new_run(self):
         path = self.app.root / "resources/monthly_sales/sources/2026-12/sales_pack.xlsx"
         path.parent.mkdir(parents=True)

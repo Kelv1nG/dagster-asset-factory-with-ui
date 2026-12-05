@@ -20,7 +20,7 @@ def payload_hashes(root: Path) -> dict[str, str]:
 
 
 def check_imports(root: Path) -> None:
-    """All required modules must come from the release, not a developer environment."""
+    """Check bundled module origins and the reader's header-scoped marker API."""
     for name in (
         "report_workbench",
         "report_workbench.api.app",
@@ -44,6 +44,19 @@ def check_imports(root: Path) -> None:
             root
         ):
             raise ValueError(f"{name} was not imported from the bundled runtime")
+
+    from excel_data_reader import BodyPolicy
+
+    for method in ("stop_at", "stop_before"):
+        error = f"Bundled excel_data_reader.BodyPolicy.{method} must support header="
+        try:
+            marker_header = getattr(BodyPolicy, method)(
+                "END", header="column1"
+            ).marker_header
+        except (AttributeError, TypeError) as cause:
+            raise ValueError(error) from cause
+        if marker_header != "column1":
+            raise ValueError(error)
 
 
 def run_smoke(root: Path, workspace: Path, imports_only: bool = False) -> dict:

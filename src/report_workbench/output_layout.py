@@ -27,6 +27,14 @@ def validate_segment(value: str, *, template: bool = False) -> None:
         raise ValueError(f"Invalid Windows output folder or filename: {value!r}")
 
 
+def validate_workbook_filename(filename: str) -> str:
+    """Require one safe workbook basename for a published output."""
+    validate_segment(filename)
+    if not filename.lower().endswith(".xlsx") or filename.startswith((".", "~$")):
+        raise ValueError("Expected a plain .xlsx output filename")
+    return filename
+
+
 def validate_identity(report: str, period: str, location: str) -> None:
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", report):
         raise ValueError("Invalid report identifier")
@@ -123,9 +131,7 @@ class OutputPolicy:
         filename: str,
         location: str = "local",
     ) -> Path:
-        validate_segment(filename)
-        if not filename.lower().endswith(".xlsx") or filename.startswith((".", "~$")):
-            raise ValueError("Expected a plain .xlsx output filename")
+        validate_workbook_filename(filename)
         path = self.directory(report, period, stage, location) / filename
         if len(str(path)) >= 260:
             raise ValueError("Output filename makes the Windows path too long")

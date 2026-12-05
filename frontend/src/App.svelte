@@ -199,6 +199,7 @@
           onfield={workbench.updateField}
           onsql={updateSql}
           ondependency={workbench.changeConnection}
+          onrename={workbench.rename}
           onremove={workbench.remove}
           onrun={workbench.runAsset}
         />
@@ -234,7 +235,7 @@
   <NameDialog
     request={model.dialog}
     reportId={model.reportId}
-    existingNames={workbench.nodes.map((node) => node.name)}
+    existingNames={workbench.nodes.filter((node) => model.dialog.action !== 'rename' || node.id !== model.dialog.nodeId).map((node) => node.name)}
     reportNames={model.workspace?.reports || []}
     sharedAvailable={Boolean(model.workspace?.report_settings?.shared_reports_path)}
     onsubmit={workbench.submitName}

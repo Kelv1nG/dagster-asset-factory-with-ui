@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from report_workbench.output_layout import STAGES, OutputPolicy
 from report_workbench.output_ownership import check_directory
+from report_workbench.report_sources import ReportSource
 
 if TYPE_CHECKING:
     from report_workbench.report_library import ReportLibrary
@@ -98,7 +99,8 @@ def validate_policy(
                         )
                 destinations[key] = identity
             filenames = [
-                ("sources", name + ".xlsx") for name in config.get("sources", {})
+                ("sources", ReportSource(**source).filename_for(name))
+                for name, source in config.get("sources", {}).items()
             ]
             for name, step in config["steps"].items():
                 if step["type"] == "excel_report":

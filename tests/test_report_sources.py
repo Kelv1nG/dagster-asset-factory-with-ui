@@ -23,6 +23,28 @@ def asset_definitions(loaded):
 
 
 class ReportSourceTest(unittest.TestCase):
+    def test_source_filename_settings_reject_invalid_output_names(self):
+        from report_workbench.report_sources import ReportSource
+
+        for settings in (
+            {
+                "path": "original.xlsx",
+                "filename_mode": "custom",
+                "output_filename": "../copy.xlsx",
+            },
+            {
+                "path": "original.xlsx",
+                "filename_mode": "custom",
+                "output_filename": "bad:name.xlsx",
+            },
+        ):
+            with self.subTest(settings=settings), self.assertRaises(ValueError):
+                ReportSource(**settings)
+        with self.assertRaises(ValueError):
+            ReportSource(path="bad:name.xlsx", filename_mode="original").filename_for(
+                "pack"
+            )
+
     def test_default_storage_rejects_report_folder_redirects(self):
         with tempfile.TemporaryDirectory() as root:
             root = Path(root)
@@ -190,6 +212,30 @@ class ReportSourceTest(unittest.TestCase):
                 )
             self.assertIn("snapshot name conflicts", str(failure.exception.__cause__))
 
+    def test_custom_named_source_does_not_conflict_with_direct_snapshot_by_asset_name(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as root:
+            loaded = load_report(
+                root,
+                report_id="sales",
+                sources={
+                    "raw_source": {
+                        "path": "other.xlsx",
+                        "filename_mode": "custom",
+                        "output_filename": "Other Copy.xlsx",
+                    }
+                },
+                steps={"raw": source_step()},
+            )
+            self.assertEqual(
+                loaded.resolve_asset_graph().get_all_asset_keys(),
+                {
+                    dg.AssetKey(["sales", "sources", "raw_source"]),
+                    dg.AssetKey(["sales", "raw"]),
+                },
+            )
+
     def test_table_steps_share_one_snapshot_and_reuse_it_after_original_is_removed(
         self,
     ):
@@ -295,6 +341,110 @@ class ReportSourceTest(unittest.TestCase):
                 (root / "resources/sales/inputs/2026-10/raw.xlsx").is_file()
             )
             self.assertTrue((root / "runtime/sales/2026-10/data.duckdb").is_file())
+
+    def test_original_filename_is_published_and_reused_by_table_steps(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            configuration = root / "configuration"
+            configuration.mkdir()
+            original = configuration / "Customer Orders.xlsx"
+            shutil.copyfile(SOURCE, original)
+            storage = root / "published" / "sales"
+            loaded = load_report(
+                configuration,
+                report_id="sales",
+                storage_path=str(storage),
+                sources={"pack": {"path": original.name, "filename_mode": "original"}},
+                steps={"raw": source_step(source_path=None, source="pack")},
+            )
+            with patch.dict(
+                os.environ, {"REPORT_WORKSPACE_ROOT": str(root / "runtime")}
+            ):
+                fetched = dg.materialize(
+                    asset_definitions(loaded),
+                    selection=[dg.AssetKey(["sales", "sources", "pack"])],
+                    partition_key="2026-10-01",
+                )
+                self.assertTrue(fetched.success)
+                snapshot = storage / "sources/2026-10/Customer Orders.xlsx"
+                self.assertEqual(snapshot.read_bytes(), original.read_bytes())
+                original.unlink()
+                extracted = dg.materialize(
+                    asset_definitions(loaded),
+                    selection=[dg.AssetKey(["sales", "raw"])],
+                    partition_key="2026-10-01",
+                )
+                self.assertTrue(extracted.success)
+                self.assertTrue((storage / "inputs/2026-10/raw.xlsx").is_file())
+
+    def test_custom_filename_is_published_and_reused_by_table_steps(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            original = root / "Original.xlsx"
+            shutil.copyfile(SOURCE, original)
+            storage = root / "published" / "sales"
+            loaded = load_report(
+                root / "configuration",
+                report_id="sales",
+                storage_path=str(storage),
+                sources={
+                    "pack": {
+                        "path": str(original),
+                        "filename_mode": "custom",
+                        "output_filename": "Incoming Sales.xlsx",
+                    }
+                },
+                steps={"raw": source_step(source_path=None, source="pack")},
+            )
+            with patch.dict(
+                os.environ, {"REPORT_WORKSPACE_ROOT": str(root / "runtime")}
+            ):
+                result = dg.materialize(
+                    asset_definitions(loaded), partition_key="2026-10-01"
+                )
+            self.assertTrue(result.success)
+            self.assertEqual(
+                (storage / "sources/2026-10/Incoming Sales.xlsx").read_bytes(),
+                original.read_bytes(),
+            )
+
+    def test_duplicate_original_filenames_fail_before_a_source_is_copied(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            for directory, filename in (
+                (root / "first", "Orders.xlsx"),
+                (root / "second", "orders.XLSX"),
+            ):
+                directory.mkdir()
+                shutil.copyfile(SOURCE, directory / filename)
+            storage = root / "published" / "sales"
+            loaded = load_report(
+                root / "configuration",
+                report_id="sales",
+                storage_path=str(storage),
+                sources={
+                    "first": {
+                        "path": str(root / "first/Orders.xlsx"),
+                        "filename_mode": "original",
+                    },
+                    "second": {
+                        "path": str(root / "second/orders.XLSX"),
+                        "filename_mode": "original",
+                    },
+                },
+                steps={"raw": source_step(source_path=None, source="first")},
+            )
+            with patch.dict(
+                os.environ, {"REPORT_WORKSPACE_ROOT": str(root / "runtime")}
+            ):
+                result = dg.materialize(
+                    asset_definitions(loaded),
+                    selection=[dg.AssetKey(["sales", "sources", "first"])],
+                    partition_key="2026-10-01",
+                    raise_on_error=False,
+                )
+            self.assertFalse(result.success)
+            self.assertFalse((storage / "sources/2026-10/Orders.xlsx").exists())
 
     def test_explicit_refresh_replaces_snapshot_without_modifying_original(self):
         from report_workbench.report_sources import ReportSource
