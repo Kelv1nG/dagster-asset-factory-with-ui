@@ -5,6 +5,7 @@ export const FIELD_LABELS = {
   sheet: 'Worksheet',
   columns: 'Column headers',
   table_name: 'Excel table name',
+  extraction_mode: 'How to extract',
   stop_body: 'Stop body',
   stop_before: 'Stop before marker text',
   stop_at: 'Stop at marker text',
@@ -27,6 +28,10 @@ export function stopBodyMode(settings) {
   return 'default';
 }
 
+export function excelSelectionMode(settings) {
+  return settings.table_name != null ? 'table_name' : 'columns';
+}
+
 export function parseSetting(key, text) {
   if (!JSON_FIELDS.has(key)) return text;
   const value = JSON.parse(text);
@@ -47,7 +52,7 @@ export function fieldsFor(node) {
     excel_table: [
       settings.source_path !== undefined ? 'source_path' : 'source',
       'sheet',
-      settings.table_name != null ? 'table_name' : 'columns',
+      excelSelectionMode(settings),
       'target_table',
       'column_types',
     ],

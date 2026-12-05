@@ -226,6 +226,80 @@ test('Create report opens an independent starter without copying the selected dr
   } finally { app.close(); }
 });
 
+test('a new report can switch its Excel Table starter to column headers and body rules', async () => {
+  const app = await openApp();
+  try {
+    await app.click('#create-report');
+    app.byId('new-name').value = 'new_report';
+    app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => app.document.querySelector('[data-report="new_report"].active'));
+
+    const mode = app.document.querySelector('[data-field="extraction_mode"]');
+    assert.ok(mode, 'The starter must offer an extraction method choice');
+    assert.equal(mode.value, 'table_name');
+    assert.equal(app.document.querySelector('[data-field="table_name"]').value, 'Table1');
+    assert.equal(app.document.querySelector('[data-group="body"]'), null);
+
+    mode.focus();
+    assert.equal(app.document.activeElement, mode);
+    await editSetting(app, 'extraction_mode', 'columns');
+    assert.equal(app.document.activeElement, mode);
+    assert.equal(app.document.querySelector('[data-field="table_name"]'), null);
+    assert.ok(app.document.querySelector('[data-field="columns"]'));
+    assert.ok(app.document.querySelector('[data-group="body"]'));
+    await editSetting(app, 'columns', '["region", "sales"]');
+    await editSetting(app, 'stop_body', 'stop_before');
+    await editSetting(app, 'stop_before', 'END', 'input');
+    await editSetting(app, 'marker_header', 'region');
+    await app.click('#save');
+    assert.deepEqual(app.report.configuration.steps.raw, {
+      type: 'excel_table', source: 'workbook', sheet: 'Sheet1',
+      columns: ['region', 'sales'], stop_before: 'END', marker_header: 'region', target_table: 'inputs.data',
+    });
+
+    await editSetting(app, 'extraction_mode', 'table_name');
+    assert.equal(app.document.querySelector('[data-field="table_name"]').value, 'Table1');
+    assert.equal(app.document.querySelector('[data-group="body"]'), null);
+    await app.click('#save');
+    assert.deepEqual(app.report.configuration.steps.raw, {
+      type: 'excel_table', source: 'workbook', sheet: 'Sheet1', table_name: 'Table1', target_table: 'inputs.data',
+    });
+    await editSetting(app, 'extraction_mode', 'columns');
+    assert.deepEqual(JSON.parse(app.document.querySelector('[data-field="columns"]').value), ['region', 'sales']);
+    assert.equal(app.document.querySelector('[data-field="stop_before"]').value, 'END');
+    assert.equal(app.document.querySelector('[data-field="marker_header"]').value, 'region');
+    await app.click('#save');
+    assert.deepEqual(app.report.configuration.steps.raw, {
+      type: 'excel_table', source: 'workbook', sheet: 'Sheet1',
+      columns: ['region', 'sales'], stop_before: 'END', marker_header: 'region', target_table: 'inputs.data',
+    });
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('switching from invalid column JSON to a native table clears the inactive draft', async () => {
+  const app = await openApp();
+  try {
+    await editSetting(app, 'columns', 'invalid json');
+    assert.equal(app.document.querySelector('[data-field="columns"]').getAttribute('aria-invalid'), 'true');
+    await editSetting(app, 'extraction_mode', 'table_name');
+    await editSetting(app, 'table_name', 'SalesTransactions', 'input');
+    await app.click('#save');
+    assert.equal(app.report.configuration.steps.raw.table_name, 'SalesTransactions');
+    assert.equal(app.report.configuration.steps.raw.columns, undefined);
+    assert.equal(app.calls.filter(({ options }) => options.method === 'PUT').length, 1);
+    await editSetting(app, 'extraction_mode', 'columns');
+    const restored = app.document.querySelector('[data-field="columns"]');
+    assert.equal(restored.value, 'invalid json');
+    assert.equal(restored.getAttribute('aria-invalid'), 'true');
+    await app.click('#save');
+    assert.equal(app.calls.filter(({ options }) => options.method === 'PUT').length, 1);
+    assert.match(app.byId('notice').textContent, /highlighted JSON/);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
 test('Create report uses the shared default and checks names in the chosen destination', async () => {
   const app = await openApp(undefined, undefined, undefined, { shared: true });
   try {
@@ -560,6 +634,39 @@ async function editSetting(app, key, value, eventType = 'change') {
   field.dispatchEvent(new app.window.Event(eventType, { bubbles: true }));
   await tick();
 }
+
+test('Excel extraction and body controls occupy separate disclosures', async () => {
+  const app = await openApp();
+  try {
+    const extraction = app.document.querySelector('[data-group="extraction"]');
+    const body = app.document.querySelector('[data-group="body"]');
+    assert.ok(extraction);
+    assert.ok(body);
+    assert.equal(extraction.open, true);
+    assert.equal(body.open, false);
+    assert.match(extraction.querySelector('summary').textContent, /How to extract.*Column headers/);
+    assert.match(body.querySelector('summary').textContent, /Body rules.*After two blank rows/);
+    assert.ok(extraction.querySelector('[data-field="columns"]'));
+    assert.ok(body.querySelector('[data-field="stop_body"]'));
+    for (const key of ['source', 'sheet', 'target_table', 'column_types']) {
+      const field = app.document.querySelector(`[data-field="${key}"]`);
+      assert.ok(field);
+      assert.equal(extraction.contains(field) || body.contains(field), false);
+    }
+
+    await app.click('[data-group="body"] summary');
+    assert.equal(body.open, true);
+    await editSetting(app, 'stop_body', 'stop_before');
+    await editSetting(app, 'stop_before', 'END', 'input');
+    await editSetting(app, 'marker_header', 'region');
+    assert.match(body.querySelector('summary').textContent, /Stop before marker/);
+    await app.click('[aria-label="Configure products"]');
+    assert.equal(app.document.querySelector('[data-group="body"]').open, false);
+    await app.click('[aria-label="Configure raw"]');
+    assert.equal(app.document.querySelector('[data-group="body"]').open, true);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
 
 test('Excel body stop modes save one marker with its selected header and reload unchanged', async () => {
   const app = await openApp();

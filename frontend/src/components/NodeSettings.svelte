@@ -2,7 +2,7 @@
   import Icon from './Icon.svelte';
   import SettingField from './SettingField.svelte';
   import { TYPES } from '../lib/graph.mjs';
-  import { FIELD_LABELS, fieldsFor, sourceFilename, stopBodyMode } from '../lib/settings.js';
+  import { FIELD_LABELS, excelSelectionMode, fieldsFor, sourceFilename, stopBodyMode } from '../lib/settings.js';
 
   let { node, config, sql, invalidValues, busy, onfield, onsql, ondependency, onrename, onremove, onrun } = $props();
   const type = $derived(node ? TYPES[node.type] : null);
@@ -22,72 +22,111 @@
     </header>
     <div class="inspector-content">
       <p class="section-label">CONFIGURATION</p>
-      {#each fieldsFor(node) as field (field.key)}
-        <SettingField
-          {field}
-          nodeId={node.id}
-          sources={config.sources}
-          {invalidValues}
-          disabled={busy}
-          onchange={(key, text) => onfield(node, key, text)}
-        />
-        {#if field.key === 'columns'}
+      {#each fieldsFor(node) as field (node.type === 'excel_table' && (field.key === 'columns' || field.key === 'table_name') ? 'excel_selector' : field.key)}
+        {#if node.type === 'excel_table' && (field.key === 'columns' || field.key === 'table_name')}
+          {@const selectionMode = excelSelectionMode(node.settings)}
           {@const stopMode = stopBodyMode(node.settings)}
-          <label class="field">
-            <span>{FIELD_LABELS.stop_body}</span>
-            <select
-              data-field="stop_body"
-              disabled={busy}
-              value={stopMode}
-              onchange={(event) => onfield(node, 'stop_body', event.currentTarget.value)}
-            >
-              <option value="default">After two blank rows</option>
-              <option value="stop_before">Stop before marker</option>
-              <option value="stop_at">Stop at marker</option>
-            </select>
-          </label>
-          {#if stopMode !== 'default'}
-            {@const markerHeader = node.settings.marker_header || ''}
-            {@const availableColumns = Array.isArray(field.value)
-              ? field.value.filter((column) => typeof column === 'string' && column.trim()) : []}
-            <SettingField
-              field={{ key: stopMode, label: FIELD_LABELS[stopMode], kind: 'text', value: node.settings[stopMode], required: true }}
-              nodeId={node.id}
-              {invalidValues}
-              disabled={busy}
-              onchange={(key, text) => onfield(node, key, text)}
-            />
-            {#if Array.isArray(field.value)}
-              <label class="field">
-                <span>{FIELD_LABELS.marker_header}</span>
-                <select
-                  data-field="marker_header"
+          {#key node.settings}
+            <details class="settings-group" data-group="extraction" open>
+              <summary><span class="summary-line"><span>How to extract</span><small>{selectionMode === 'columns' ? 'Column headers' : 'Excel Table'}</small></span></summary>
+              <div class="settings-group-content">
+                <label class="field">
+                  <span>Extraction method</span>
+                  <select
+                    data-field="extraction_mode"
+                    disabled={busy}
+                    value={selectionMode}
+                    onchange={(event) => onfield(node, 'extraction_mode', event.currentTarget.value)}
+                  >
+                    <option value="table_name">Excel Table</option>
+                    <option value="columns">Column headers</option>
+                  </select>
+                </label>
+                <SettingField
+                  {field}
+                  nodeId={node.id}
+                  sources={config.sources}
+                  {invalidValues}
                   disabled={busy}
-                  required
-                  value={markerHeader}
-                  onchange={(event) => onfield(node, 'marker_header', event.currentTarget.value)}
-                >
-                  <option value="">Choose a column</option>
-                  {#if markerHeader && !availableColumns.includes(markerHeader)}
-                    <option value={markerHeader}>@{markerHeader} (from report YAML)</option>
+                  onchange={(key, text) => onfield(node, key, text)}
+                />
+                {#if selectionMode === 'table_name'}
+                  <p class="group-note">Excel Tables use their authored bounds. Choose Column headers to configure body rules.</p>
+                {/if}
+              </div>
+            </details>
+            {#if selectionMode === 'columns'}
+              <details class="settings-group" data-group="body" open={stopMode !== 'default'}>
+                <summary><span class="summary-line"><span>Body rules</span><small>{stopMode === 'default' ? 'After two blank rows' : stopMode === 'stop_before' ? 'Stop before marker' : 'Stop at marker'}</small></span></summary>
+                <div class="settings-group-content">
+                  <label class="field">
+                    <span>{FIELD_LABELS.stop_body}</span>
+                    <select
+                      data-field="stop_body"
+                      disabled={busy}
+                      value={stopMode}
+                      onchange={(event) => onfield(node, 'stop_body', event.currentTarget.value)}
+                    >
+                      <option value="default">After two blank rows</option>
+                      <option value="stop_before">Stop before marker</option>
+                      <option value="stop_at">Stop at marker</option>
+                    </select>
+                  </label>
+                  {#if stopMode !== 'default'}
+                    {@const markerHeader = node.settings.marker_header || ''}
+                    {@const availableColumns = Array.isArray(field.value)
+                      ? field.value.filter((column) => typeof column === 'string' && column.trim()) : []}
+                    <SettingField
+                      field={{ key: stopMode, label: FIELD_LABELS[stopMode], kind: 'text', value: node.settings[stopMode], required: true }}
+                      nodeId={node.id}
+                      {invalidValues}
+                      disabled={busy}
+                      onchange={(key, text) => onfield(node, key, text)}
+                    />
+                    {#if Array.isArray(field.value)}
+                      <label class="field">
+                        <span>{FIELD_LABELS.marker_header}</span>
+                        <select
+                          data-field="marker_header"
+                          disabled={busy}
+                          required
+                          value={markerHeader}
+                          onchange={(event) => onfield(node, 'marker_header', event.currentTarget.value)}
+                        >
+                          <option value="">Choose a column</option>
+                          {#if markerHeader && !availableColumns.includes(markerHeader)}
+                            <option value={markerHeader}>@{markerHeader} (from report YAML)</option>
+                          {/if}
+                          {#each availableColumns as column}
+                            <option value={column}>@{column}</option>
+                          {/each}
+                        </select>
+                        <small>@header refers to the selected output column to search.</small>
+                      </label>
+                    {:else}
+                      <SettingField
+                        field={{ key: 'marker_header', label: FIELD_LABELS.marker_header, kind: 'text', value: markerHeader, required: true }}
+                        nodeId={node.id}
+                        {invalidValues}
+                        disabled={busy}
+                        onchange={(key, text) => onfield(node, key, text)}
+                      />
+                      <small>Enter a header produced by the column list expression.</small>
+                    {/if}
                   {/if}
-                  {#each availableColumns as column}
-                    <option value={column}>@{column}</option>
-                  {/each}
-                </select>
-                <small>@header refers to the selected output column to search.</small>
-              </label>
-            {:else}
-              <SettingField
-                field={{ key: 'marker_header', label: FIELD_LABELS.marker_header, kind: 'text', value: markerHeader, required: true }}
-                nodeId={node.id}
-                {invalidValues}
-                disabled={busy}
-                onchange={(key, text) => onfield(node, key, text)}
-              />
-              <small>Enter a header produced by the column list expression.</small>
+                </div>
+              </details>
             {/if}
-          {/if}
+          {/key}
+        {:else}
+          <SettingField
+            {field}
+            nodeId={node.id}
+            sources={config.sources}
+            {invalidValues}
+            disabled={busy}
+            onchange={(key, text) => onfield(node, key, text)}
+          />
         {/if}
       {/each}
       {#if node.type === 'source'}
@@ -200,6 +239,58 @@
     padding: 18px;
     overflow: auto;
     flex: 1;
+  }
+
+  .settings-group {
+    margin: 8px 0 16px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--surface-raised);
+  }
+
+  .settings-group summary {
+    display: list-item;
+    padding: 10px 12px;
+    cursor: pointer;
+  }
+
+  .settings-group summary::marker {
+    color: var(--muted);
+  }
+
+  .settings-group summary:focus-visible {
+    outline: 3px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .settings-group summary .summary-line {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    width: calc(100% - 16px);
+    vertical-align: middle;
+  }
+
+  .settings-group summary .summary-line > span {
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .settings-group summary small {
+    margin-left: auto;
+    color: var(--muted);
+    font-size: 11px;
+  }
+
+  .settings-group-content {
+    padding: 2px 12px 12px;
+  }
+
+  .group-note {
+    margin: 4px 0 0;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.5;
   }
 
   hr {

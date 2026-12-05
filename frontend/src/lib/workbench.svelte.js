@@ -1,6 +1,6 @@
 import { api, outputsUrl, reportUrl } from './api.js';
 import { connect, disconnect, nodesFor, edgesFor, removeNode, renameNode } from './graph.mjs';
-import { FIELD_LABELS, parseSetting, stopBodyMode } from './settings.js';
+import { FIELD_LABELS, excelSelectionMode, parseSetting, stopBodyMode } from './settings.js';
 
 export function createWorkbench() {
   const model = $state({
@@ -34,6 +34,7 @@ export function createWorkbench() {
   });
   let toastTimer;
   let refreshVersion = 0;
+  const extractionDrafts = new WeakMap();
 
   const currentRun = () => model.runs.find(
     (run) => run.report_id === model.reportId && run.month === model.month
@@ -153,7 +154,39 @@ export function createWorkbench() {
     const draftKey = `${node.id}:${key}`;
     try {
       const value = parseSetting(key, text);
-      if (key === 'stop_body') {
+      if (key === 'extraction_mode') {
+        if (!['table_name', 'columns'].includes(value)) {
+          throw new Error('Choose Excel Table or Column headers.');
+        }
+        const settings = node.settings;
+        const previousMode = excelSelectionMode(settings);
+        if (value !== previousMode) {
+          const inactive = extractionDrafts.get(settings) || {};
+          if (value === 'columns') {
+            inactive.table_name = settings.table_name;
+            delete settings.table_name;
+            settings.columns = inactive.columns ?? [];
+            for (const markerKey of ['stop_at', 'stop_before', 'marker_header']) {
+              if (inactive[markerKey] != null) settings[markerKey] = inactive[markerKey];
+            }
+            if (inactive.columnsDraft !== undefined) {
+              model.invalidValues[`${node.id}:columns`] = inactive.columnsDraft;
+            }
+          } else {
+            inactive.columns = settings.columns;
+            inactive.columnsDraft = model.invalidValues[`${node.id}:columns`];
+            for (const markerKey of ['stop_at', 'stop_before', 'marker_header']) {
+              inactive[markerKey] = settings[markerKey];
+              delete settings[markerKey];
+            }
+            delete settings.columns;
+            settings.table_name = inactive.table_name ?? '';
+          }
+          extractionDrafts.set(settings, inactive);
+        }
+        if (value === 'table_name') delete model.invalidValues[`${node.id}:columns`];
+        delete model.invalidValues[`${node.id}:table_name`];
+      } else if (key === 'stop_body') {
         const marker = node.settings[stopBodyMode(node.settings)] ?? '';
         delete node.settings.stop_before;
         delete node.settings.stop_at;

@@ -169,12 +169,15 @@ must contain all required months; folder naming does not aggregate data.
 - Choose a report and month (the example has October and November 2026 data).
 - Select a node to edit its settings. SQL steps include a model editor. Workbook
   paths may point to local files or mounted shares accessible to the analyst.
-- In an Excel table node configured with **Column headers**, **Stop body**
-  defaults to **After two blank rows**. Choose **Stop before marker** to exclude
-  the marker row or **Stop at marker** to import it. Enter the marker text and
-  select an `@header` under **Search in selected column**. The reader checks
-  whole cells in that column below the header through the worksheet's apparent
-  bottom. Excel Tables retain their authored bounds.
+- In an Excel table node, open **How to extract** to choose **Excel Table** or
+  **Column headers**. New reports start with Excel Table `Table1`; switch to
+  Column headers to select by worksheet headers. For that mode, open **Body
+  rules** to change the default **After two blank rows** rule. **Stop before
+  marker** excludes the marker row; **Stop at marker** imports it. Enter the
+  marker text and select an `@header` under **Search in selected column**. The
+  reader checks whole cells in that column below the header through the
+  worksheet's apparent bottom. Excel Tables retain their authored bounds and
+  do not use marker rules.
 - Add extraction, transformation, or rendering steps; connect an output port to
   an input port, or edit the dependency list in the settings panel. Connections
   control execution order; SQL and query bindings still name their input tables.
