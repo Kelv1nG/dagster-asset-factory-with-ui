@@ -226,6 +226,43 @@ test('Create report opens an independent starter without copying the selected dr
   } finally { app.close(); }
 });
 
+test('node labels describe actions while canvas tags classify unchanged asset names', async () => {
+  const app = await openApp();
+  try {
+    assert.equal(app.document.querySelector('[data-node="source:sales_pack"] .node-heading strong').textContent, 'sales_pack');
+    assert.equal(app.document.querySelector('[data-node="source:sales_pack"] .node-category').textContent, 'Sources');
+    assert.equal(app.document.querySelector('[data-node="raw"] .node-category').textContent, 'Processing');
+    assert.equal(app.document.querySelector('[data-node="summary"] .node-category').textContent, 'Processing');
+    assert.equal(app.document.querySelector('[data-node="report"] .node-category').textContent, 'Reports');
+    assert.equal(app.document.querySelector('[data-node="source:sales_pack"] [data-tag="network"]'), null);
+
+    await app.click('#add-step');
+    assert.deepEqual([...app.document.querySelectorAll('[data-add]')].map((button) => button.textContent), [
+      'Workbook source', 'Import workbook data', 'Transform with SQL', 'Build Excel report',
+    ]);
+    await app.click('[data-add="excel_table"]');
+    assert.match(app.byId('name-dialog').querySelector('h2').textContent, /Import workbook data/);
+    app.byId('new-name').value = 'incoming_rows';
+    app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => app.document.querySelector('[data-node="incoming_rows"]'));
+    assert.equal(app.document.querySelector('[data-node="incoming_rows"] .node-heading strong').textContent, 'incoming_rows');
+    assert.equal(app.document.querySelector('[data-node="incoming_rows"] .node-category').textContent, 'Processing');
+
+    await app.click('[aria-label="Configure sales_pack"]');
+    await editSetting(app, 'path', String.raw`\\server\share\source.xlsx`, 'input');
+    assert.equal(app.document.querySelector('[data-node="source:sales_pack"] [data-tag="network"]').textContent, 'Network');
+    const sourceButton = app.document.querySelector('[data-node="source:sales_pack"] .node-select');
+    const tagId = sourceButton.getAttribute('aria-describedby');
+    assert.ok(tagId);
+    assert.match(app.document.getElementById(tagId).textContent, /Sources.*Network/);
+    assert.equal(app.document.querySelector('[data-node="source:sales_pack"] .node-heading strong').textContent, 'sales_pack');
+    await editSetting(app, 'path', 'source.xlsx', 'input');
+    assert.equal(app.document.querySelector('[data-node="source:sales_pack"] [data-tag="network"]'), null);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
 test('a new report can switch its Excel Table starter to column headers and body rules', async () => {
   const app = await openApp();
   try {

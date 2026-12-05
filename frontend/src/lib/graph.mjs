@@ -1,9 +1,17 @@
 export const TYPES = {
-  source: { label: 'Workbook', category: 'Source', color: 'blue', symbol: 'file' },
-  excel_table: { label: 'Excel table', category: 'Extract', color: 'teal', symbol: 'table' },
-  dbt_table: { label: 'SQL model', category: 'Transform', color: 'purple', symbol: 'code' },
-  excel_report: { label: 'Excel report', category: 'Publish', color: 'orange', symbol: 'report' },
+  source: { label: 'Workbook source', category: 'Sources', color: 'blue', symbol: 'file' },
+  excel_table: { label: 'Import workbook data', category: 'Processing', color: 'teal', symbol: 'table' },
+  dbt_table: { label: 'Transform with SQL', category: 'Processing', color: 'purple', symbol: 'code' },
+  excel_report: { label: 'Build Excel report', category: 'Reports', color: 'orange', symbol: 'report' },
 };
+
+export function isNetworkSource(node) {
+  if (node.type !== 'source' || typeof node.settings?.path !== 'string') return false;
+  const path = node.settings.path.replaceAll('\\', '/');
+  if (/^\/\/\?\/UNC\//i.test(path)) return /^\/\/\?\/UNC\/[^/]+\/[^/]+/i.test(path);
+  if (path.startsWith('//?/') || path.startsWith('//./')) return false;
+  return /^\/\/[^/]+\/[^/]+/.test(path);
+}
 
 export function nodesFor(config) {
   return [

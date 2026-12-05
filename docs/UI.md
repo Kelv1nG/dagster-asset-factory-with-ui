@@ -57,16 +57,17 @@ an automatically assigned loopback port and expose their build ID for support.
 ## Create a report
 
 Click **Create report** in the sidebar, enter a unique name, and choose Local or
-Shared. The report opens with **Workbook → Excel table → Excel report** connected.
+Shared. The report opens with **Workbook source → Import workbook data → Build
+Excel report** connected.
 Set the workbook path, worksheet and Excel table name, then set the report's
 template path and bindings. You supply the workbook and template; the starter
 does not include sample files. Paths can be absolute, or relative to the report
 folder shown in the header.
 
-For a Workbook node, **Saved copy filename** controls the workbook copied into
-the period's `sources` output folder. New nodes keep the original filename by
-default; choose **Use custom filename** to give the copy a different `.xlsx`
-name. The asset name stays the same. Existing reports that have no filename
+For a Workbook source node, **Saved copy filename** controls the workbook
+copied into the period's `sources` output folder. New nodes keep the original
+filename by default; choose **Use custom filename** to give the copy a
+different `.xlsx` name. The asset name stays the same. Existing reports that have no filename
 setting continue using `<asset name>.xlsx` until you change the option. The
 node shows **Getting file…** while the copy runs. If you change a source's
 saved filename, fetch it again before running only a downstream table asset.
@@ -131,7 +132,7 @@ generated folders. Existing unregistered workbooks are protected from overwrite.
 The stages are `sources` (fetched copies), `inputs` (extracted inspection files),
 `processed` (transformed inspection files), and `reports` (rendered Excel files).
 Report output filenames remain configured on report nodes; source copy names
-follow each Workbook node's saved filename option. Assets shows the latest
+follow each Workbook source node's saved filename option. Assets shows the latest
 published file for each output, even if a layout change left files in several
 roots. A selected historical run shows its own registered files. Missing files
 are marked unavailable; download identifiers cannot browse arbitrary folders.
@@ -167,12 +168,13 @@ must contain all required months; folder naming does not aggregate data.
 ## Prototype workflow
 
 - Choose a report and month (the example has October and November 2026 data).
-- Select a node to edit its settings. SQL steps include a model editor. Workbook
-  paths may point to local files or mounted shares accessible to the analyst.
-- In an Excel table node, open **How to extract** to choose **Excel Table** or
-  **Column headers**. New reports start with Excel Table `Table1`; switch to
-  Column headers to select by worksheet headers. For that mode, open **Body
-  rules** to change the default **After two blank rows** rule. **Stop before
+- Select a node to edit its settings. **Transform with SQL** nodes include a
+  model editor. Workbook paths may point to local files or mounted shares
+  accessible to the analyst.
+- In an **Import workbook data** node, open **How to extract** to choose
+  **Excel Table** or **Column headers**. New reports start with Excel Table
+  `Table1`; switch to Column headers to select by worksheet headers. For that
+  mode, open **Body rules** to change the default **After two blank rows** rule. **Stop before
   marker** excludes the marker row; **Stop at marker** imports it. Enter the
   marker text and select an `@header` under **Search in selected column**. The
   reader checks whole cells in that column below the header through the
@@ -185,7 +187,7 @@ must contain all required months; folder naming does not aggregate data.
   Source links and step dependencies follow the new name. Its workbook filename,
   destination table, SQL model name, and report output filename stay as configured.
   Existing run history keeps the old asset name; run the renamed asset to publish
-  a result under its new identity. Older Workbook nodes retain their previous
+  a result under its new identity. Existing Workbook source nodes retain their previous
   saved-copy filename when renamed.
 - Save validates with the existing ReportComponent before replacing configuration.
   Invalid dependencies and cycles leave the saved report intact. Node positions

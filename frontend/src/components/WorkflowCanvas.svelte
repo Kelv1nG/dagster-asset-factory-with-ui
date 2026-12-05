@@ -1,6 +1,6 @@
 <script>
   import Icon from './Icon.svelte';
-  import { TYPES, nodesFor, edgesFor, layoutFor } from '../lib/graph.mjs';
+  import { TYPES, isNetworkSource, nodesFor, edgesFor, layoutFor } from '../lib/graph.mjs';
   import { title } from '../lib/api.js';
 
   let { config, layout, selected, statuses, busy, onselect, onmove, onconnect, ondisconnect, onadd, onarrange } = $props();
@@ -152,11 +152,18 @@
           <button
             class="node-select"
             aria-label={`Configure ${node.name}`}
+            aria-describedby={`node-tags-${node.id}`}
             onpointerdown={(event) => startDrag(event, node)}
             onclick={() => onselect(node.id)}
           >
             <span class="type-icon {type.color}"><Icon name={type.symbol} size={16} /></span>
-            <span class="node-heading"><span class="node-category">{type.category}</span><strong>{node.name}</strong></span>
+            <span class="node-heading">
+              <span class="node-tags" id={`node-tags-${node.id}`}>
+                <span class="node-category">{type.category}</span>
+                {#if isNetworkSource(node)}<span class="node-category network" data-tag="network">Network</span>{/if}
+              </span>
+              <strong>{node.name}</strong>
+            </span>
           </button>
           <div class="node-subtitle">
             <span title={subtitle(node)}>{subtitle(node)}</span>
@@ -189,7 +196,7 @@
   </div>
 
   <footer>
-    <span class="legend"><i class="blue"></i>Source<i class="teal"></i>Extract<i class="purple"></i>Transform<i class="orange"></i>Publish</span>
+    <span class="legend"><i class="blue"></i>Source<i class="teal"></i>Import<i class="purple"></i>SQL<i class="orange"></i>Report</span>
     <span>Drag nodes to arrange · connect the ports</span>
   </footer>
 </section>
@@ -357,12 +364,26 @@
     min-width: 0;
   }
 
+  .node-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
   .node-category {
-    display: block;
-    font-size: 10px;
-    letter-spacing: 1px;
+    display: inline-block;
+    padding: 2px 5px;
+    border-radius: 4px;
+    background: var(--surface-raised);
+    font-size: 9px;
+    letter-spacing: .5px;
     text-transform: uppercase;
     color: var(--muted);
+  }
+
+  .node-category.network {
+    background: var(--blue-soft);
+    color: var(--blue-text);
   }
 
   .node-heading strong {

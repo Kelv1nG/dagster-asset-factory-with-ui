@@ -10,6 +10,23 @@ const sample = () => ({ sources: { workbook: { path: 'source.xlsx' } }, steps: {
   summary: { type: 'dbt_table', depends_on: ['raw'] },
   report: { type: 'excel_report', depends_on: ['summary'] },
 } });
+
+test('workflow node types keep distinct actions under shared processing categories', () => {
+  assert.deepEqual(Object.fromEntries(Object.entries(graph.TYPES).map(([key, value]) => [key, [value.label, value.category]])), {
+    source: ['Workbook source', 'Sources'],
+    excel_table: ['Import workbook data', 'Processing'],
+    dbt_table: ['Transform with SQL', 'Processing'],
+    excel_report: ['Build Excel report', 'Reports'],
+  });
+  assert.equal(graph.isNetworkSource({ type: 'source', settings: { path: String.raw`\\server\share\book.xlsx` } }), true);
+  assert.equal(graph.isNetworkSource({ type: 'source', settings: { path: '//server/share/book.xlsx' } }), true);
+  assert.equal(graph.isNetworkSource({ type: 'source', settings: { path: String.raw`\\?\UNC\server\share\book.xlsx` } }), true);
+  assert.equal(graph.isNetworkSource({ type: 'source', settings: { path: String.raw`\\?\C:\book.xlsx` } }), false);
+  assert.equal(graph.isNetworkSource({ type: 'source', settings: { path: String.raw`\\.\C:\book.xlsx` } }), false);
+  assert.equal(graph.isNetworkSource({ type: 'source', settings: { path: 'Z:\\book.xlsx' } }), false);
+  assert.equal(graph.isNetworkSource({ type: 'source', settings: { path: 'source.xlsx' } }), false);
+  assert.equal(graph.isNetworkSource({ type: 'excel_table', settings: { source_path: String.raw`\\server\share\book.xlsx` } }), false);
+});
 test('connections support branches and joins and prevent cycles without changing the graph', () => {
   const config = sample();
   connect(config, 'products', 'summary');

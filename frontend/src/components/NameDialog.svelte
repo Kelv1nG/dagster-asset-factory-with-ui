@@ -36,8 +36,8 @@
 <dialog bind:this={dialog} id="name-dialog" oncancel={(event) => { event.preventDefault(); oncancel(); }}>
   <form id="name-form" onsubmit={submit}>
     <span class="dialog-icon"><Icon name="plus" size={22} /></span>
-    <h2>{creating ? 'Create report' : duplicate ? 'Save a report copy' : renaming ? `Rename ${TYPES[request.type].label.toLowerCase()}` : `Add ${TYPES[request.type].label.toLowerCase()}`}</h2>
-    <p>{creating ? 'Start with Workbook → Excel table → Excel report. Configure the nodes with your own workbook and template before running.' : duplicate ? 'Create an independent copy with its own outputs.' : renaming ? 'Change this asset’s name. Its connections stay linked; past runs keep the old name.' : 'Choose a unique name for this node.'}</p>
+    <h2>{creating ? 'Create report' : duplicate ? 'Save a report copy' : renaming ? `Rename asset: ${TYPES[request.type].label}` : `Add node: ${TYPES[request.type].label}`}</h2>
+    <p>{creating ? 'Start with Workbook source → Import workbook data → Build Excel report. Configure the nodes with your own workbook and template before running.' : duplicate ? 'Create an independent copy with its own outputs.' : renaming ? 'Change this asset’s name. Its connections stay linked; past runs keep the old name.' : 'Choose a unique name for this node.'}</p>
     <label class="field">Name
       <input
         id="new-name"
