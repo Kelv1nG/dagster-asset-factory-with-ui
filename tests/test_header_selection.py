@@ -87,6 +87,74 @@ def selected_step(source, **overrides):
 
 
 class HeaderSelectionTest(unittest.TestCase):
+    def test_blank_row_count_changes_header_body_boundary(self):
+        with tempfile.TemporaryDirectory() as root:
+            source = Path(root) / "blank_rows.xlsx"
+            workbook = Workbook()
+            sheet = workbook.active
+            sheet.title = "Data"
+            for cell, value in {
+                "A1": "id",
+                "B1": "amount",
+                "A2": "first",
+                "B2": 1,
+                "A4": "second",
+                "B4": 2,
+                "A6": "third",
+                "B6": 3,
+            }.items():
+                sheet[cell] = value
+            workbook.save(source)
+            workbook.close()
+
+            target = workspace(root)
+            for count, expected in (
+                (1, [("first", 1)]),
+                (
+                    2,
+                    [
+                        ("first", 1),
+                        (None, None),
+                        ("second", 2),
+                        (None, None),
+                        ("third", 3),
+                    ],
+                ),
+            ):
+                with self.subTest(blank_rows=count):
+                    name = f"rows_{count}"
+                    step = selected_step(
+                        source,
+                        columns=["id", "amount"],
+                        column_types={},
+                        target_table=f"inputs.{name}",
+                        blank_rows=count,
+                    )
+                    self.assertEqual(step.run(target, name)["row_count"], len(expected))
+                    with duckdb.connect(
+                        str(target.database_path), read_only=True
+                    ) as connection:
+                        self.assertEqual(
+                            connection.execute(
+                                f"SELECT * FROM inputs.{name}"
+                            ).fetchall(),
+                            expected,
+                        )
+
+    def test_blank_row_count_requires_positive_integer_and_header_default_mode(self):
+        for count in (0, -1, 1.5, "not-a-number"):
+            with self.subTest(blank_rows=count), self.assertRaises(ValueError):
+                selected_step("unused.xlsx", blank_rows=count)
+        for overrides in (
+            {"columns": None, "table_name": "Orders", "blank_rows": 3},
+            {"stop_before": "END", "marker_header": "order_id", "blank_rows": 3},
+        ):
+            with (
+                self.subTest(overrides=overrides),
+                self.assertRaisesRegex(ValueError, "blank_rows.*(columns|marker)"),
+            ):
+                selected_step("unused.xlsx", **overrides)
+
     def test_marker_settings_validate_before_ingestion(self):
         fields = {
             "source_path": "unused.xlsx",
@@ -568,6 +636,30 @@ class HeaderSelectionTest(unittest.TestCase):
                         ("O1", "ignore", Decimal("12.50"), "East"),
                         ("O2", "ignore", Decimal("20.00"), "West"),
                     ],
+                )
+
+    def test_explicit_blank_row_boundary_rejects_native_table_discovery(self):
+        with tempfile.TemporaryDirectory() as root:
+            source = Path(root) / "native.xlsx"
+            scattered_source(source, native=True)
+            target = workspace(root)
+            selected_step(source).run(target, "orders")
+            preview = target.inputs_dir / "orders.xlsx"
+            previous_export = preview.read_bytes()
+
+            with self.assertRaisesRegex(
+                RuntimeError, "(?i)blank-row boundary.*native Excel Table"
+            ):
+                selected_step(source, blank_rows=1).run(target, "orders")
+            self.assertEqual(preview.read_bytes(), previous_export)
+            with duckdb.connect(
+                str(target.database_path), read_only=True
+            ) as connection:
+                self.assertEqual(
+                    connection.execute(
+                        "SELECT order_id FROM inputs.orders ORDER BY order_id"
+                    ).fetchall(),
+                    [("O1",), ("O2",)],
                 )
 
     def test_marker_boundary_rejects_native_discovery_before_replacing_outputs(self):

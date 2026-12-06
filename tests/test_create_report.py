@@ -54,7 +54,7 @@ class CreateReportTest(unittest.TestCase):
                 "type": "excel_table",
                 "source": "workbook",
                 "sheet": "Sheet1",
-                "table_name": "Table1",
+                "columns": ["Column1"],
                 "target_table": "inputs.data",
             },
         )

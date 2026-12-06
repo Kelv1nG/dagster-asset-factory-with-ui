@@ -118,7 +118,7 @@ export function createWorkbench() {
 
   function draft() {
     if (Object.keys(model.invalidValues).length) {
-      throw new Error('Correct the highlighted JSON settings before saving.');
+      throw new Error('Correct the highlighted settings before saving.');
     }
     if (!Object.keys(model.config.steps).length) {
       throw new Error('Add at least one processing step before saving.');
@@ -169,16 +169,29 @@ export function createWorkbench() {
             for (const markerKey of ['stop_at', 'stop_before', 'marker_header']) {
               if (inactive[markerKey] != null) settings[markerKey] = inactive[markerKey];
             }
+            if (settings.stop_at == null && settings.stop_before == null) {
+              if (inactive.blank_rows != null) settings.blank_rows = inactive.blank_rows;
+              if (inactive.blankRowsDraft !== undefined) {
+                model.invalidValues[`${node.id}:blank_rows`] = inactive.blankRowsDraft;
+              }
+            }
             if (inactive.columnsDraft !== undefined) {
               model.invalidValues[`${node.id}:columns`] = inactive.columnsDraft;
             }
           } else {
+            const activeBodyMode = stopBodyMode(settings);
             inactive.columns = settings.columns;
             inactive.columnsDraft = model.invalidValues[`${node.id}:columns`];
             for (const markerKey of ['stop_at', 'stop_before', 'marker_header']) {
               inactive[markerKey] = settings[markerKey];
               delete settings[markerKey];
             }
+            if (settings.blank_rows != null) inactive.blank_rows = settings.blank_rows;
+            if (activeBodyMode === 'default') {
+              inactive.blankRowsDraft = model.invalidValues[`${node.id}:blank_rows`];
+            }
+            delete settings.blank_rows;
+            delete model.invalidValues[`${node.id}:blank_rows`];
             delete settings.columns;
             settings.table_name = inactive.table_name ?? '';
           }
@@ -187,11 +200,26 @@ export function createWorkbench() {
         if (value === 'table_name') delete model.invalidValues[`${node.id}:columns`];
         delete model.invalidValues[`${node.id}:table_name`];
       } else if (key === 'stop_body') {
-        const marker = node.settings[stopBodyMode(node.settings)] ?? '';
-        delete node.settings.stop_before;
-        delete node.settings.stop_at;
-        if (value === 'default') delete node.settings.marker_header;
-        else node.settings[value] = marker;
+        const settings = node.settings;
+        const previousMode = stopBodyMode(settings);
+        const inactive = extractionDrafts.get(settings) || {};
+        const marker = settings[previousMode] ?? '';
+        if (previousMode === 'default' && value !== 'default') {
+          if (settings.blank_rows != null) inactive.blank_rows = settings.blank_rows;
+          inactive.blankRowsDraft = model.invalidValues[`${node.id}:blank_rows`];
+          delete settings.blank_rows;
+          delete model.invalidValues[`${node.id}:blank_rows`];
+        }
+        delete settings.stop_before;
+        delete settings.stop_at;
+        if (value === 'default') {
+          delete settings.marker_header;
+          if (inactive.blank_rows != null) settings.blank_rows = inactive.blank_rows;
+          if (inactive.blankRowsDraft !== undefined) {
+            model.invalidValues[`${node.id}:blank_rows`] = inactive.blankRowsDraft;
+          }
+        } else settings[value] = marker;
+        extractionDrafts.set(settings, inactive);
       } else if ((key === 'source' || key === 'marker_header') && !value) {
         delete node.settings[key];
       } else {
@@ -443,7 +471,7 @@ export function createWorkbench() {
         await loadReport(name, location);
         if (action === 'create') {
           model.view = 'workflow';
-          notify('Starter workflow created. Set your workbook path, worksheet and table name, then the template and bindings before running.', 'info');
+          notify('Starter workflow created. Set your workbook path, worksheet and column headers, then the template and bindings before running.', 'info');
           toast('Report created. Configure its starter nodes to get started.');
         } else {
           toast('Created an independent report copy.');

@@ -140,7 +140,8 @@ existing template API. The built-in `partition` and SQL `$partition_start` /
 - `excel_table` selects a table by its `columns` headers or native `table_name`,
   applies optional column type overrides, and publishes an inspection export.
   Header-discovered blocks end after two blank rows across the selected columns
-  by default. Set `stop_before` to exclude a marker row or `stop_at` to include
+  by default; set `blank_rows` to a positive integer to change the count. Set
+  `stop_before` to exclude a marker row or `stop_at` to include
   it. Either option requires `marker_header` to name one of the selected columns.
   Native Excel Tables keep their authored bounds. See [ingestion](INGESTION.md).
 - `dbt_table`: one selected dbt model and its inspection export. `project_dir`

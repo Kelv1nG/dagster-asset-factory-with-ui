@@ -7,6 +7,7 @@ export const FIELD_LABELS = {
   table_name: 'Excel table name',
   extraction_mode: 'How to extract',
   stop_body: 'Stop body',
+  blank_rows: 'Consecutive blank rows',
   stop_before: 'Stop before marker text',
   stop_at: 'Stop at marker text',
   marker_header: 'Search in selected column',
@@ -33,6 +34,13 @@ export function excelSelectionMode(settings) {
 }
 
 export function parseSetting(key, text) {
+  if (key === 'blank_rows') {
+    const count = Number(text);
+    if (!String(text).trim() || !Number.isSafeInteger(count) || count < 1) {
+      throw new Error('Enter a whole number of at least 1.');
+    }
+    return count;
+  }
   if (!JSON_FIELDS.has(key)) return text;
   const value = JSON.parse(text);
   if (key === 'columns') {

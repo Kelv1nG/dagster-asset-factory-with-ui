@@ -7,6 +7,14 @@
   let { node, config, sql, invalidValues, busy, onfield, onsql, ondependency, onrename, onremove, onrun } = $props();
   const type = $derived(node ? TYPES[node.type] : null);
   const upstream = $derived(node ? Object.keys(config.steps).filter((name) => name !== node.id) : []);
+  const bodyGroupOpen = new WeakMap();
+
+  function bodyDisclosure(element, settings) {
+    element.open = bodyGroupOpen.get(settings) ?? stopBodyMode(settings) !== 'default';
+    const remember = () => bodyGroupOpen.set(settings, element.open);
+    element.addEventListener('toggle', remember);
+    return { destroy: () => element.removeEventListener('toggle', remember) };
+  }
 
   function changeDependency(event, name) {
     const checked = event.currentTarget.checked;
@@ -56,8 +64,12 @@
               </div>
             </details>
             {#if selectionMode === 'columns'}
-              <details class="settings-group" data-group="body" open={stopMode !== 'default'}>
-                <summary><span class="summary-line"><span>Body rules</span><small>{stopMode === 'default' ? 'After two blank rows' : stopMode === 'stop_before' ? 'Stop before marker' : 'Stop at marker'}</small></span></summary>
+              <details
+                class="settings-group"
+                data-group="body"
+                use:bodyDisclosure={node.settings}
+              >
+                <summary><span class="summary-line"><span>Body rules</span><small>{stopMode === 'default' ? 'After blank rows' : stopMode === 'stop_before' ? 'Stop before marker' : 'Stop at marker'}</small></span></summary>
                 <div class="settings-group-content">
                   <label class="field">
                     <span>{FIELD_LABELS.stop_body}</span>
@@ -67,12 +79,28 @@
                       value={stopMode}
                       onchange={(event) => onfield(node, 'stop_body', event.currentTarget.value)}
                     >
-                      <option value="default">After two blank rows</option>
+                      <option value="default">After blank rows</option>
                       <option value="stop_before">Stop before marker</option>
                       <option value="stop_at">Stop at marker</option>
                     </select>
                   </label>
-                  {#if stopMode !== 'default'}
+                  {#if stopMode === 'default'}
+                    <label class="field">
+                      <span>{FIELD_LABELS.blank_rows}</span>
+                      <input
+                        type="number"
+                        data-field="blank_rows"
+                        min="1"
+                        step="1"
+                        required
+                        disabled={busy}
+                        value={invalidValues[`${node.id}:blank_rows`] ?? node.settings.blank_rows ?? 2}
+                        aria-invalid={Object.hasOwn(invalidValues, `${node.id}:blank_rows`)}
+                        oninput={(event) => onfield(node, 'blank_rows', event.currentTarget.value)}
+                      />
+                      <small>Stop after this many consecutive rows are blank across the selected columns.</small>
+                    </label>
+                  {:else}
                     {@const markerHeader = node.settings.marker_header || ''}
                     {@const availableColumns = Array.isArray(field.value)
                       ? field.value.filter((column) => typeof column === 'string' && column.trim()) : []}

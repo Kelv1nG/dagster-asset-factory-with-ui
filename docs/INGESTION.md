@@ -76,9 +76,13 @@ overrides use those same names even when the source spelling differs. Source-cel
 coordinates remain available for conversion errors.
 
 For header-discovered blocks, two consecutive rows blank across the selected
-columns end the data body by default. Trailing blank rows are excluded. This
-separates the sample's vertically scattered blocks. Missing or ambiguous
-matches fail before destination replacement. An empty `columns` list is invalid.
+columns end the data body by default. Set `blank_rows` to a positive integer
+to change that count. For example, `blank_rows: 3` waits for three consecutive
+blank rows across the selected columns. An explicit count requires a discovered
+header block; it fails if selection resolves to a native Excel Table. Trailing
+blank rows are excluded. This separates the sample's vertically scattered
+blocks. Missing or ambiguous matches fail before destination replacement. An
+empty `columns` list is invalid.
 
 To use a native Excel Table instead, omit `columns` and set
 `table_name: SalesTransactions`. Its authored table bounds and full source column
@@ -108,7 +112,8 @@ keeps internal blank rows. `stop_at` keeps every row through the marker. In
 `stop_at` mode the marker text is part of the output and can fail a strict type
 override on its column. Native Excel Tables always use their authored bounds.
 Marker settings require a header-discovered block and fail for both `table_name`
-selection and header selection that resolves to a native Excel Table.
+selection and header selection that resolves to a native Excel Table. Configure
+either `blank_rows` or a marker rule, not both.
 
 ### Reporting-period dates in column headers
 

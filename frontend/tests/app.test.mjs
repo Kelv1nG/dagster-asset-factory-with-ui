@@ -137,7 +137,7 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
           report_id: created.report_id, storage_path: null,
           sources: { workbook: { path: 'source.xlsx' } },
           steps: {
-            raw: { type: 'excel_table', source: 'workbook', sheet: 'Sheet1', table_name: 'Table1', target_table: 'inputs.data' },
+            raw: { type: 'excel_table', source: 'workbook', sheet: 'Sheet1', columns: ['Column1'], target_table: 'inputs.data' },
             report: { type: 'excel_report', depends_on: ['raw'], template_path: 'template.xlsx', output_filename: `${created.report_id}.xlsx`, table_bindings: {}, scalar_bindings: {} },
           },
         },
@@ -218,8 +218,8 @@ test('Create report opens an independent starter without copying the selected dr
     assert.equal(app.byId('draft-state').textContent, 'All changes saved');
     assert.ok(app.document.querySelector('[data-report="new_report"].active'));
     assert.match(app.byId('notice').textContent, /workbook.*template/i);
-    assert.ok(app.document.querySelector('[data-field="table_name"]'));
-    assert.equal(app.document.querySelector('[data-field="stop_body"]'), null);
+    assert.ok(app.document.querySelector('[data-field="columns"]'));
+    assert.equal(app.document.querySelector('[data-field="stop_body"]').value, 'default');
     assert.deepEqual(app.report.sql, {});
     assert.equal(app.reports.get('local/monthly_sales').sql.summary, 'select * from inputs.sales');
     assert.deepEqual(app.errors, []);
@@ -263,7 +263,7 @@ test('node labels describe actions while canvas tags classify unchanged asset na
   } finally { app.close(); }
 });
 
-test('a new report can switch its Excel Table starter to column headers and body rules', async () => {
+test('a new report starts with column headers and can switch to an Excel Table and back', async () => {
   const app = await openApp();
   try {
     await app.click('#create-report');
@@ -274,13 +274,11 @@ test('a new report can switch its Excel Table starter to column headers and body
 
     const mode = app.document.querySelector('[data-field="extraction_mode"]');
     assert.ok(mode, 'The starter must offer an extraction method choice');
-    assert.equal(mode.value, 'table_name');
-    assert.equal(app.document.querySelector('[data-field="table_name"]').value, 'Table1');
-    assert.equal(app.document.querySelector('[data-group="body"]'), null);
+    assert.equal(mode.value, 'columns');
+    assert.deepEqual(JSON.parse(app.document.querySelector('[data-field="columns"]').value), ['Column1']);
+    assert.ok(app.document.querySelector('[data-group="body"]'));
 
     mode.focus();
-    assert.equal(app.document.activeElement, mode);
-    await editSetting(app, 'extraction_mode', 'columns');
     assert.equal(app.document.activeElement, mode);
     assert.equal(app.document.querySelector('[data-field="table_name"]'), null);
     assert.ok(app.document.querySelector('[data-field="columns"]'));
@@ -296,11 +294,12 @@ test('a new report can switch its Excel Table starter to column headers and body
     });
 
     await editSetting(app, 'extraction_mode', 'table_name');
-    assert.equal(app.document.querySelector('[data-field="table_name"]').value, 'Table1');
+    assert.equal(app.document.activeElement, mode);
+    await editSetting(app, 'table_name', 'SalesTable', 'input');
     assert.equal(app.document.querySelector('[data-group="body"]'), null);
     await app.click('#save');
     assert.deepEqual(app.report.configuration.steps.raw, {
-      type: 'excel_table', source: 'workbook', sheet: 'Sheet1', table_name: 'Table1', target_table: 'inputs.data',
+      type: 'excel_table', source: 'workbook', sheet: 'Sheet1', table_name: 'SalesTable', target_table: 'inputs.data',
     });
     await editSetting(app, 'extraction_mode', 'columns');
     assert.deepEqual(JSON.parse(app.document.querySelector('[data-field="columns"]').value), ['region', 'sales']);
@@ -332,7 +331,7 @@ test('switching from invalid column JSON to a native table clears the inactive d
     assert.equal(restored.getAttribute('aria-invalid'), 'true');
     await app.click('#save');
     assert.equal(app.calls.filter(({ options }) => options.method === 'PUT').length, 1);
-    assert.match(app.byId('notice').textContent, /highlighted JSON/);
+    assert.match(app.byId('notice').textContent, /highlighted settings/);
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });
@@ -636,7 +635,7 @@ test('rename rejects duplicates, allows no-op, and keeps invalid field drafts at
     assert.equal(restored.value, 'invalid json');
     assert.equal(restored.getAttribute('aria-invalid'), 'true');
     await app.click('#save');
-    assert.match(app.byId('notice').textContent, /highlighted JSON/);
+    assert.match(app.byId('notice').textContent, /highlighted settings/);
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });
@@ -653,7 +652,7 @@ test('invalid JSON drafts survive node changes and prevent saving until correcte
     assert.equal(restored.value, 'invalid json');
     assert.equal(restored.getAttribute('aria-invalid'), 'true');
     await app.click('#save');
-    assert.match(app.byId('notice').textContent, /highlighted JSON/);
+    assert.match(app.byId('notice').textContent, /highlighted settings/);
     assert.ok(!app.calls.some((call) => call.options.method === 'PUT'));
     restored.value = '["region"]';
     restored.dispatchEvent(new app.window.Event('change', { bubbles: true }));
@@ -672,6 +671,22 @@ async function editSetting(app, key, value, eventType = 'change') {
   await tick();
 }
 
+test('Body rules stays expanded through routine polling before a marker is selected', async () => {
+  const app = await openApp();
+  try {
+    const body = app.document.querySelector('[data-group="body"]');
+    assert.equal(body.open, false);
+    await app.click('[data-group="body"] summary');
+    assert.equal(body.open, true);
+    await app.poll();
+    assert.equal(body.open, true);
+    await app.click('[data-group="body"] summary');
+    await app.poll();
+    assert.equal(body.open, false);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
 test('Excel extraction and body controls occupy separate disclosures', async () => {
   const app = await openApp();
   try {
@@ -682,7 +697,7 @@ test('Excel extraction and body controls occupy separate disclosures', async () 
     assert.equal(extraction.open, true);
     assert.equal(body.open, false);
     assert.match(extraction.querySelector('summary').textContent, /How to extract.*Column headers/);
-    assert.match(body.querySelector('summary').textContent, /Body rules.*After two blank rows/);
+    assert.match(body.querySelector('summary').textContent, /Body rules.*After blank rows/);
     assert.ok(extraction.querySelector('[data-field="columns"]'));
     assert.ok(body.querySelector('[data-field="stop_body"]'));
     for (const key of ['source', 'sheet', 'target_table', 'column_types']) {
@@ -693,6 +708,8 @@ test('Excel extraction and body controls occupy separate disclosures', async () 
 
     await app.click('[data-group="body"] summary');
     assert.equal(body.open, true);
+    await app.poll();
+    assert.equal(body.open, true, 'Routine polling must not collapse an opened body rules section');
     await editSetting(app, 'stop_body', 'stop_before');
     await editSetting(app, 'stop_before', 'END', 'input');
     await editSetting(app, 'marker_header', 'region');
@@ -701,6 +718,41 @@ test('Excel extraction and body controls occupy separate disclosures', async () 
     assert.equal(app.document.querySelector('[data-group="body"]').open, false);
     await app.click('[aria-label="Configure raw"]');
     assert.equal(app.document.querySelector('[data-group="body"]').open, true);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('blank row count is editable, validated, and saved for column header extraction', async () => {
+  const app = await openApp();
+  try {
+    await app.click('[data-group="body"] summary');
+    const mode = app.document.querySelector('[data-field="stop_body"]');
+    assert.equal(mode.value, 'default');
+    assert.match(mode.selectedOptions[0].textContent, /After blank rows/);
+    const count = app.document.querySelector('[data-field="blank_rows"]');
+    assert.equal(count.type, 'number');
+    assert.equal(count.value, '2');
+    await editSetting(app, 'blank_rows', '0', 'input');
+    await app.click('#save');
+    assert.match(app.byId('notice').textContent, /highlighted settings/);
+    assert.equal(app.calls.filter(({ options }) => options.method === 'PUT').length, 0);
+
+    await editSetting(app, 'blank_rows', '3', 'input');
+    await app.click('#save');
+    assert.equal(app.report.configuration.steps.raw.blank_rows, 3);
+    await app.click('[data-report="monthly_sales"]');
+    assert.equal(app.document.querySelector('[data-field="blank_rows"]').value, '3');
+
+    await editSetting(app, 'stop_body', 'stop_before');
+    await editSetting(app, 'stop_before', 'END', 'input');
+    await editSetting(app, 'marker_header', 'region');
+    await app.click('#save');
+    assert.equal(app.report.configuration.steps.raw.blank_rows, undefined);
+    await editSetting(app, 'stop_body', 'default');
+    assert.equal(app.document.querySelector('[data-field="blank_rows"]').value, '3');
+    await app.click('#save');
+    assert.equal(app.report.configuration.steps.raw.blank_rows, 3);
+    assert.equal(app.report.configuration.steps.raw.stop_before, undefined);
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });
@@ -769,7 +821,7 @@ test('Excel body stop validation keeps JSON drafts and requires a current header
     assert.equal(app.document.querySelector('[data-field="columns"]').value, 'invalid json');
     assert.equal(app.document.querySelector('[data-field="columns"]').getAttribute('aria-invalid'), 'true');
     await app.click('#save');
-    assert.match(app.byId('notice').textContent, /highlighted JSON/);
+    assert.match(app.byId('notice').textContent, /highlighted settings/);
     assert.equal(puts().length, 0);
 
     await editSetting(app, 'columns', JSON.stringify(['sales', periodHeader]));

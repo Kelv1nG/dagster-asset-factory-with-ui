@@ -59,8 +59,9 @@ an automatically assigned loopback port and expose their build ID for support.
 Click **Create report** in the sidebar, enter a unique name, and choose Local or
 Shared. The report opens with **Workbook source → Import workbook data → Build
 Excel report** connected.
-Set the workbook path, worksheet and Excel table name, then set the report's
-template path and bindings. You supply the workbook and template; the starter
+Set the workbook path, worksheet and column headers, then set the report's
+template path and bindings. Replace the starter's `Column1` header with a name
+from your workbook. You supply the workbook and template; the starter
 does not include sample files. Paths can be absolute, or relative to the report
 folder shown in the header.
 
@@ -172,10 +173,10 @@ must contain all required months; folder naming does not aggregate data.
   model editor. Workbook paths may point to local files or mounted shares
   accessible to the analyst.
 - In an **Import workbook data** node, open **How to extract** to choose
-  **Excel Table** or **Column headers**. New reports start with Excel Table
-  `Table1`; switch to Column headers to select by worksheet headers. For that
-  mode, open **Body rules** to change the default **After two blank rows** rule. **Stop before
-  marker** excludes the marker row; **Stop at marker** imports it. Enter the
+  **Excel Table** or **Column headers**. New reports start with Column headers.
+  In that mode, open **Body rules** to set **After blank rows** and its count
+  (two by default). **Stop before marker** excludes the marker row;
+  **Stop at marker** imports it. Enter the
   marker text and select an `@header` under **Search in selected column**. The
   reader checks whole cells in that column below the header through the
   worksheet's apparent bottom. Excel Tables retain their authored bounds and

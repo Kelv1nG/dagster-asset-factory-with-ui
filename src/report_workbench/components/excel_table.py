@@ -49,6 +49,8 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
         stop_at: Literal text marker whose row is included in the body.
         stop_before: Literal text marker whose row is excluded from the body.
         marker_header: Selected header whose physical column is searched for the marker.
+        blank_rows: Consecutive blank selected rows ending a header-discovered body.
+            Defaults to the reader's two-row boundary; exclusive with markers.
         column_types: Optional DuckDB-style type overrides; other columns are inferred.
         target_table: Destination in schema.table form, such as inputs.sales.
     """
@@ -69,6 +71,7 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
     ] = None
     stop_at: Annotated[str | None, dg.Resolver.passthrough()] = None
     stop_before: Annotated[str | None, dg.Resolver.passthrough()] = None
+    blank_rows: Annotated[int, Field(strict=True, ge=1)] | None = None
     marker_header: Annotated[
         str | None,
         dg.Resolver(resolve_header_reference_template, inject_before_resolve=False),
@@ -95,6 +98,11 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
     @model_validator(mode="after")
     def validate_marker_boundary(self) -> Self:
         """Require a single marker mode and an unambiguous selected header."""
+        if self.blank_rows is not None:
+            if self.table_name is not None:
+                raise ValueError("blank_rows requires columns, not table_name")
+            if self.stop_at is not None or self.stop_before is not None:
+                raise ValueError("blank_rows cannot be combined with a marker boundary")
         if self.stop_at is not None and self.stop_before is not None:
             raise ValueError("Configure only one of stop_at or stop_before")
         if self.stop_at is None and self.stop_before is None:
@@ -196,8 +204,15 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
                     assert columns is not None  # Enforced by validate_selector.
                     if self.marker_header is None:
                         match = reader.find_tables(
-                            columns, sheet=self.sheet
+                            columns, sheet=self.sheet, max_blank_rows=self.blank_rows
                         ).require_one()
+                        if (
+                            self.blank_rows is not None
+                            and match.source is MatchSource.NATIVE_TABLE
+                        ):
+                            raise ValueError(
+                                f"Blank-row boundary cannot be applied to native Excel Table {match.name!r}"
+                            )
                     else:
                         marker_header = columns[self._marker_column_index()]
                         query = TableQuery(
