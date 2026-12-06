@@ -181,6 +181,15 @@ must contain all required months; folder naming does not aggregate data.
   reader checks whole cells in that column below the header through the
   worksheet's apparent bottom. Excel Tables retain their authored bounds and
   do not use marker rules.
+- In a **Transform with SQL** node, edit **Model SQL** directly. **Advanced
+  settings** contains the model name and dbt project folder for reports that
+  use custom names or projects. A new SQL node uses its asset name as the model
+  name and the report's `dbt/` folder by default. Saving the first SQL node
+  creates the default dbt project files alongside the report configuration.
+  Its starter SQL reads the first configured workbook import and runs after
+  that asset. Choose another asset name if it would reuse an existing model
+  name. Custom dbt folders need their own `dbt_project.yml` and `profiles.yml`.
+  SQL in an external project is edited in that project rather than in the panel.
 - Add extraction, transformation, or rendering steps; connect an output port to
   an input port, or edit the dependency list in the settings panel. Connections
   control execution order; SQL and query bindings still name their input tables.

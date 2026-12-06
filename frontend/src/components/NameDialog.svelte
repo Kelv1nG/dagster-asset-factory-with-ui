@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import Icon from './Icon.svelte';
   import { TYPES } from '../lib/graph.mjs';
-  let { request, reportId, existingNames, reportNames = [], sharedAvailable = false, onsubmit, oncancel } = $props();
+  let { request, reportId, existingNames, existingModelNames = [], reportNames = [], sharedAvailable = false, onsubmit, oncancel } = $props();
   let dialog;
   let name = $state('');
   let nameInput;
@@ -26,6 +26,12 @@
       : existingNames;
     if (names.some((existing) => existing.toLowerCase() === name.trim().toLowerCase())) {
       nameInput.setCustomValidity('Choose a name that is not already used.');
+      nameInput.reportValidity();
+      return;
+    }
+    if (request.action === 'add' && request.type === 'dbt_table'
+      && existingModelNames.some((existing) => existing.toLowerCase() === name.trim().toLowerCase())) {
+      nameInput.setCustomValidity('A SQL model already uses this name. Choose another asset name.');
       nameInput.reportValidity();
       return;
     }

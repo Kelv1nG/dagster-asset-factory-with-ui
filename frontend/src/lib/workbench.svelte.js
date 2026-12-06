@@ -259,6 +259,9 @@ export function createWorkbench() {
 
   function addNode(name, type) {
     const config = model.config;
+    const firstInput = type === 'dbt_table'
+      ? Object.entries(config.steps).find(([, step]) => step.type === 'excel_table' && step.target_table)
+      : null;
     if (type === 'source') {
       config.sources ||= {};
       config.sources[name] = { path: 'source.xlsx', filename_mode: 'original' };
@@ -269,14 +272,16 @@ export function createWorkbench() {
           source: Object.keys(config.sources || {})[0] || '',
           sheet: 'Sales', columns: [], target_table: `inputs.${name}`,
         },
-        dbt_table: { depends_on: [], dbt_model: name },
+        dbt_table: { depends_on: firstInput ? [firstInput[0]] : [], dbt_model: name },
         excel_report: {
           depends_on: [], template_path: 'template.xlsx', output_filename: `${name}.xlsx`,
           table_bindings: {}, scalar_bindings: {},
         },
       }[type];
       config.steps[name] = { type, ...settings };
-      if (type === 'dbt_table') model.sql[name] = 'select *\nfrom inputs.sales\n';
+      if (type === 'dbt_table') {
+        model.sql[name] = `select *\nfrom ${firstInput?.[1].target_table || 'inputs.data'}\n`;
+      }
       model.selected = name;
     }
     model.layout = {};

@@ -572,12 +572,125 @@ test('renaming a SQL asset preserves its position, SQL draft, and connected step
     assert.equal(app.document.querySelector('[data-node="regional_summary"]').style.cssText, position);
     assert.equal(app.byId('inspector').querySelector('header strong').textContent, 'regional_summary');
     assert.equal(app.byId('model-sql').value, 'select 42 as total');
+    assert.match(app.document.querySelector('[data-model-reference]').textContent, /SQL model.*summary/);
     await app.click('#save');
     await waitFor(() => app.report.configuration.steps.regional_summary);
     assert.equal(app.report.configuration.steps.summary, undefined);
     assert.equal(app.report.configuration.steps.regional_summary.dbt_model, 'summary');
     assert.deepEqual(app.report.configuration.steps.report.depends_on, ['regional_summary']);
     assert.equal(app.report.sql.regional_summary, 'select 42 as total');
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('SQL model and dbt project fields live in collapsed Advanced settings', async () => {
+  const app = await openApp();
+  try {
+    await app.click('[aria-label="Configure summary"]');
+    const advanced = app.document.querySelector('[data-group="sql-advanced"]');
+    assert.ok(advanced);
+    assert.equal(advanced.open, false);
+    assert.ok(app.byId('model-sql'));
+    assert.equal(advanced.contains(app.byId('model-sql')), false);
+    assert.equal(advanced.querySelector('[data-field="dbt_model"]').value, 'summary');
+    assert.equal(advanced.querySelector('[data-field="project_dir"]').value, 'dbt');
+    assert.equal(app.document.querySelector('[data-model-reference]'), null);
+    await app.poll();
+    assert.equal(advanced.open, false);
+    await app.click('[data-group="sql-advanced"] summary');
+    assert.equal(advanced.open, true);
+    await editSetting(app, 'dbt_model', 'alternate_summary', 'input');
+    await editSetting(app, 'project_dir', 'custom_dbt', 'input');
+    await app.click('#save');
+    assert.equal(app.report.configuration.steps.summary.dbt_model, 'alternate_summary');
+    assert.equal(app.report.configuration.steps.summary.project_dir, 'custom_dbt');
+    assert.match(app.document.querySelector('[data-model-reference]').textContent, /alternate_summary/);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('an external dbt project explains why its SQL editor is unavailable', async () => {
+  const app = await openApp();
+  try {
+    const report = app.reports.get('local/monthly_sales');
+    report.configuration.steps.summary.project_dir = '../external_dbt';
+    delete report.sql.summary;
+    await app.click('[data-report="monthly_sales"]');
+    await app.click('[aria-label="Configure summary"]');
+    const sql = app.byId('model-sql');
+    assert.equal(sql.disabled, true);
+    assert.match(sql.closest('label').textContent, /cannot be edited here.*dbt project/i);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('adding a SQL asset rejects an existing model name after its asset was renamed', async () => {
+  const app = await openApp();
+  try {
+    await app.click('[aria-label="Configure summary"]');
+    await app.click('#rename-node');
+    app.byId('new-name').value = 'regional_summary';
+    app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => app.document.querySelector('[data-node="regional_summary"]'));
+
+    await app.click('#add-step');
+    await app.click('[data-add="dbt_table"]');
+    app.byId('new-name').value = 'summary';
+    app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    assert.equal(app.byId('name-dialog').open, true);
+    assert.match(app.byId('new-name').validationMessage, /SQL model.*already/i);
+    assert.equal(app.document.querySelector('[data-node="summary"]'), null);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('a new report SQL asset starts from its first imported table', async () => {
+  const app = await openApp();
+  try {
+    await app.click('#create-report');
+    app.byId('new-name').value = 'fresh_report';
+    app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => app.document.querySelector('[data-report="fresh_report"].active'));
+
+    await app.click('#add-step');
+    await app.click('[data-add="dbt_table"]');
+    app.byId('new-name').value = 'overview';
+    app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => app.document.querySelector('[data-node="overview"]'));
+    assert.equal(app.byId('model-sql').value, 'select *\nfrom inputs.data\n');
+    await app.click('#save');
+    assert.equal(app.report.configuration.steps.overview.dbt_model, 'overview');
+    assert.equal(app.report.configuration.steps.overview.project_dir, undefined);
+    assert.deepEqual(app.report.configuration.steps.overview.depends_on, ['raw']);
+    assert.equal(app.report.sql.overview, 'select *\nfrom inputs.data\n');
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('a SQL asset without imports keeps an empty dependency list', async () => {
+  const app = await openApp();
+  try {
+    await app.click('#create-report');
+    app.byId('new-name').value = 'empty_import_report';
+    app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => app.document.querySelector('[data-report="empty_import_report"].active'));
+    await app.click('[aria-label="Configure raw"]');
+    await app.click('#delete-node');
+
+    await app.click('#add-step');
+    await app.click('[data-add="dbt_table"]');
+    app.byId('new-name').value = 'overview';
+    app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => app.document.querySelector('[data-node="overview"]'));
+    assert.equal(app.byId('model-sql').value, 'select *\nfrom inputs.data\n');
+    await app.click('#save');
+    assert.deepEqual(app.report.configuration.steps.overview.depends_on, []);
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });

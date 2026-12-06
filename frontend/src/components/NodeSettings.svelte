@@ -193,8 +193,32 @@
             disabled={busy || sql[node.id] === undefined}
             oninput={(event) => onsql(node.id, event.currentTarget.value)}
           ></textarea>
-          <small>Uses the report’s monthly DuckDB database.</small>
+          <small>{sql[node.id] === undefined
+            ? 'This SQL model cannot be edited here. Edit it in its dbt project.'
+            : 'Uses the report’s monthly DuckDB database.'}</small>
+          {#if node.name !== node.settings.dbt_model}
+            <small data-model-reference>Uses SQL model: {node.settings.dbt_model}</small>
+          {/if}
         </label>
+        <details class="settings-group" data-group="sql-advanced">
+          <summary><span class="summary-line"><span>Advanced settings</span><small>Model and dbt project</small></span></summary>
+          <div class="settings-group-content">
+            <SettingField
+              field={{ key: 'dbt_model', label: FIELD_LABELS.dbt_model, kind: 'text', value: node.settings.dbt_model, required: true }}
+              nodeId={node.id}
+              {invalidValues}
+              disabled={busy}
+              onchange={(key, text) => onfield(node, key, text)}
+            />
+            <SettingField
+              field={{ key: 'project_dir', label: FIELD_LABELS.project_dir, kind: 'text', value: node.settings.project_dir ?? 'dbt' }}
+              nodeId={node.id}
+              {invalidValues}
+              disabled={busy}
+              onchange={(key, text) => onfield(node, key, text)}
+            />
+          </div>
+        </details>
       {/if}
       {#if node.type !== 'source'}
         <hr />

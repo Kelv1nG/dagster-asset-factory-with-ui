@@ -64,7 +64,7 @@ export function fieldsFor(node) {
       'target_table',
       'column_types',
     ],
-    dbt_table: ['dbt_model', 'project_dir'],
+    dbt_table: [],
     excel_report: ['template_path', 'output_filename', 'table_bindings', 'scalar_bindings'],
   }[node.type];
   return keys.map((key) => ({

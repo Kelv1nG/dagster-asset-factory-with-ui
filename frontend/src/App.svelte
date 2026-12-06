@@ -19,6 +19,11 @@
   const model = workbench.state;
   let theme = $state(loadTheme());
   const selectedNode = $derived(workbench.nodes.find((node) => node.id === model.selected));
+  const defaultDbtModelNames = $derived(workbench.nodes
+    .filter((node) => node.type === 'dbt_table'
+      && (!node.settings.project_dir || node.settings.project_dir === 'dbt')
+      && typeof node.settings.dbt_model === 'string')
+    .map((node) => node.settings.dbt_model));
   const latest = $derived(workbench.currentRun);
 
   onMount(() => {
@@ -236,6 +241,7 @@
     request={model.dialog}
     reportId={model.reportId}
     existingNames={workbench.nodes.filter((node) => model.dialog.action !== 'rename' || node.id !== model.dialog.nodeId).map((node) => node.name)}
+    existingModelNames={model.dialog.action === 'add' && model.dialog.type === 'dbt_table' ? defaultDbtModelNames : []}
     reportNames={model.workspace?.reports || []}
     sharedAvailable={Boolean(model.workspace?.report_settings?.shared_reports_path)}
     onsubmit={workbench.submitName}

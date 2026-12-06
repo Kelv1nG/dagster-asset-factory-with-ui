@@ -139,6 +139,126 @@ def model_path(folder: Path, step: dict) -> Path:
     return path
 
 
+def model_key(folder: Path, step: dict) -> tuple[str, str]:
+    """Identify a dbt model by its project and case-insensitive model name."""
+    project = reference_path(folder, step.get("project_dir", "dbt"))
+    return str(project).casefold(), str(step["dbt_model"]).casefold()
+
+
+def existing_model_keys(source: Path, destination: Path) -> set[tuple[str, str]]:
+    """Map a bundle's authored models to their paths in a copy."""
+    keys = set()
+    for name, step in read_configuration(source)["steps"].items():
+        if step["type"] != "dbt_table":
+            continue
+        project = reference_path(source, step.get("project_dir", "dbt"))
+        target = (
+            destination / project.relative_to(source.resolve())
+            if project.is_relative_to(source.resolve())
+            else destination / "_dbt" / name
+        )
+        keys.add((str(target.resolve()).casefold(), str(step["dbt_model"]).casefold()))
+    return keys
+
+
+def sql_model_writes(
+    folder: Path,
+    configuration: dict,
+    sql: dict,
+    previous: set[tuple[str, str]],
+) -> list[tuple[Path, str]]:
+    """Resolve editor writes without claiming another model's file."""
+    chosen: dict[tuple[str, str], str] = {}
+    writes = []
+    for name, step in configuration["steps"].items():
+        if step["type"] != "dbt_table":
+            continue
+        project, model = model_key(folder, step)
+        key = (project, model)
+        if key in chosen:
+            raise ValueError(
+                f"SQL model collision: {step['dbt_model']!r} is used by both {chosen[key]!r} and {name!r}"
+            )
+        chosen[key] = name
+        if name not in sql:
+            continue
+        path = model_path(folder, step)
+        if key not in previous:
+            models = reference_path(folder, step.get("project_dir", "dbt")) / "models"
+            if models.is_dir() and any(
+                candidate.is_file()
+                and candidate.suffix.casefold() == ".sql"
+                and candidate.stem.casefold() == model
+                for candidate in models.rglob("*")
+            ):
+                raise ValueError(
+                    f"SQL model {step['dbt_model']!r} already exists in this dbt project"
+                )
+        writes.append((path, str(sql[name])))
+    return writes
+
+
+def default_dbt_scaffold(folder: Path, configuration: dict) -> list[tuple[Path, str]]:
+    """Prepare a default project only when a report-local dbt step needs one."""
+    project = (folder / "dbt").resolve()
+    if not any(
+        step["type"] == "dbt_table"
+        and reference_path(folder, step.get("project_dir", "dbt")) == project
+        for step in configuration["steps"].values()
+    ):
+        return []
+    project_file, profile_file = project / "dbt_project.yml", project / "profiles.yml"
+    if project_file.exists() and profile_file.exists():
+        return []
+    if project_file.exists() or profile_file.exists():
+        raise ValueError(
+            "The report's dbt folder needs both dbt_project.yml and profiles.yml"
+        )
+    report_id = identifier(configuration["report_id"])
+    project_config = {
+        "name": report_id,
+        "version": "1.0.0",
+        "config-version": 2,
+        "profile": "report",
+        "model-paths": ["models"],
+        "models": {report_id: {"+materialized": "table"}},
+    }
+    profile_config = {
+        "report": {
+            "target": "local",
+            "outputs": {
+                "local": {
+                    "type": "duckdb",
+                    "path": "{{ var('duckdb_path', 'data.duckdb') }}",
+                    "schema": "processed",
+                    "threads": 1,
+                }
+            },
+        }
+    }
+    return [
+        (project_file, yaml.safe_dump(project_config, sort_keys=False)),
+        (profile_file, yaml.safe_dump(profile_config, sort_keys=False)),
+    ]
+
+
+def write_scaffold(files: list[tuple[Path, str]]) -> None:
+    """Publish the new project pair, removing a partial pair after failure."""
+    created = []
+    try:
+        for path, content in files:
+            if path.exists():
+                raise ReportConflict(
+                    "The dbt project changed while this report was open"
+                )
+            atomic_text(path, content)
+            created.append(path)
+    except Exception:
+        for path in created:
+            path.unlink(missing_ok=True)
+        raise
+
+
 def revision(folder: Path) -> str:
     """Fingerprint the bundle and any externally referenced templates/projects."""
     files = {str(path.relative_to(folder)): path for path in bundle_files(folder)}
@@ -248,10 +368,15 @@ def _copy_bundle(
                     step["project_dir"] = str(local.relative_to(destination))
                 else:
                     step["project_dir"] = str(project.relative_to(source.resolve()))
-        for name, content in data.get("sql", {}).items():
-            step = configuration["steps"].get(name)
-            if step and step["type"] == "dbt_table":
-                atomic_text(model_path(destination, step), content)
+        model_writes = sql_model_writes(
+            destination,
+            configuration,
+            data.get("sql", {}),
+            existing_model_keys(source, destination),
+        )
+        write_scaffold(default_dbt_scaffold(destination, configuration))
+        for path, content in model_writes:
+            atomic_text(path, content)
         atomic_text(destination / ".ui-layout.json", json.dumps(data.get("layout", {})))
         if revision(source) != before:
             raise ReportConflict(
@@ -486,15 +611,25 @@ class ReportLibrary:
                     "Use the sandbox's default output storage in this prototype"
                 )
             validate(configuration)
-            models = []
-            for name, content in data.get("sql", {}).items():
-                step = configuration["steps"].get(name)
-                if step and step["type"] == "dbt_table":
-                    models.append((model_path(folder, step), str(content)))
+            previous = {
+                model_key(folder, step)
+                for step in read_configuration(folder)["steps"].values()
+                if step["type"] == "dbt_table"
+            }
+            models = sql_model_writes(
+                folder, configuration, data.get("sql", {}), previous
+            )
+            scaffold = default_dbt_scaffold(folder, configuration)
             layout = json.dumps(data.get("layout", {}))
             check_revision()
-            for path, content in models:
-                atomic_text(path, content)
-            atomic_text(folder / ".ui-layout.json", layout)
-            write_configuration(folder, configuration)
+            write_scaffold(scaffold)
+            try:
+                for path, content in models:
+                    atomic_text(path, content)
+                atomic_text(folder / ".ui-layout.json", layout)
+                write_configuration(folder, configuration)
+            except Exception:
+                for path, _ in scaffold:
+                    path.unlink(missing_ok=True)
+                raise
             return self._read(report_id, location)
