@@ -34,6 +34,12 @@ export function excelSelectionMode(settings) {
 }
 
 export function parseSetting(key, text) {
+  if (key === 'target_table') {
+    if (typeof text !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$/.test(text)) {
+      throw new Error('Enter schema.table; each part must start with a letter or underscore and use only letters, numbers, or underscores.');
+    }
+    return text;
+  }
   if (key === 'blank_rows') {
     const count = Number(text);
     if (!String(text).trim() || !Number.isSafeInteger(count) || count < 1) {

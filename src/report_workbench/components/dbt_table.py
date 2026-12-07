@@ -8,7 +8,7 @@ import dagster as dg
 import duckdb
 from pydantic import Field
 
-from report_workbench.dbt_cli import run_model
+from report_workbench.dbt_cli import parse_project, run_model
 from report_workbench.inspection_exports import export_table
 from report_workbench.report_workspace import (
     PROJECT_ROOT,
@@ -17,6 +17,51 @@ from report_workbench.report_workspace import (
     project_path,
     table_identifier,
 )
+
+
+def _selected_model(manifest: dict, name: str) -> tuple[dict, str]:
+    """Find one model and its validated schema-qualified relation."""
+    models = [
+        node
+        for node in manifest["nodes"].values()
+        if node["resource_type"] == "model" and node["name"] == name
+    ]
+    if len(models) != 1:
+        raise ValueError(f"Expected one materialized dbt model named {name!r}")
+    node = models[0]
+    table = f"{node['schema']}.{node['alias']}"
+    table_identifier(table)
+    return node, table
+
+
+def dbt_variables(workspace: ReportWorkspace) -> dict[str, str]:
+    """Use the same database and period bounds for parse and materialization."""
+    return {
+        "duckdb_path": str(workspace.database_path),
+        "partition_start": workspace.partition_start.date().isoformat(),
+        "partition_end": workspace.partition_end.date().isoformat(),
+    }
+
+
+def planned_model_relations(
+    workspace: ReportWorkspace,
+    base_path: Path,
+    models: dict[str, tuple[str, str, str | None]],
+    artifacts: Path,
+) -> dict[str, str]:
+    """Resolve every report SQL relation with one dbt parse per project."""
+    manifests: dict[Path, dict] = {}
+    relations: dict[str, str] = {}
+    variables = dbt_variables(workspace)
+    for name, (model, project_dir, _target) in models.items():
+        identifier(model)
+        project = project_path(project_dir, base_path)
+        if project not in manifests:
+            manifests[project] = parse_project(
+                project, artifacts / str(len(manifests)), variables
+            )
+        _, relations[name] = _selected_model(manifests[project], model)
+    return relations
 
 
 class DbtTableStep(dg.Model, dg.Resolvable):
@@ -28,18 +73,23 @@ class DbtTableStep(dg.Model, dg.Resolvable):
         dbt_model: Name of the single dbt model to select and verify.
         project_dir: dbt project/profile folder, relative to the configuration folder
             or absolute; defaults to dbt.
+        target_table: Expected output in schema.table form. Legacy steps may omit
+            it and continue using dbt's configured schema and alias.
     """
 
     type: Literal["dbt_table"] = "dbt_table"
     depends_on: list[str] = Field(default_factory=list)
     dbt_model: str
     project_dir: str = "dbt"
+    target_table: str | None = None
 
     def run(
         self,
         workspace: ReportWorkspace,
         asset_name: str,
         base_path: Path = PROJECT_ROOT,
+        protected_tables: dict[str, str] | None = None,
+        peer_models: dict[str, tuple[str, str, str | None]] | None = None,
     ) -> dict[str, str | int]:
         """Materialize one model with dbt, then publish its inspection workbook.
 
@@ -47,6 +97,8 @@ class DbtTableStep(dg.Model, dg.Resolvable):
             workspace: The selected report/month's database and output directories.
             asset_name: Step name supplied by the containing report.
             base_path: Report configuration folder for resolving the dbt project path.
+            protected_tables: Other report steps' declared table destinations.
+            peer_models: Other SQL steps' model, project folder, and declared target.
 
         Returns:
             Dagster metadata with database, preview, and dbt artifact paths,
@@ -55,6 +107,8 @@ class DbtTableStep(dg.Model, dg.Resolvable):
         workspace.create()
         identifier(asset_name)
         identifier(self.dbt_model)
+        if self.target_table is not None:
+            table_identifier(self.target_table)
         project = project_path(self.project_dir, base_path)
         if not workspace.database_path.is_file():
             raise FileNotFoundError(f"Run ingestion first: {workspace.database_path}")
@@ -64,22 +118,57 @@ class DbtTableStep(dg.Model, dg.Resolvable):
             raise ValueError("dbt artifact directory escapes the report workspace")
         artifacts.mkdir(parents=True)
         # The profile uses this database; model SQL receives [start, end) month bounds.
-        variables = {
-            "duckdb_path": str(workspace.database_path),
-            "partition_start": workspace.partition_start.date().isoformat(),
-            "partition_end": workspace.partition_end.date().isoformat(),
+        variables = dbt_variables(workspace)
+        models = {
+            asset_name: (self.dbt_model, self.project_dir, self.target_table),
+            **(peer_models or {}),
         }
-        manifest, run_results = run_model(project, artifacts, self.dbt_model, variables)
-        models = [
-            node
-            for node in manifest["nodes"].values()
-            if node["resource_type"] == "model" and node["name"] == self.dbt_model
-        ]
-        if len(models) != 1:
+        relations = planned_model_relations(
+            workspace, base_path, models, artifacts / "preflight"
+        )
+        planned_table = relations[asset_name]
+        if (
+            self.target_table is not None
+            and planned_table.casefold() != self.target_table.casefold()
+        ):
             raise ValueError(
-                f"Expected one materialized dbt model named {self.dbt_model!r}"
+                f"Configured SQL destination {self.target_table!r} does not match "
+                f"dbt model {self.dbt_model!r} output {planned_table!r}. "
+                "Set the model's dbt schema and alias to match the destination."
             )
-        node = models[0]
+        for other_name, (other_model, _other_dir, other_target) in (
+            peer_models or {}
+        ).items():
+            other_table = relations[other_name]
+            if (
+                other_target is not None
+                and other_table.casefold() != other_target.casefold()
+            ):
+                raise ValueError(
+                    f"Configured SQL destination {other_target!r} for step "
+                    f"{other_name!r} does not match dbt model {other_model!r} "
+                    f"output {other_table!r}. Set the model's dbt schema and alias "
+                    "to match the destination."
+                )
+        owners: dict[str, str] = {}
+        for name, relation in relations.items():
+            model = models[name][0]
+            previous = owners.get(relation.casefold())
+            if previous is not None:
+                raise ValueError(
+                    f"dbt output {relation!r} is shared by steps "
+                    f"{previous!r} and {name!r}"
+                )
+            owners[relation.casefold()] = name
+            for other_name, other_table in (protected_tables or {}).items():
+                table_identifier(other_table)
+                if name != other_name and relation.casefold() == other_table.casefold():
+                    raise ValueError(
+                        f"dbt model {model!r} would replace destination "
+                        f"{relation!r} declared by step {other_name!r}"
+                    )
+        manifest, run_results = run_model(project, artifacts, self.dbt_model, variables)
+        node, table = _selected_model(manifest, self.dbt_model)
         # A successful CLI exit can still skip a model or leave it unmaterialized.
         results = run_results["results"]
         if not any(
@@ -87,9 +176,11 @@ class DbtTableStep(dg.Model, dg.Resolvable):
             for result in results
         ):
             raise ValueError(f"dbt did not successfully materialize {self.dbt_model!r}")
-        # dbt configuration determines the actual relation's schema and alias.
-        table = f"{node['schema']}.{node['alias']}"
-        table_identifier(table)
+        if table.casefold() != planned_table.casefold():
+            raise ValueError(
+                f"dbt model {self.dbt_model!r} changed output from {planned_table!r} "
+                f"to {table!r} after preflight"
+            )
         preview = workspace.processed_dir / f"{asset_name}.xlsx"
         with duckdb.connect(str(workspace.database_path), read_only=True) as connection:
             count = export_table(connection, table, preview)

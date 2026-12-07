@@ -32,10 +32,29 @@ selects `models/summary.sql`. The project config materializes a table with alias
 `inputs.sales` directly, so no dbt `source()` declaration is needed.
 New SQL transforms use the asset name for `dbt_model` and `models/<name>.sql`.
 Their starter SQL reads the first workbook import and runs after that asset.
+They also start with an editable destination such as
+`target_table: processed.summary`. This is the actual DuckDB `schema.table`
+created by dbt, and can be changed independently of the asset or model name.
 The project folder and model name remain editable under Advanced settings.
 Custom project folders need their own dbt project and profile files.
 Renaming an asset does not rename its SQL model or file, which may be referenced
-by other dbt models.
+by other dbt models, or its destination table.
+
+The workbench configures explicit destinations for models in its default
+report-local `dbt` folder. It writes model settings and a schema macro beside
+`dbt_project.yml`, leaving that project file intact. Existing transforms without
+`target_table` still use their dbt project configuration; the example's
+`summary` continues to create
+`processed.regional_sales`. For an independently maintained dbt project, configure
+the same schema and alias in that project. If its manifest reports a different
+relation from the requested destination, the transform fails with both names.
+Destination names use two simple identifiers and must not duplicate another
+Excel or SQL output in the report, ignoring case.
+Later report bindings can query an explicitly named SQL output directly, for
+example `SELECT * FROM somePreheader.table_name`; keep the report step dependent
+on that SQL step so the table is ready before rendering.
+After changing a destination, update queries that use its previous name.
+Previously materialized monthly databases may still contain the old table.
 
 Business filtering, multiplication, and aggregation live in the model. The renderer
 keeps read-only SELECT bindings for `regional_sales`, `product_catalog`,
@@ -54,11 +73,16 @@ It supplies CLI variables for the absolute partition database path and inclusive
 `partition_start` / exclusive `partition_end` ISO dates. The profile reads the
 path through `var('duckdb_path', 'data.duckdb')`; the SQL reads the date variables.
 
-Ingestion closes its DuckDB connection before dbt starts. The component waits for
-dbt to finish, obtains the materialized relation's schema/alias from the resulting
-manifest, and exports its rows to the report storage folder's
+Ingestion closes its DuckDB connection before dbt starts. The component first
+parses the project to resolve the model's relation and checks the requested
+destination, other declared report outputs, and other SQL models before
+materialization. It then
+waits for dbt to finish, verifies the resulting manifest, and exports the rows
+to the report storage folder's
 `processed/<month>/<asset_name>.xlsx`. dbt owns model
 replacement. Python handles ingestion, inspection exports, and report rendering.
+Excel extraction also checks an existing destination against the report's dbt
+models before replacing that table.
 
 Manifests, run results, and logs go to a unique
 `workspaces/<report>/<month>/dbt/<invocation>/` directory. They are runtime artifacts,

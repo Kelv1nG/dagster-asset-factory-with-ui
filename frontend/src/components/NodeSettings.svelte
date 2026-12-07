@@ -184,6 +184,21 @@
       {/if}
       {#if node.type === 'dbt_table'}
         <label class="field">
+          <span>{FIELD_LABELS.target_table}</span>
+          <input
+            data-field="target_table"
+            disabled={busy}
+            required={node.settings.target_table != null}
+            spellcheck="false"
+            value={invalidValues[`${node.id}:target_table`] ?? node.settings.target_table ?? ''}
+            aria-invalid={Object.hasOwn(invalidValues, `${node.id}:target_table`)}
+            oninput={(event) => onfield(node, 'target_table', event.currentTarget.value)}
+          />
+          <small>{node.settings.target_table == null
+            ? 'The dbt configuration chooses this destination until you set a schema.table name.'
+            : 'Use schema.table.'}</small>
+        </label>
+        <label class="field">
           Model SQL
           <textarea
             id="model-sql"

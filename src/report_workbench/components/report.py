@@ -17,6 +17,7 @@ from report_workbench.report_workspace import (
     component_definitions,
     identifier,
     project_path,
+    table_identifier,
 )
 from report_workbench.report_yaml import validate_mapping_names
 
@@ -162,8 +163,25 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
             raise ValueError("Step names must be unique ignoring case")
         for name in self.sources:
             identifier(name)
+        destinations: dict[str, str] = {}
+        declared_tables: dict[str, str] = {}
         for name, step in self.steps.items():
             identifier(name)
+            target_table = (
+                step.target_table
+                if isinstance(step, ExcelTableStep | DbtTableStep)
+                else None
+            )
+            if target_table is not None:
+                table_identifier(target_table)
+                previous = destinations.get(target_table.casefold())
+                if previous is not None:
+                    raise ValueError(
+                        f"Destination table {target_table!r} for step {name!r} "
+                        f"conflicts with step {previous!r}"
+                    )
+                destinations[target_table.casefold()] = name
+                declared_tables[name] = target_table
             if isinstance(step, ExcelTableStep) and step.source_path is not None:
                 direct_filename = f"{name}_source.xlsx"
                 for source_name, source in self.sources.items():
@@ -229,6 +247,31 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 run_kwargs["source_filename"] = self.sources[step.source].filename_for(
                     step.source
                 )
+            if isinstance(step, ExcelTableStep):
+                run_kwargs["dbt_models"] = {
+                    other_name: (
+                        other_step.dbt_model,
+                        other_step.project_dir,
+                        other_step.target_table,
+                    )
+                    for other_name, other_step in self.steps.items()
+                    if isinstance(other_step, DbtTableStep)
+                }
+            if isinstance(step, DbtTableStep):
+                run_kwargs["protected_tables"] = {
+                    other_name: table
+                    for other_name, table in declared_tables.items()
+                    if other_name != name
+                }
+                run_kwargs["peer_models"] = {
+                    other_name: (
+                        other_step.dbt_model,
+                        other_step.project_dir,
+                        other_step.target_table,
+                    )
+                    for other_name, other_step in self.steps.items()
+                    if other_name != name and isinstance(other_step, DbtTableStep)
+                }
             definitions.append(
                 component_definitions(
                     self.report_id,

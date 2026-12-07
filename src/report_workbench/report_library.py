@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 import shutil
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
@@ -13,9 +14,21 @@ from uuid import uuid4
 import yaml
 
 from report_workbench.output_layout import DEFAULT_TEMPLATE
-from report_workbench.report_workspace import identifier
+from report_workbench.report_workspace import identifier, table_identifier
 
 IGNORED = {"target", "logs", "__pycache__", ".git"}
+WORKBENCH_TARGETS_MARKER = "# Report Workbench owns the SQL destinations below.\n"
+WORKBENCH_EXACT_SCHEMA = "report_workbench_exact_schema"
+WORKBENCH_SCHEMA_MACRO = """{% macro generate_schema_name(custom_schema_name, node) -%}
+{%- if node.config.meta.get('report_workbench_exact_schema') -%}
+    {{ custom_schema_name | trim }}
+{%- elif custom_schema_name is none -%}
+    {{ target.schema }}
+{%- else -%}
+    {{ target.schema }}_{{ custom_schema_name | trim }}
+{%- endif -%}
+{%- endmacro %}
+"""
 
 
 class ReportConflict(ValueError):
@@ -242,6 +255,269 @@ def default_dbt_scaffold(folder: Path, configuration: dict) -> list[tuple[Path, 
     ]
 
 
+def authored_dbt_naming(
+    project: Path, project_config: dict, macro: Path, properties: Path
+) -> tuple[bool, set[str]]:
+    """Find naming controls in other files before adding app-owned dbt config."""
+    custom_macro = (
+        macro.is_file() and macro.read_text(encoding="utf-8") != WORKBENCH_SCHEMA_MACRO
+    )
+    described_models = set()
+    for relative in project_config.get("macro-paths", ["macros"]):
+        root = (project / relative).resolve()
+        if not root.is_relative_to(project.resolve()):
+            return True, described_models
+        if not root.is_dir():
+            continue
+        for path in root.rglob("*.sql"):
+            if path.resolve() == macro.resolve():
+                continue
+            if not path.resolve().is_relative_to(project.resolve()):
+                return True, described_models
+            if re.search(
+                r"\{%-?\s*macro\s+generate_schema_name\s*\(",
+                path.read_text(encoding="utf-8"),
+            ):
+                custom_macro = True
+    for relative in project_config.get("model-paths", ["models"]):
+        root = (project / relative).resolve()
+        if not root.is_relative_to(project.resolve()):
+            return True, described_models
+        if not root.is_dir():
+            continue
+        for path in root.rglob("*"):
+            if path.suffix.casefold() not in {".yml", ".yaml"}:
+                continue
+            if path.resolve() == properties.resolve():
+                continue
+            if not path.resolve().is_relative_to(project.resolve()):
+                return True, described_models
+            try:
+                document = yaml.safe_load(path.read_text(encoding="utf-8"))
+            except yaml.YAMLError:
+                return True, described_models
+            if isinstance(document, dict) and isinstance(document.get("models"), list):
+                described_models.update(
+                    entry["name"]
+                    for entry in document["models"]
+                    if isinstance(entry, dict) and isinstance(entry.get("name"), str)
+                )
+    return custom_macro, described_models
+
+
+def without_workbench_destination(entry: dict) -> dict | None:
+    """Remove generated naming fields while keeping authored model properties."""
+    retired = deepcopy(entry)
+    config = retired.get("config") or {}
+    meta = config.get("meta") or {}
+    config.pop("schema", None)
+    config.pop("alias", None)
+    meta.pop(WORKBENCH_EXACT_SCHEMA, None)
+    if meta:
+        config["meta"] = meta
+    else:
+        config.pop("meta", None)
+    if config:
+        retired["config"] = config
+    else:
+        retired.pop("config", None)
+    return retired if set(retired) != {"name"} else None
+
+
+def dbt_target_writes(
+    folder: Path, configuration: dict, scaffold: list[tuple[Path, str]]
+) -> list[tuple[Path, str | None]]:
+    """Keep explicit SQL destinations in app-owned model properties.
+
+    Existing project YAML is left intact. A custom schema macro or a properties
+    filename collision makes that project author-controlled; runtime checks the
+    materialized relation against the declared destination.
+    """
+    planned = dict(scaffold)
+    default_project = (folder / "dbt").resolve()
+    projects: dict[Path, list[dict]] = {default_project: []}
+    for step in configuration["steps"].values():
+        if step["type"] != "dbt_table":
+            continue
+        project = reference_path(folder, step.get("project_dir", "dbt"))
+        if project == default_project:
+            projects.setdefault(project, []).append(step)
+
+    writes: list[tuple[Path, str | None]] = []
+    for project, steps in projects.items():
+        project_file = project / "dbt_project.yml"
+        if project_file in planned:
+            project_text = planned[project_file]
+        elif project_file.is_file():
+            project_text = project_file.read_text(encoding="utf-8")
+        else:
+            continue
+        try:
+            project_config = yaml.safe_load(project_text)
+        except yaml.YAMLError:
+            continue
+        if not isinstance(project_config, dict):
+            continue
+        if "models" not in project_config.get(
+            "model-paths", ["models"]
+        ) or "macros" not in project_config.get("macro-paths", ["macros"]):
+            continue
+
+        macro = project / "macros/generate_schema_name.sql"
+        properties = project / "models/workbench_targets.yml"
+        existing_text = (
+            properties.read_text(encoding="utf-8") if properties.exists() else None
+        )
+        if existing_text is not None and not existing_text.startswith(
+            WORKBENCH_TARGETS_MARKER
+        ):
+            continue
+        try:
+            document = (
+                yaml.safe_load(existing_text)
+                if existing_text is not None
+                else {"version": 2, "models": []}
+            )
+        except yaml.YAMLError:
+            continue
+        model_entries = document.get("models") if isinstance(document, dict) else None
+        if (
+            not isinstance(document, dict)
+            or document.get("version") != 2
+            or not isinstance(model_entries, list)
+        ):
+            continue
+
+        targets = {}
+        for step in steps:
+            if step.get("target_table") is None:
+                continue
+            table_identifier(step["target_table"])
+            targets[identifier(step["dbt_model"])] = tuple(
+                step["target_table"].split(".")
+            )
+        custom_macro, described_models = authored_dbt_naming(
+            project, project_config, macro, properties
+        )
+        managed_targets = (
+            {}
+            if custom_macro
+            else {
+                model: target
+                for model, target in targets.items()
+                if model not in described_models
+            }
+        )
+
+        updated_models = []
+        configured = set()
+        collision = False
+        for entry in model_entries:
+            if not isinstance(entry, dict):
+                collision = True
+                break
+            model = entry.get("name")
+            config = entry.get("config") or {}
+            meta = config.get("meta") or {} if isinstance(config, dict) else {}
+            if not isinstance(meta, dict):
+                collision = True
+                break
+            if not meta.get(WORKBENCH_EXACT_SCHEMA):
+                if model in managed_targets:
+                    collision = True
+                    break
+                updated_models.append(entry)
+                continue
+            if custom_macro or model in described_models:
+                retired = without_workbench_destination(entry)
+                if retired is not None:
+                    if model in described_models:
+                        raise ValueError(
+                            f"Model properties for {model!r} are defined in both "
+                            "workbench_targets.yml and another model YAML file. "
+                            "Move authored fields into one file before saving."
+                        )
+                    updated_models.append(retired)
+                continue
+            entry = deepcopy(entry)
+            config = entry.get("config") or {}
+            meta = config.get("meta") or {}
+            if model in managed_targets:
+                schema, table = managed_targets[model]
+                config.update({"schema": schema, "alias": table})
+                meta[WORKBENCH_EXACT_SCHEMA] = True
+                config["meta"] = meta
+                entry["config"] = config
+                configured.add(model)
+                updated_models.append(entry)
+            else:
+                retired = without_workbench_destination(entry)
+                if retired is not None:
+                    updated_models.append(retired)
+        if collision:
+            continue
+        for model, (schema, table) in managed_targets.items():
+            if model not in configured:
+                updated_models.append(
+                    {
+                        "name": model,
+                        "config": {
+                            "schema": schema,
+                            "alias": table,
+                            "meta": {WORKBENCH_EXACT_SCHEMA: True},
+                        },
+                    }
+                )
+        document["models"] = updated_models
+        remove_owned_macro = (
+            custom_macro
+            and macro.is_file()
+            and macro.read_text(encoding="utf-8") == WORKBENCH_SCHEMA_MACRO
+        )
+        if not updated_models and set(document) == {"version", "models"}:
+            if existing_text is not None:
+                writes.append((properties, None))
+            if remove_owned_macro:
+                writes.append((macro, None))
+            continue
+        content = WORKBENCH_TARGETS_MARKER + yaml.safe_dump(document, sort_keys=False)
+        if content != existing_text:
+            writes.append((properties, content))
+        if managed_targets and not macro.exists():
+            writes.append((macro, WORKBENCH_SCHEMA_MACRO))
+        elif remove_owned_macro:
+            writes.append((macro, None))
+    return writes
+
+
+def write_reversible(files: list[tuple[Path, str | None]]) -> None:
+    """Restore every prior byte when a multi-file report save fails."""
+    before = {path: path.read_bytes() if path.exists() else None for path, _ in files}
+    written = []
+    try:
+        for path, content in files:
+            if content is None:
+                path.unlink(missing_ok=True)
+            else:
+                atomic_text(path, content)
+            written.append(path)
+    except Exception:
+        for path in reversed(written):
+            previous = before[path]
+            if previous is None:
+                path.unlink(missing_ok=True)
+                continue
+            temporary = path.with_name(f".workbench-{uuid4().hex}.tmp")
+            try:
+                temporary.write_bytes(previous)
+                if path.exists():
+                    shutil.copymode(path, temporary)
+                temporary.replace(path)
+            finally:
+                temporary.unlink(missing_ok=True)
+        raise
+
+
 def write_scaffold(files: list[tuple[Path, str]]) -> None:
     """Publish the new project pair, removing a partial pair after failure."""
     created = []
@@ -374,7 +650,10 @@ def _copy_bundle(
             data.get("sql", {}),
             existing_model_keys(source, destination),
         )
-        write_scaffold(default_dbt_scaffold(destination, configuration))
+        scaffold = default_dbt_scaffold(destination, configuration)
+        targets = dbt_target_writes(destination, configuration, scaffold)
+        write_scaffold(scaffold)
+        write_reversible(targets)
         for path, content in model_writes:
             atomic_text(path, content)
         atomic_text(destination / ".ui-layout.json", json.dumps(data.get("layout", {})))
@@ -620,14 +899,28 @@ class ReportLibrary:
                 folder, configuration, data.get("sql", {}), previous
             )
             scaffold = default_dbt_scaffold(folder, configuration)
+            targets = dbt_target_writes(folder, configuration, scaffold)
             layout = json.dumps(data.get("layout", {}))
             check_revision()
             write_scaffold(scaffold)
             try:
-                for path, content in models:
-                    atomic_text(path, content)
-                atomic_text(folder / ".ui-layout.json", layout)
-                write_configuration(folder, configuration)
+                write_reversible(
+                    [
+                        *targets,
+                        *models,
+                        (folder / ".ui-layout.json", layout),
+                        (
+                            folder / "defs.yaml",
+                            yaml.safe_dump(
+                                {
+                                    "type": "my_project.components.report.ReportComponent",
+                                    "attributes": configuration,
+                                },
+                                sort_keys=False,
+                            ),
+                        ),
+                    ]
+                )
             except Exception:
                 for path, _ in scaffold:
                     path.unlink(missing_ok=True)

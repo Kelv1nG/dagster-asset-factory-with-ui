@@ -144,8 +144,11 @@ existing template API. The built-in `partition` and SQL `$partition_start` /
   `stop_before` to exclude a marker row or `stop_at` to include
   it. Either option requires `marker_header` to name one of the selected columns.
   Native Excel Tables keep their authored bounds. See [ingestion](INGESTION.md).
-- `dbt_table`: one selected dbt model and its inspection export. `project_dir`
-  defaults to `dbt`. See [dbt integration](DBT.md).
+- `dbt_table`: one selected dbt model and its inspection export. Set
+  `target_table: schema.table` to choose its output relation. New editor nodes
+  start with `processed.<asset_name>`; existing steps without the setting keep
+  their dbt-defined relation. `project_dir` defaults to `dbt`. See
+  [dbt integration](DBT.md).
 - `excel_report`: read-only table/scalar queries bound to an authored workbook.
 
 This header selection ends before the row containing `END` in the `transaction_id`
