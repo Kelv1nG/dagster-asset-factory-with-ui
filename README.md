@@ -18,7 +18,8 @@ For source development:
 
 Run `uv run python -m report_workbench.ui --workspace ./analyst-sandbox` to open the
 custom report editor. On Windows, double-click `launch-ui.bat` after installing
-the project dependencies. The prototype copies the demo into your own sandbox,
+the project dependencies. The prototype copies the monthly-sales demo and the
+single-row report example into your own sandbox,
 supports editable nodes and dependencies, and runs real reports with progress,
 asset outputs, and persistent history. **Run report** runs the graph; select a node
 and choose **Run this asset** to rerun just that step, or **Cancel run** to stop
@@ -64,6 +65,10 @@ Start with the [report guide](src/report_workbench/defs/monthly_sales/README.md)
 [SQL model](src/report_workbench/defs/monthly_sales/dbt/models/summary.sql).
 There is no schema.yml, dbt source declaration, extra model, or dbt data-test file
 in this minimal example.
+
+For a smaller workflow with one native Excel Table, a SQL step that keeps one
+row, and three report values, see the
+[single-row report example](src/report_workbench/defs/single_row_report/README.md).
 
 Relative input, template, and dbt project paths resolve against the folder
 containing `defs.yaml`. Absolute workbook paths and mounted network-share paths

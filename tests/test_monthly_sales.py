@@ -38,7 +38,7 @@ class MonthlySalesTest(unittest.TestCase):
             "for target in regional_targets", workbook["Regional Targets"]["A4"].value
         )
 
-    def test_only_monthly_sales_assets_are_loaded_with_configured_dependencies(self):
+    def test_monthly_sales_assets_are_loaded_with_configured_dependencies(self):
         graph = defs().resolve_asset_graph()
         source_key = dg.AssetKey(["monthly_sales", "raw"])
         summary_key = dg.AssetKey(["monthly_sales", "summary"])
@@ -47,8 +47,11 @@ class MonthlySalesTest(unittest.TestCase):
         target_key = dg.AssetKey(["monthly_sales", "targets"])
         fetch_key = dg.AssetKey(["monthly_sales", "sources", "sales_pack"])
 
+        monthly_keys = {
+            key for key in graph.get_all_asset_keys() if key.path[0] == "monthly_sales"
+        }
         self.assertEqual(
-            graph.get_all_asset_keys(),
+            monthly_keys,
             {fetch_key, source_key, product_key, target_key, summary_key, report_key},
         )
         self.assertEqual(graph.get(fetch_key).parent_keys, set())
@@ -66,6 +69,7 @@ class MonthlySalesTest(unittest.TestCase):
             asset
             for asset in loaded.assets or []
             if isinstance(asset, dg.AssetsDefinition)
+            and any(key.path[0] == "monthly_sales" for key in asset.keys)
         ]
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

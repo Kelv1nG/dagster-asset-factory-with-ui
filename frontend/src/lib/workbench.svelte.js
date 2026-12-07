@@ -1,6 +1,7 @@
+import { SvelteMap } from 'svelte/reactivity';
 import { api, outputsUrl, reportUrl } from './api.js';
 import { connect, disconnect, nodesFor, edgesFor, removeNode, renameNode } from './graph.mjs';
-import { FIELD_LABELS, excelSelectionMode, parseSetting, stopBodyMode } from './settings.js';
+import { FIELD_LABELS, bindingEntries, bindingNameError, bindingsFromYaml, bindingTypes, excelSelectionMode, parseSetting, stopBodyMode } from './settings.js';
 
 export function createWorkbench() {
   const model = $state({
@@ -34,6 +35,7 @@ export function createWorkbench() {
   });
   let toastTimer;
   let refreshVersion = 0;
+  const bindingDrafts = new SvelteMap();
   const extractionDrafts = new WeakMap();
 
   const currentRun = () => model.runs.find(
@@ -105,6 +107,7 @@ export function createWorkbench() {
     model.revision = report.revision;
     model.conflict = false;
     model.workspace = workspace;
+    bindingDrafts.clear();
     model.config = report.configuration;
     model.sql = report.sql;
     model.layout = report.layout;
@@ -151,6 +154,14 @@ export function createWorkbench() {
     }
     const destinations = new Map();
     for (const [name, settings] of Object.entries(model.config.steps)) {
+      if (settings.type === 'excel_report' && !bindingsFromYaml(settings)) {
+        const entries = bindingDrafts.get(settings) ?? bindingEntries(settings);
+        for (const entry of entries) {
+          const error = bindingNameError(entry, entries);
+          if (error) throw new Error(`${name}: ${error}`);
+          if (!entry.sql?.trim()) throw new Error(`${name}: Enter SQL for ${entry.name}.`);
+        }
+      }
       if (settings.type === 'excel_table' || settings.type === 'dbt_table') {
         if (settings.target_table != null || settings.type === 'excel_table') {
           try {
@@ -321,7 +332,7 @@ export function createWorkbench() {
         dbt_table: { depends_on: firstInput ? [firstInput[0]] : [], dbt_model: name, target_table: `processed.${name}` },
         excel_report: {
           depends_on: [], template_path: 'template.xlsx', output_filename: `${name}.xlsx`,
-          table_bindings: {}, scalar_bindings: {},
+          table_bindings: {}, row_bindings: {}, scalar_bindings: {},
         },
       }[type];
       config.steps[name] = { type, ...settings };
@@ -361,6 +372,19 @@ export function createWorkbench() {
     notify,
     changed,
     updateField,
+    bindingDrafts,
+    updateBindings(node, entries) {
+      bindingDrafts.set(node.settings, entries);
+      if (entries.every((entry) => !bindingNameError(entry, entries) && entry.sql?.trim())) {
+        for (const type of bindingTypes) {
+          node.settings[`${type}_bindings`] = Object.fromEntries(
+            entries.filter((entry) => entry.type === type).map(({ name, sql }) => [name, sql]),
+          );
+        }
+      }
+      notify();
+      changed();
+    },
     changeConnection,
     get nodes() { return model.config ? nodesFor(model.config) : []; },
     get edges() { return model.config ? edgesFor(model.config) : []; },
@@ -531,6 +555,7 @@ export function createWorkbench() {
     },
     remove(node) {
       if (!confirm(`Remove ${node.name} and its connections?`)) return;
+      bindingDrafts.delete(node.settings);
       removeNode(model.config, node.id);
       delete model.sql[node.id];
       delete model.layout[node.id];

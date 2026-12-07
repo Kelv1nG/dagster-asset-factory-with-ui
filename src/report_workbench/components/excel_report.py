@@ -27,6 +27,7 @@ class ExcelReportStep(dg.Model, dg.Resolvable):
         template_path: Template path, relative to the configuration folder or absolute.
         output_filename: Plain .xlsx filename inside the workspace's reports folder.
         table_bindings: Template context names mapped to SELECT queries returning rows.
+        row_bindings: Context names mapped to SELECTs returning one row as a mapping.
         scalar_bindings: Context names mapped to SELECTs returning one row and column.
 
     The template also receives report_name and partition (YYYY-MM). Queries can
@@ -38,6 +39,7 @@ class ExcelReportStep(dg.Model, dg.Resolvable):
     template_path: str
     output_filename: str
     table_bindings: dict[str, str]
+    row_bindings: dict[str, str] = Field(default_factory=dict)
     scalar_bindings: dict[str, str]
 
     def run(
@@ -69,9 +71,9 @@ class ExcelReportStep(dg.Model, dg.Resolvable):
             raise FileNotFoundError(
                 f"Run upstream assets first: {workspace.database_path}"
             )
-        # Both binding groups share one context and must preserve the built-in values.
+        # All binding groups share one context and must preserve the built-in values.
         reserved = {"report_name", "partition"}
-        names = list(self.table_bindings) + list(self.scalar_bindings)
+        names = [*self.table_bindings, *self.row_bindings, *self.scalar_bindings]
         if len(set(names)) != len(names) or reserved.intersection(names):
             raise ValueError(
                 "Template binding names must be unique and cannot replace report_name or partition"
@@ -93,6 +95,32 @@ class ExcelReportStep(dg.Model, dg.Resolvable):
                 context[name] = [
                     dict(zip(columns, row, strict=True)) for row in result.fetchall()
                 ]
+            for name, sql in self.row_bindings.items():
+                identifier(name)
+                if name.startswith("_") or name in {
+                    "true",
+                    "false",
+                    "none",
+                    "null",
+                    "and",
+                    "or",
+                    "not",
+                }:
+                    raise ValueError(
+                        f"Row binding {name!r} cannot be referenced in a template. "
+                        "Choose a name that starts with a letter and is not a template keyword."
+                    )
+                query, parameters = select_query(connection, sql, workspace)
+                result = connection.execute(query, parameters)
+                columns = [column[0] for column in result.description]
+                rows = result.fetchmany(2)
+                if len(rows) != 1 or not columns:
+                    raise ValueError(
+                        f"Row binding {name!r} must return exactly one row and at least one column"
+                    )
+                if len(set(columns)) != len(columns):
+                    raise ValueError(f"Row binding {name!r} has duplicate column names")
+                context[name] = dict(zip(columns, rows[0], strict=True))
             for name, sql in self.scalar_bindings.items():
                 identifier(name)
                 query, parameters = select_query(connection, sql, workspace)

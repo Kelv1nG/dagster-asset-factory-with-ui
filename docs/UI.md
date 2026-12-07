@@ -39,8 +39,10 @@ documentation assets are bundled locally. Requests use typed models in
 ## Workspace ownership
 
 On first launch into an empty workspace, the application copies the monthly sales
-example into `reports/monthly_sales`. Configuration, SQL, source workbook, and
-template edits then belong to this copy. Existing report folders are preserved.
+example into `reports/monthly_sales`. It also adds the single-row report example
+at `reports/single_row_report` when that folder is missing, including in existing
+workspaces. Configuration, SQL, source workbook, and template edits then belong
+to these copies. Existing report folders are preserved.
 The workspace also contains `output` (generated files), `workspaces` (working
 databases), `state` (Dagster history and captured logs), `runs` (launch journals),
 and `execution` (cached report snapshots, service ownership and asset status).
@@ -190,6 +192,14 @@ must contain all required months; folder naming does not aggregate data.
   that asset. Choose another asset name if it would reuse an existing model
   name. Custom dbt folders need their own `dbt_project.yml` and `profiles.yml`.
   SQL in an external project is edited in that project rather than in the panel.
+- In a **Report** node, select **Add binding** and enter a name, type, and
+  read-only SELECT query. **Table** returns a list of rows. **Row** requires
+  exactly one row and exposes its columns as `{{ name.column }}`. **Scalar**
+  requires one row and one column and exposes its value as `{{ name }}`.
+  A Row query that returns zero or multiple rows fails with an error naming
+  the binding. Connect the SQL transform that produces the queried table to
+  the Report node so it runs first. For report bindings defined by a template
+  expression, edit the bindings in YAML.
 - Add extraction, transformation, or rendering steps; connect an output port to
   an input port, or edit the dependency list in the settings panel. Connections
   control execution order; SQL and query bindings still name their input tables.

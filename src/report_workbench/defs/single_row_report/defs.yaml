@@ -1,0 +1,34 @@
+# One source table, one filtered row, and three fields in the report.
+type: my_project.components.report.ReportComponent
+attributes:
+  report_id: single_row_report
+  storage_path: null
+  sources:
+    region_metrics:
+      path: source.xlsx
+  steps:
+    raw:
+      type: excel_table
+      source: region_metrics
+      sheet: Metrics
+      table_name: RegionMetrics
+      target_table: inputs.region_metrics
+      column_types:
+        actual_sales: DECIMAL(18,2)
+        sales_target: DECIMAL(18,2)
+
+    selected_region:
+      type: dbt_table
+      depends_on: [raw]
+      dbt_model: selected_region
+      target_table: processed.selected_region
+
+    report:
+      type: excel_report
+      depends_on: [selected_region]
+      template_path: template.xlsx
+      output_filename: region_snapshot.xlsx
+      table_bindings: {}
+      row_bindings:
+        selected_region: SELECT * FROM processed.selected_region
+      scalar_bindings: {}

@@ -149,7 +149,7 @@ existing template API. The built-in `partition` and SQL `$partition_start` /
   start with `processed.<asset_name>`; existing steps without the setting keep
   their dbt-defined relation. `project_dir` defaults to `dbt`. See
   [dbt integration](DBT.md).
-- `excel_report`: read-only table/scalar queries bound to an authored workbook.
+- `excel_report` binds read-only SELECT queries to an authored workbook.
 
 This header selection ends before the row containing `END` in the `transaction_id`
 column. The reader searches that column below the header to the worksheet's apparent
@@ -176,6 +176,37 @@ literal tag; choose one of the three supported types when authoring the YAML.
 
 Dependencies control execution order. SQL and query bindings still explicitly
 name the database tables they read; dependencies do not infer those table names.
+
+## Excel report bindings
+
+An `excel_report` step maps binding names to read-only SELECT queries. Supply
+`table_bindings` and `scalar_bindings` as empty maps when unused.
+`row_bindings` is optional.
+
+| Binding | YAML field | Query result in the template |
+| --- | --- | --- |
+| Table | `table_bindings` | A list of rows for iteration. |
+| Row | `row_bindings` | Exactly one row with one or more uniquely named columns. Use `{{ name.column }}` to render a field. |
+| Scalar | `scalar_bindings` | Exactly one row and one column. Use `{{ name }}` to render the value. |
+
+Binding names must match `[A-Za-z_][A-Za-z0-9_]*` and be unique across all three
+maps. The built-in names `report_name` and `partition` are reserved. Use SQL
+aliases to give Row columns simple identifiers for dot access, or use key access
+such as `{{ name["Sales Target"] }}`. Template expressions forbid column names
+that start with an underscore in both dot and bracket access. Alias those
+columns in SQL to names such as `sales_target`. A Row query that returns zero
+or multiple rows fails with an error naming the binding. A query or template
+failure leaves the previous published workbook intact.
+
+Set `depends_on` to include the SQL transform that produces the relation used
+by the query. The bundled [single-row report example](../src/report_workbench/defs/single_row_report/README.md)
+declares `depends_on: [selected_region]` and uses this binding to render fields
+such as `{{ selected_region.actual_sales }}`.
+
+```yaml
+row_bindings:
+  selected_region: SELECT * FROM processed.selected_region
+```
 
 ## Migrating standalone component configuration
 

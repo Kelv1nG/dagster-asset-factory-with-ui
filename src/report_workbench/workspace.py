@@ -26,6 +26,7 @@ from report_workbench.report_workspace import identifier
 from report_workbench.ui_worker import write_json
 
 EXAMPLE = Path(__file__).parent / "defs/monthly_sales"
+SINGLE_ROW_EXAMPLE = Path(__file__).parent / "defs/single_row_report"
 ACTIVE = {"QUEUED", "RUNNING"}
 
 
@@ -47,6 +48,13 @@ class Workspace:
             shutil.copytree(
                 EXAMPLE,
                 self.root / "reports/monthly_sales",
+                ignore=shutil.ignore_patterns("__pycache__", "target", "logs"),
+            )
+        single_row = self.root / "reports/single_row_report"
+        if not single_row.exists():
+            shutil.copytree(
+                SINGLE_ROW_EXAMPLE,
+                single_row,
                 ignore=shutil.ignore_patterns("__pycache__", "target", "logs"),
             )
         self.library = ReportLibrary(self.root)

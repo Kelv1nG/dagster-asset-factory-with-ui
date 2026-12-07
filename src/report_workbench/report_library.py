@@ -844,6 +844,7 @@ class ReportLibrary:
                     "template_path": "template.xlsx",
                     "output_filename": f"{report_id}.xlsx",
                     "table_bindings": {},
+                    "row_bindings": {},
                     "scalar_bindings": {},
                 },
             },

@@ -102,6 +102,7 @@ class ReportComponentTest(unittest.TestCase):
         self.assertEqual(summary["dbt_model"], "summary")
         self.assertEqual(summary["project_dir"], "dbt")
         self.assertEqual(report["template_path"], "template.xlsx")
+        self.assertEqual(report["row_bindings"], {})
         self.assertEqual(report["scalar_bindings"], {"total": "SELECT 1"})
 
     def test_step_collection_fields_resolve_dagster_templates(self):
@@ -124,6 +125,7 @@ class ReportComponentTest(unittest.TestCase):
                             "template_path": "template.xlsx",
                             "output_filename": "report.xlsx",
                             "table_bindings": "{{ tables }}",
+                            "row_bindings": "{{ rows }}",
                             "scalar_bindings": "{{ scalars }}",
                         },
                     },
@@ -133,6 +135,7 @@ class ReportComponentTest(unittest.TestCase):
                 "overrides": {"unit_price": "DECIMAL(18,2)"},
                 "upstream": ["raw"],
                 "tables": {"rows": "SELECT * FROM inputs.sales"},
+                "rows": {"selected": "SELECT 1 AS amount"},
                 "scalars": {"total": "SELECT 1"},
             },
         )
@@ -143,6 +146,9 @@ class ReportComponentTest(unittest.TestCase):
         self.assertEqual(
             resolved.steps["report"].table_bindings,
             {"rows": "SELECT * FROM inputs.sales"},
+        )
+        self.assertEqual(
+            resolved.steps["report"].row_bindings, {"selected": "SELECT 1 AS amount"}
         )
         self.assertEqual(
             resolved.steps["report"].scalar_bindings, {"total": "SELECT 1"}

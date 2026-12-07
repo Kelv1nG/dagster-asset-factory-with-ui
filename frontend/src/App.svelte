@@ -201,6 +201,8 @@
           sql={model.sql}
           invalidValues={model.invalidValues}
           busy={workbench.busy}
+          bindingDraft={workbench.bindingDrafts.get(selectedNode?.settings)}
+          onbindings={workbench.updateBindings}
           onfield={workbench.updateField}
           onsql={updateSql}
           ondependency={workbench.changeConnection}

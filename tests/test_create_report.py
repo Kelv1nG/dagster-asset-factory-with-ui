@@ -66,6 +66,7 @@ class CreateReportTest(unittest.TestCase):
                 "template_path": "template.xlsx",
                 "output_filename": "new_report.xlsx",
                 "table_bindings": {},
+                "row_bindings": {},
                 "scalar_bindings": {},
             },
         )
@@ -106,7 +107,7 @@ class CreateReportTest(unittest.TestCase):
         self.assertFalse(shared.exists())
         self.assertEqual(
             {path.name for path in (self.workspace.root / "reports").iterdir()},
-            {"monthly_sales"},
+            {"monthly_sales", "single_row_report"},
         )
 
     def test_existing_report_and_unfinished_folder_are_never_overwritten(self):
@@ -143,7 +144,7 @@ class CreateReportTest(unittest.TestCase):
         ):
             self.workspace.create("new_report")
         self.assertFalse((self.workspace.root / "reports/new_report").exists())
-        self.assertEqual(len(self.workspace.overview()["reports"]), 1)
+        self.assertEqual(len(self.workspace.overview()["reports"]), 2)
 
     def test_share_removed_during_creation_is_not_recreated(self):
         shared = self.root / "shared"

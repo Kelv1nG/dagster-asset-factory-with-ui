@@ -2,6 +2,7 @@
 
 import json
 import re
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -35,6 +36,45 @@ class AnalystUITest(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
         self.workspace = Workspace(Path(self.directory.name) / "analyst")
         self.addCleanup(self.workspace.close)
+
+    def test_new_sandbox_lists_single_row_report_with_its_workbooks(self):
+        self.assertIn(
+            "single_row_report",
+            {report["id"] for report in self.workspace.overview()["reports"]},
+        )
+        report = self.workspace.report("single_row_report")
+        self.assertEqual(report["configuration"]["report_id"], "single_row_report")
+        folder = self.workspace.report_path("single_row_report")
+        self.assertTrue((folder / "source.xlsx").is_file())
+        self.assertTrue((folder / "template.xlsx").is_file())
+
+    def test_existing_sandbox_gains_single_row_report_without_replacing_monthly_sales(
+        self,
+    ):
+        root = Path(self.directory.name) / "existing"
+        reports = root / "reports"
+        reports.mkdir(parents=True)
+        shutil.copytree(
+            self.workspace.report_path("monthly_sales"), reports / "monthly_sales"
+        )
+        marker = reports / "monthly_sales" / "user-note.txt"
+        marker.write_text("keep this edit", encoding="utf-8")
+        existing = Workspace(root)
+        self.addCleanup(existing.close)
+        self.assertEqual(marker.read_text(encoding="utf-8"), "keep this edit")
+        self.assertIn(
+            "single_row_report",
+            {report["id"] for report in existing.overview()["reports"]},
+        )
+        self.assertEqual(
+            existing.report("single_row_report")["configuration"]["report_id"],
+            "single_row_report",
+        )
+        example_note = existing.report_path("single_row_report") / "user-note.txt"
+        example_note.write_text("my version", encoding="utf-8")
+        reopened = Workspace(root)
+        self.addCleanup(reopened.close)
+        self.assertEqual(example_note.read_text(encoding="utf-8"), "my version")
 
     def test_sandboxes_have_independent_bundles_and_reopen_preserves_edits(self):
         other = Workspace(Path(self.directory.name) / "other")

@@ -1473,3 +1473,75 @@ test('conflicting shared edits keep the draft and can be saved to a local copy',
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });
+
+async function openBindings(app, bindings) {
+  Object.assign(app.report.configuration.steps.report, bindings);
+  await app.click('[data-report="monthly_sales"]');
+  await app.click('[aria-label="Configure report"]');
+}
+
+function bindingEntries(app) {
+  return [...app.document.querySelectorAll('[data-binding]')];
+}
+
+async function editBinding(app, entry, field, value) {
+  const control = entry.querySelector(`[data-binding-field="${field}"]`);
+  control.value = value;
+  control.dispatchEvent(new app.window.Event(field === 'type' ? 'change' : 'input', { bubbles: true }));
+  await tick();
+}
+
+test('Report bindings load older maps, preserve queries on type changes and save named rows', async () => {
+  const app = await openApp();
+  try {
+    await openBindings(app, { table_bindings: { sales: 'SELECT * FROM sales' }, scalar_bindings: { total: 'SELECT 1' } });
+    const [table, scalar] = bindingEntries(app);
+    assert.equal(bindingEntries(app).length, 2);
+    await editBinding(app, table, 'type', 'row');
+    assert.equal(table.querySelector('textarea').value, 'SELECT * FROM sales');
+    await app.click('#add-binding');
+    const added = bindingEntries(app).find((entry) => entry.querySelector('textarea').value === '');
+    assert.equal(added.querySelector('select').value, 'row');
+    await app.click('#save');
+    assert.equal(app.calls.filter(({ options }) => options.method === 'PUT').length, 0);
+    await editBinding(app, added, 'sql', 'SELECT 2');
+    for (const invalid of ['', 'bad-name', 'sales', 'total', 'partition', 'report_name', '_row', 'true', 'false', 'none', 'null', 'and', 'or', 'not']) {
+      await editBinding(app, added, 'name', invalid);
+      await app.click('#save');
+      assert.equal(added.querySelector('input').value, invalid);
+      assert.equal(added.querySelector('input').getAttribute('aria-invalid'), 'true');
+      assert.equal(app.calls.filter(({ options }) => options.method === 'PUT').length, 0);
+    }
+    for (const type of ['table', 'scalar']) {
+      await editBinding(app, added, 'type', type);
+      assert.equal(added.querySelector('input').getAttribute('aria-invalid'), 'false');
+    }
+    await editBinding(app, added, 'type', 'row');
+    await editBinding(app, added, 'name', 'selected_region');
+    scalar.querySelector('button').click();
+    await tick();
+    await app.click('#save');
+    const saved = app.report.configuration.steps.report;
+    assert.deepEqual(saved.table_bindings, {});
+    assert.deepEqual(saved.row_bindings, { sales: 'SELECT * FROM sales', selected_region: 'SELECT 2' });
+    assert.deepEqual(saved.scalar_bindings, {});
+  } finally { app.close(); }
+});
+
+test('YAML-controlled binding maps keep every binding read-only during unrelated edits', async () => {
+  const app = await openApp();
+  try {
+    const bindings = { table_bindings: { sales: 'SELECT * FROM sales' }, row_bindings: '{{ rows }}', scalar_bindings: { total: 'SELECT 1' } };
+    await openBindings(app, bindings);
+    assert.match(app.byId('inspector').textContent, /edit.*in YAML/i);
+    assert.ok(app.byId('add-binding')?.disabled || !app.byId('add-binding'));
+    for (const control of app.document.querySelectorAll('[data-binding] input, [data-binding] select, [data-binding] textarea, [data-binding] button')) {
+      assert.ok(control.disabled);
+    }
+    await editSetting(app, 'output_filename', 'edited.xlsx', 'input');
+    await app.click('#save');
+    const saved = app.report.configuration.steps.report;
+    assert.equal(saved.output_filename, 'edited.xlsx');
+    for (const [key, value] of Object.entries(bindings)) assert.deepEqual(saved[key], value);
+  } finally { app.close(); }
+});

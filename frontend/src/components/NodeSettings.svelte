@@ -1,10 +1,11 @@
 <script>
+  import ReportBindings from './ReportBindings.svelte';
   import Icon from './Icon.svelte';
   import SettingField from './SettingField.svelte';
   import { TYPES } from '../lib/graph.mjs';
   import { FIELD_LABELS, excelSelectionMode, fieldsFor, sourceFilename, stopBodyMode } from '../lib/settings.js';
 
-  let { node, config, sql, invalidValues, busy, onfield, onsql, ondependency, onrename, onremove, onrun } = $props();
+  let { node, config, sql, invalidValues, busy, bindingDraft, onbindings, onfield, onsql, ondependency, onrename, onremove, onrun } = $props();
   const type = $derived(node ? TYPES[node.type] : null);
   const upstream = $derived(node ? Object.keys(config.steps).filter((name) => name !== node.id) : []);
   const bodyGroupOpen = new WeakMap();
@@ -157,6 +158,10 @@
           />
         {/if}
       {/each}
+      {#if node.type === 'excel_report'}
+        <ReportBindings settings={node.settings} draft={bindingDraft} disabled={busy}
+          onchange={(entries) => onbindings(node, entries)} />
+      {/if}
       {#if node.type === 'source'}
         <label class="field">
           <span>Saved copy filename</span>

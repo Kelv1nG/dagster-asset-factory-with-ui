@@ -81,7 +81,11 @@ class SharedReportTest(unittest.TestCase):
         )
         self.assertEqual(
             {(report["location"], report["id"]) for report in overview["reports"]},
-            {("shared", "monthly_sales"), ("local", "monthly_sales")},
+            {
+                ("shared", "monthly_sales"),
+                ("local", "monthly_sales"),
+                ("local", "single_row_report"),
+            },
         )
         self.assertEqual(
             reopened.report("monthly_sales", "shared")["location"], "shared"

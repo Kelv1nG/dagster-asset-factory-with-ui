@@ -1,0 +1,8 @@
+name: single_row_report
+version: '1.0.0'
+config-version: 2
+profile: report
+model-paths: [models]
+models:
+  single_row_report:
+    +materialized: table

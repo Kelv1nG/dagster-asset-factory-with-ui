@@ -17,11 +17,9 @@ export const FIELD_LABELS = {
   project_dir: 'dbt project folder',
   template_path: 'Template workbook',
   output_filename: 'Output filename',
-  table_bindings: 'Table bindings',
-  scalar_bindings: 'Scalar bindings',
 };
 
-const JSON_FIELDS = new Set(['columns', 'column_types', 'table_bindings', 'scalar_bindings']);
+const JSON_FIELDS = new Set(['columns', 'column_types']);
 
 export function stopBodyMode(settings) {
   if (settings.stop_before != null) return 'stop_before';
@@ -71,7 +69,7 @@ export function fieldsFor(node) {
       'column_types',
     ],
     dbt_table: [],
-    excel_report: ['template_path', 'output_filename', 'table_bindings', 'scalar_bindings'],
+    excel_report: ['template_path', 'output_filename'],
   }[node.type];
   return keys.map((key) => ({
     key,
@@ -86,4 +84,33 @@ export function sourceFilename(node) {
     return node.settings.path.split(/[\\/]/).pop();
   }
   return node.settings.output_filename ?? `${node.name}.xlsx`;
+}
+
+export const bindingTypes = ['table', 'row', 'scalar'];
+
+export function bindingsFromYaml(settings) {
+  return bindingTypes.some((type) => typeof settings[`${type}_bindings`] === 'string');
+}
+
+export function bindingEntries(settings) {
+  return bindingTypes.flatMap((type) => {
+    const map = settings[`${type}_bindings`];
+    if (!map || typeof map !== 'object') return [];
+    return Object.entries(map).map(([name, sql]) => ({ id: `${type}:${name}`, type, name, sql }));
+  });
+}
+
+export function bindingNameError(entry, entries) {
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(entry.name)) {
+    return 'Start with a letter or underscore and use only letters, numbers, or underscores.';
+  }
+  if (['report_name', 'partition'].includes(entry.name)) return 'This name is reserved.';
+  if (entry.type === 'row' && (entry.name.startsWith('_')
+    || ['true', 'false', 'none', 'null', 'and', 'or', 'not'].includes(entry.name))) {
+    return 'Templates cannot reference this Row name. Start with a letter and avoid template keywords.';
+  }
+  if (entries.some((other) => other.id !== entry.id && other.name === entry.name)) {
+    return 'Choose a unique binding name.';
+  }
+  return '';
 }
