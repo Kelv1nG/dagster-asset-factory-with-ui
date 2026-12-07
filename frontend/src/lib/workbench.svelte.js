@@ -116,14 +116,55 @@ export function createWorkbench() {
     if (workspace.warnings?.length) notify(workspace.warnings.join('\n'));
   }
 
+  function destinationOwner(name, value) {
+    return Object.entries(model.config.steps).find(([otherName, step]) => otherName !== name
+      && (step.type === 'excel_table' || step.type === 'dbt_table')
+      && typeof step.target_table === 'string'
+      && step.target_table.toLowerCase() === value.toLowerCase())?.[0];
+  }
+
+  function reconcileDestinationDrafts() {
+    for (const [key, text] of Object.entries(model.invalidValues)) {
+      if (!key.endsWith(':target_table')) continue;
+      const name = key.slice(0, -':target_table'.length);
+      const step = model.config.steps[name];
+      if (!step || (step.type !== 'excel_table' && step.type !== 'dbt_table')) continue;
+      let value;
+      try {
+        value = parseSetting('target_table', text);
+      } catch {
+        continue;
+      }
+      if (destinationOwner(name, value)) continue;
+      step.target_table = value;
+      delete model.invalidValues[key];
+    }
+  }
+
   function draft() {
+    reconcileDestinationDrafts();
     if (Object.keys(model.invalidValues).length) {
       throw new Error('Correct the highlighted settings before saving.');
     }
     if (!Object.keys(model.config.steps).length) {
       throw new Error('Add at least one processing step before saving.');
     }
+    const destinations = new Map();
     for (const [name, settings] of Object.entries(model.config.steps)) {
+      if (settings.type === 'excel_table' || settings.type === 'dbt_table') {
+        if (settings.target_table != null || settings.type === 'excel_table') {
+          try {
+            parseSetting('target_table', settings.target_table);
+          } catch (error) {
+            throw new Error(`${name}: ${error.message}`);
+          }
+          const key = settings.target_table.toLowerCase();
+          if (destinations.has(key)) {
+            throw new Error(`${name}: Destination table ${settings.target_table} is already used by ${destinations.get(key)}.`);
+          }
+          destinations.set(key, name);
+        }
+      }
       if (settings.type !== 'excel_table' || settings.table_name != null) continue;
       const mode = stopBodyMode(settings);
       if (mode === 'default') continue;
@@ -154,6 +195,10 @@ export function createWorkbench() {
     const draftKey = `${node.id}:${key}`;
     try {
       const value = parseSetting(key, text);
+      if (key === 'target_table') {
+        const owner = destinationOwner(node.id, value);
+        if (owner) throw new Error(`${value} is already used by ${owner}.`);
+      }
       if (key === 'extraction_mode') {
         if (!['table_name', 'columns'].includes(value)) {
           throw new Error('Choose Excel Table or Column headers.');
@@ -236,6 +281,7 @@ export function createWorkbench() {
       }
       if (node.type === 'source' && key === 'output_filename') node.settings.filename_mode = 'custom';
       delete model.invalidValues[draftKey];
+      if (key === 'target_table') reconcileDestinationDrafts();
       notify();
     } catch (error) {
       model.invalidValues[draftKey] = text;
@@ -272,7 +318,7 @@ export function createWorkbench() {
           source: Object.keys(config.sources || {})[0] || '',
           sheet: 'Sales', columns: [], target_table: `inputs.${name}`,
         },
-        dbt_table: { depends_on: firstInput ? [firstInput[0]] : [], dbt_model: name },
+        dbt_table: { depends_on: firstInput ? [firstInput[0]] : [], dbt_model: name, target_table: `processed.${name}` },
         excel_report: {
           depends_on: [], template_path: 'template.xlsx', output_filename: `${name}.xlsx`,
           table_bindings: {}, scalar_bindings: {},

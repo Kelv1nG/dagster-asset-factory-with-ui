@@ -577,6 +577,7 @@ test('renaming a SQL asset preserves its position, SQL draft, and connected step
     await waitFor(() => app.report.configuration.steps.regional_summary);
     assert.equal(app.report.configuration.steps.summary, undefined);
     assert.equal(app.report.configuration.steps.regional_summary.dbt_model, 'summary');
+    assert.equal(app.report.configuration.steps.regional_summary.target_table, undefined);
     assert.deepEqual(app.report.configuration.steps.report.depends_on, ['regional_summary']);
     assert.equal(app.report.sql.regional_summary, 'select 42 as total');
     assert.deepEqual(app.errors, []);
@@ -592,6 +593,11 @@ test('SQL model and dbt project fields live in collapsed Advanced settings', asy
     assert.equal(advanced.open, false);
     assert.ok(app.byId('model-sql'));
     assert.equal(advanced.contains(app.byId('model-sql')), false);
+    const destination = app.document.querySelector('[data-field="target_table"]');
+    assert.ok(destination);
+    assert.equal(destination.value, '');
+    assert.equal(advanced.contains(destination), false);
+    assert.match(destination.closest('label').textContent, /dbt configuration chooses/i);
     assert.equal(advanced.querySelector('[data-field="dbt_model"]').value, 'summary');
     assert.equal(advanced.querySelector('[data-field="project_dir"]').value, 'dbt');
     assert.equal(app.document.querySelector('[data-model-reference]'), null);
@@ -605,6 +611,89 @@ test('SQL model and dbt project fields live in collapsed Advanced settings', asy
     assert.equal(app.report.configuration.steps.summary.dbt_model, 'alternate_summary');
     assert.equal(app.report.configuration.steps.summary.project_dir, 'custom_dbt');
     assert.match(app.document.querySelector('[data-model-reference]').textContent, /alternate_summary/);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('SQL destination accepts a schema.table name and stays fixed when the asset is renamed', async () => {
+  const app = await openApp();
+  try {
+    await app.click('[aria-label="Configure summary"]');
+    await editSetting(app, 'target_table', 'somePreheader.table_name', 'input');
+    await app.click('#rename-node');
+    app.byId('new-name').value = 'renamed_summary';
+    app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => app.document.querySelector('[data-node="renamed_summary"]'));
+    assert.equal(app.document.querySelector('[data-field="target_table"]').value, 'somePreheader.table_name');
+    await app.click('#save');
+    assert.equal(app.report.configuration.steps.renamed_summary.target_table, 'somePreheader.table_name');
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('SQL destination rejects malformed names before saving', async () => {
+  const app = await openApp();
+  try {
+    await app.click('[aria-label="Configure summary"]');
+    await editSetting(app, 'target_table', 'processed.bad-name', 'input');
+    assert.equal(app.document.querySelector('[data-field="target_table"]').getAttribute('aria-invalid'), 'true');
+    assert.match(app.byId('notice').textContent, /schema\.table/i);
+    await app.click('#save');
+    assert.equal(app.calls.filter(({ options }) => options.method === 'PUT').length, 0);
+    assert.match(app.byId('notice').textContent, /highlighted settings/i);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('SQL destination rejects a case-insensitive collision with an Excel destination', async () => {
+  const app = await openApp();
+  try {
+    await app.click('[aria-label="Configure summary"]');
+    await editSetting(app, 'target_table', 'INPUTS.SALES', 'input');
+    assert.equal(app.document.querySelector('[data-field="target_table"]').getAttribute('aria-invalid'), 'true');
+    assert.match(app.byId('notice').textContent, /already used by raw/i);
+    await app.click('#save');
+    assert.equal(app.calls.filter(({ options }) => options.method === 'PUT').length, 0);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('moving the other destination away accepts a previously colliding SQL draft', async () => {
+  const app = await openApp();
+  try {
+    await app.click('[aria-label="Configure summary"]');
+    await editSetting(app, 'target_table', 'INPUTS.SALES', 'input');
+    assert.equal(app.document.querySelector('[data-field="target_table"]').getAttribute('aria-invalid'), 'true');
+    await app.click('[aria-label="Configure raw"]');
+    await editSetting(app, 'target_table', 'inputs.renamed_sales', 'input');
+    await app.click('[aria-label="Configure summary"]');
+    const destination = app.document.querySelector('[data-field="target_table"]');
+    assert.equal(destination.value, 'INPUTS.SALES');
+    assert.equal(destination.getAttribute('aria-invalid'), 'false');
+    await app.click('#save');
+    assert.equal(app.report.configuration.steps.raw.target_table, 'inputs.renamed_sales');
+    assert.equal(app.report.configuration.steps.summary.target_table, 'INPUTS.SALES');
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('SQL destination rejects a case-insensitive collision with another SQL destination', async () => {
+  const app = await openApp();
+  try {
+    await app.click('[aria-label="Configure summary"]');
+    await editSetting(app, 'target_table', 'processed.summary', 'input');
+    await app.click('#add-step');
+    await app.click('[data-add="dbt_table"]');
+    app.byId('new-name').value = 'overview';
+    app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => app.document.querySelector('[data-node="overview"]'));
+    await editSetting(app, 'target_table', 'Processed.SUMMARY', 'input');
+    assert.equal(app.document.querySelector('[data-field="target_table"]').getAttribute('aria-invalid'), 'true');
+    assert.match(app.byId('notice').textContent, /already used by summary/i);
+    await app.click('#save');
+    assert.equal(app.calls.filter(({ options }) => options.method === 'PUT').length, 0);
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });
@@ -662,8 +751,12 @@ test('a new report SQL asset starts from its first imported table', async () => 
     app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
     await waitFor(() => app.document.querySelector('[data-node="overview"]'));
     assert.equal(app.byId('model-sql').value, 'select *\nfrom inputs.data\n');
+    const destination = app.document.querySelector('[data-field="target_table"]');
+    assert.equal(destination.value, 'processed.overview');
+    assert.equal(app.document.querySelector('[data-group="sql-advanced"]').contains(destination), false);
     await app.click('#save');
     assert.equal(app.report.configuration.steps.overview.dbt_model, 'overview');
+    assert.equal(app.report.configuration.steps.overview.target_table, 'processed.overview');
     assert.equal(app.report.configuration.steps.overview.project_dir, undefined);
     assert.deepEqual(app.report.configuration.steps.overview.depends_on, ['raw']);
     assert.equal(app.report.sql.overview, 'select *\nfrom inputs.data\n');

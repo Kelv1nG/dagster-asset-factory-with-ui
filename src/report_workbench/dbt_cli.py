@@ -7,14 +7,14 @@ import sys
 from pathlib import Path
 
 
-def run_model(
-    project: Path, artifacts: Path, model: str, variables: dict
-) -> tuple[dict, dict]:
-    """Run one real dbt model and read this invocation's JSON artifacts.
-
-    Output streams to the worker console. Profiles stay with the project; dbt
-    target and log files belong to the sandbox's invocation directory.
-    """
+def _invoke(
+    project: Path,
+    artifacts: Path,
+    action: str,
+    variables: dict,
+    model: str | None = None,
+) -> None:
+    """Run a dbt CLI action with isolated artifacts and interrupt handling."""
     project, artifacts = project.resolve(), artifacts.resolve()
     artifacts.mkdir(parents=True, exist_ok=True)
     command = [
@@ -23,7 +23,7 @@ def run_model(
         "report_workbench.dbt_cli",
         "--no-use-colors",
         "--write-json",
-        "run",
+        action,
         "--project-dir",
         str(project),
         "--profiles-dir",
@@ -32,11 +32,10 @@ def run_model(
         str(artifacts),
         "--log-path",
         str(artifacts / "logs"),
-        "--select",
-        model,
-        "--vars",
-        json.dumps(variables),
     ]
+    if model is not None:
+        command.extend(["--select", model])
+    command.extend(["--vars", json.dumps(variables)])
     process = subprocess.Popen(
         command,
         cwd=project,
@@ -80,6 +79,23 @@ def run_model(
         raise DagsterDbtCliRuntimeError(
             description=f"dbt failed with exit code {returncode}. See console output and {artifacts / 'logs/dbt.log'}."
         )
+
+
+def parse_project(project: Path, artifacts: Path, variables: dict) -> dict:
+    """Resolve dbt model relations without materializing any database objects."""
+    _invoke(project, artifacts, "parse", variables)
+    return json.loads((artifacts / "manifest.json").read_text(encoding="utf-8"))
+
+
+def run_model(
+    project: Path, artifacts: Path, model: str, variables: dict
+) -> tuple[dict, dict]:
+    """Run one real dbt model and read this invocation's JSON artifacts.
+
+    Output streams to the worker console. Profiles stay with the project; dbt
+    target and log files belong to the sandbox's invocation directory.
+    """
+    _invoke(project, artifacts, "run", variables, model)
     return (
         json.loads((artifacts / "manifest.json").read_text(encoding="utf-8")),
         json.loads((artifacts / "run_results.json").read_text(encoding="utf-8")),

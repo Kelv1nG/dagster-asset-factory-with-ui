@@ -3,6 +3,7 @@
 from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Literal, Self
+from uuid import uuid4
 
 import dagster as dg
 import duckdb
@@ -146,6 +147,7 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
         asset_name: str,
         base_path: Path = PROJECT_ROOT,
         source_filename: str | None = None,
+        dbt_models: dict[str, tuple[str, str, str | None]] | None = None,
     ) -> dict[str, str | int]:
         """Stage and extract a workbook, replacing only this asset's destination.
 
@@ -154,6 +156,7 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
             asset_name: Step name supplied by the containing report.
             base_path: Report configuration folder for resolving relative input paths.
             source_filename: Published name of a referenced named source workbook.
+            dbt_models: SQL models whose existing output must not be replaced.
 
         Returns:
             Dagster metadata with database, staged source, and preview paths,
@@ -236,6 +239,36 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
                     )
                     table = reader.extract(match)
             frame = table_frame(table, column_types)
+            if dbt_models and workspace.database_path.is_file():
+                schema, table_name = self.target_table.split(".")
+                with duckdb.connect(
+                    str(workspace.database_path), read_only=True
+                ) as inspection:
+                    row = inspection.execute(
+                        "SELECT EXISTS (SELECT 1 FROM information_schema.tables "
+                        "WHERE lower(table_schema) = lower(?) "
+                        "AND lower(table_name) = lower(?))",
+                        [schema, table_name],
+                    ).fetchone()
+                    assert row is not None  # SELECT EXISTS always returns one row.
+                    exists = row[0]
+                if exists:
+                    from report_workbench.components.dbt_table import (
+                        planned_model_relations,
+                    )
+
+                    relations = planned_model_relations(
+                        workspace,
+                        base_path,
+                        dbt_models,
+                        workspace.directory / "dbt" / uuid4().hex / "excel_preflight",
+                    )
+                    for sql_name, relation in relations.items():
+                        if relation.casefold() == self.target_table.casefold():
+                            raise ValueError(
+                                f"Excel destination {self.target_table!r} would "
+                                f"replace SQL step {sql_name!r} output"
+                            )
             with duckdb.connect(str(workspace.database_path)) as connection:
                 # Use the generic Arrow stream interface without requiring PyArrow.
                 connection.register("_excel_source", ArrowFrame(frame))
