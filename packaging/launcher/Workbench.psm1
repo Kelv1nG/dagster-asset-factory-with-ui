@@ -24,7 +24,9 @@ function Write-WorkbenchText([string]$Path, [string]$Value) {
     try {
         $encoding = [Text.UTF8Encoding]::new($false)
         [IO.File]::WriteAllText($temporary, $Value, $encoding)
-        if ([IO.File]::Exists($Path)) { [IO.File]::Replace($temporary, $Path, $null) }
+        # PowerShell 5.1 converts $null to an empty string for .NET string
+        # arguments. File.Replace needs a true null to omit the backup path.
+        if ([IO.File]::Exists($Path)) { [IO.File]::Replace($temporary, $Path, [NullString]::Value) }
         else { [IO.File]::Move($temporary, $Path) }
     } finally {
         if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) }
@@ -254,7 +256,9 @@ function Install-WorkbenchRelease([string]$FeedRoot, [string]$CacheRoot, $Manife
             '-I', '-B', '-X', 'utf8', '-m', 'my_project.packaging_smoke', '--imports-only',
             '--release', $payload, '--workspace', (Join-Path $staging 'verification-sandbox'), '--receipt', (Join-Path $staging 'verification.json')
         )
-        $null = Wait-WorkbenchWorker $worker -TimeoutSeconds 90
+        # First-use imports can be slow in a freshly extracted Windows runtime.
+        # This runs once per installed release, never on ordinary cache reuse.
+        $null = Wait-WorkbenchWorker $worker -TimeoutSeconds 300
         Write-WorkbenchJson (Join-Path $payload '.installed.json') $Manifest
         [void][IO.Directory]::CreateDirectory((Split-Path -Parent $directory))
         [IO.Directory]::Move($payload, $directory)
@@ -319,7 +323,7 @@ function Start-WorkbenchApplication([string]$Directory, [string]$Workspace, [str
     if ($null -eq $process) { throw "Windows could not start Report Workbench." }
     try {
         $watch = [Diagnostics.Stopwatch]::StartNew()
-        while ($watch.Elapsed.TotalSeconds -lt 30) {
+        while ($watch.Elapsed.TotalSeconds -lt 90) {
             $ready = Get-WorkbenchReady $Workspace
             if ($null -ne $ready) {
                 if ($ready.Pid -eq $process.Id -and $ready.BuildId -ceq $Manifest.build_id) { return $ready }
@@ -330,7 +334,7 @@ function Start-WorkbenchApplication([string]$Directory, [string]$Workspace, [str
             if ($process.HasExited) { throw "Report Workbench exited during startup. See $log" }
             Start-Sleep -Milliseconds 100
         }
-        throw "Report Workbench did not become ready within 30 seconds. See $log"
+        throw "Report Workbench did not become ready within 90 seconds. See $log"
     } catch {
         Stop-WorkbenchOwnedProcess $process
         throw

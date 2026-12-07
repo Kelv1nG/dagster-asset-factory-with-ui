@@ -8,10 +8,47 @@ import duckdb
 from openpyxl import Workbook, load_workbook
 from openpyxl.worksheet.table import Table
 
+from report_workbench.components.excel_table import ExcelTableStep
 from tests.report_helpers import COLUMN_TYPES, SOURCE, raw_component, workspace
 
 
 class ExcelTableTest(unittest.TestCase):
+    def test_inclusive_marker_in_numeric_column_preserves_previous_outputs(self):
+        with tempfile.TemporaryDirectory() as root:
+            target = workspace(root)
+            raw_component().run(target, "raw")
+            preview = target.inputs_dir / "raw.xlsx"
+            previous_export = preview.read_bytes()
+
+            source = Path(root) / "marker-price.xlsx"
+            workbook = Workbook()
+            sheet = workbook.active
+            sheet.title = "Sales"
+            sheet.append(["transaction_id", "unit_price"])
+            sheet.append(["new", 60])
+            sheet["B5"] = "END"
+            workbook.save(source)
+            workbook.close()
+            step = ExcelTableStep(
+                source_path=str(source),
+                sheet="Sales",
+                columns=["transaction_id", "unit_price"],
+                column_types={"unit_price": "DECIMAL(18,2)"},
+                target_table="inputs.sales",
+                stop_at="END",
+                marker_header="unit_price",
+            )
+            with self.assertRaisesRegex(RuntimeError, "column 'unit_price'.*Sales!B5"):
+                step.run(target, "raw")
+            self.assertEqual(preview.read_bytes(), previous_export)
+            with duckdb.connect(str(target.database_path)) as connection:
+                self.assertEqual(
+                    connection.execute(
+                        "SELECT COUNT(*), MIN(unit_price) FROM inputs.sales"
+                    ).fetchone(),
+                    (10, Decimal("50.00")),
+                )
+
     def test_inferred_headers_remain_literal_text_in_inspection_workbooks(self):
         with tempfile.TemporaryDirectory() as root:
             source = Path(root) / "literal_headers.xlsx"
@@ -55,8 +92,6 @@ class ExcelTableTest(unittest.TestCase):
                 self.assertEqual(exported.active["C2"].value, 12.5)
 
     def test_omitted_and_empty_overrides_infer_every_column(self):
-        from my_project.components.excel_table import ExcelTableStep
-
         fields = raw_component().model_dump(exclude={"column_types"})
         components = [
             ExcelTableStep(**fields),

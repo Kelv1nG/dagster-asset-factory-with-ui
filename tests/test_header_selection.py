@@ -6,10 +6,11 @@ from decimal import Decimal
 from pathlib import Path
 
 import duckdb
+import yaml
 from openpyxl import Workbook, load_workbook
 from openpyxl.worksheet.table import Table
 
-from my_project.components.excel_table import ExcelTableStep
+from report_workbench.components.excel_table import ExcelTableStep
 from tests.report_helpers import workspace
 
 
@@ -52,6 +53,27 @@ def scattered_source(path, *, native=False):
     workbook.close()
 
 
+def marker_source(path):
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Data"
+    for cell, value in {
+        "B2": "column1",
+        "D2": "column2",
+        "B3": "first",
+        "D3": "east",
+        "B5": "second",
+        "D5": "west",
+        "B7": "END",
+        "F7": "END",
+        "B8": "after",
+        "D8": "END",
+    }.items():
+        sheet[cell] = value
+    workbook.save(path)
+    workbook.close()
+
+
 def selected_step(source, **overrides):
     fields = {
         "source_path": str(source),
@@ -65,6 +87,386 @@ def selected_step(source, **overrides):
 
 
 class HeaderSelectionTest(unittest.TestCase):
+    def test_blank_row_count_changes_header_body_boundary(self):
+        with tempfile.TemporaryDirectory() as root:
+            source = Path(root) / "blank_rows.xlsx"
+            workbook = Workbook()
+            sheet = workbook.active
+            sheet.title = "Data"
+            for cell, value in {
+                "A1": "id",
+                "B1": "amount",
+                "A2": "first",
+                "B2": 1,
+                "A4": "second",
+                "B4": 2,
+                "A6": "third",
+                "B6": 3,
+            }.items():
+                sheet[cell] = value
+            workbook.save(source)
+            workbook.close()
+
+            target = workspace(root)
+            for count, expected in (
+                (1, [("first", 1)]),
+                (
+                    2,
+                    [
+                        ("first", 1),
+                        (None, None),
+                        ("second", 2),
+                        (None, None),
+                        ("third", 3),
+                    ],
+                ),
+            ):
+                with self.subTest(blank_rows=count):
+                    name = f"rows_{count}"
+                    step = selected_step(
+                        source,
+                        columns=["id", "amount"],
+                        column_types={},
+                        target_table=f"inputs.{name}",
+                        blank_rows=count,
+                    )
+                    self.assertEqual(step.run(target, name)["row_count"], len(expected))
+                    with duckdb.connect(
+                        str(target.database_path), read_only=True
+                    ) as connection:
+                        self.assertEqual(
+                            connection.execute(
+                                f"SELECT * FROM inputs.{name}"
+                            ).fetchall(),
+                            expected,
+                        )
+
+    def test_blank_row_count_requires_positive_integer_and_header_default_mode(self):
+        for count in (0, -1, 1.5, "not-a-number"):
+            with self.subTest(blank_rows=count), self.assertRaises(ValueError):
+                selected_step("unused.xlsx", blank_rows=count)
+        for overrides in (
+            {"columns": None, "table_name": "Orders", "blank_rows": 3},
+            {"stop_before": "END", "marker_header": "order_id", "blank_rows": 3},
+        ):
+            with (
+                self.subTest(overrides=overrides),
+                self.assertRaisesRegex(ValueError, "blank_rows.*(columns|marker)"),
+            ):
+                selected_step("unused.xlsx", **overrides)
+
+    def test_marker_settings_validate_before_ingestion(self):
+        fields = {
+            "source_path": "unused.xlsx",
+            "sheet": "Data",
+            "columns": ["order_id", "amount"],
+            "target_table": "inputs.orders",
+        }
+        for load in (
+            ExcelTableStep.model_validate,
+            lambda settings: ExcelTableStep.resolve_from_yaml(yaml.safe_dump(settings)),
+        ):
+            for mode in ("stop_at", "stop_before"):
+                with self.subTest(load=load, mode=mode):
+                    step = load(
+                        {**fields, mode: "{{ marker }}", "marker_header": "Order-ID"}
+                    )
+                    self.assertEqual(getattr(step, mode), "{{ marker }}")
+                    self.assertEqual(step.marker_header, "Order-ID")
+
+            for settings, message in (
+                (
+                    {"stop_at": "END", "stop_before": "END", "marker_header": "amount"},
+                    "stop_at.*stop_before",
+                ),
+                ({"stop_at": "_ - ", "marker_header": "amount"}, "marker.*nonempty"),
+                ({"stop_at": "END"}, "marker_header.*required"),
+                ({"marker_header": "amount"}, "marker_header.*requires"),
+                (
+                    {"stop_at": "END", "marker_header": "unknown"},
+                    "marker_header.*columns",
+                ),
+                ({"stop_at": "END", "marker_header": "_ -"}, "marker_header.*nonempty"),
+                (
+                    {
+                        "stop_at": "END",
+                        "marker_header": "amount",
+                        "columns": ["amount", "AMOUNT"],
+                    },
+                    "marker_header.*columns",
+                ),
+                (
+                    {
+                        "stop_at": "END",
+                        "marker_header": "amount",
+                        "columns": None,
+                        "table_name": "Orders",
+                    },
+                    "table_name",
+                ),
+                (
+                    {
+                        "stop_at": "END",
+                        "marker_header": "amount",
+                        "marker_columns": ["D"],
+                    },
+                    "marker_columns",
+                ),
+            ):
+                with (
+                    self.subTest(load=load, settings=settings),
+                    self.assertRaisesRegex(ValueError, message),
+                ):
+                    load({**fields, **settings})
+
+        expression = "Amount {{ reporting_period.calendar_end:MMDDYYYY }}"
+        step = ExcelTableStep.resolve_from_yaml(
+            yaml.safe_dump(
+                {
+                    **fields,
+                    "columns": [expression],
+                    "stop_before": "END",
+                    "marker_header": expression,
+                }
+            ),
+        )
+        self.assertEqual(step.columns, [expression])
+        self.assertEqual(step.marker_header, expression)
+
+    def test_markers_set_the_body_boundary_in_one_selected_column(self):
+        with tempfile.TemporaryDirectory() as root:
+            source = Path(root) / "markers.xlsx"
+            marker_source(source)
+            target = workspace(root)
+            headers = ["column2", "column1"]
+            body = [("east", "first"), (None, None), ("west", "second")]
+            through_marker = [*body, (None, None), (None, "END")]
+            for settings, expected in (
+                ({"stop_before": " end ", "marker_header": "COLUMN1"}, body),
+                ({"stop_at": "END", "marker_header": "column1"}, through_marker),
+                ({}, [*through_marker, ("END", "after")]),
+            ):
+                with self.subTest(settings=settings):
+                    step = selected_step(
+                        source, columns=headers, column_types={}, **settings
+                    )
+                    metadata = step.run(target, "orders")
+                    self.assertEqual(metadata["row_count"], len(expected))
+                    with duckdb.connect(str(target.database_path)) as connection:
+                        result = connection.execute(
+                            "SELECT * FROM inputs.orders ORDER BY rowid"
+                        )
+                        self.assertEqual(
+                            [column[0] for column in result.description], headers
+                        )
+                        self.assertEqual(result.fetchall(), expected)
+
+    def test_missing_and_repeated_markers_preserve_previous_outputs(self):
+        with tempfile.TemporaryDirectory() as root:
+            source = Path(root) / "markers.xlsx"
+            target = workspace(root)
+            fields = {"columns": ["column1", "column2"], "column_types": {}}
+            marker_source(source)
+            selected_step(source, **fields).run(target, "orders")
+            preview = target.inputs_dir / "orders.xlsx"
+            previous_export = preview.read_bytes()
+            with duckdb.connect(str(target.database_path)) as connection:
+                previous_rows = connection.execute(
+                    "SELECT * FROM inputs.orders ORDER BY rowid"
+                ).fetchall()
+
+            step = selected_step(
+                source, **fields, stop_before="END", marker_header="column1"
+            )
+            for cell, value, diagnostic in (
+                ("B7", None, "STOP_MARKER_NOT_FOUND"),
+                ("B10", "END", "AMBIGUOUS_STOP_MARKER"),
+            ):
+                with self.subTest(cell=cell):
+                    marker_source(source)
+                    workbook = load_workbook(source)
+                    workbook["Data"][cell] = value
+                    workbook.save(source)
+                    workbook.close()
+                    with self.assertRaisesRegex(RuntimeError, diagnostic) as raised:
+                        step.run(target, "orders")
+                    for context in (
+                        "markers.xlsx",
+                        "sheet Data",
+                        "['column1', 'column2']",
+                    ):
+                        self.assertIn(context, str(raised.exception))
+                    self.assertEqual(preview.read_bytes(), previous_export)
+                    with duckdb.connect(str(target.database_path)) as connection:
+                        self.assertEqual(
+                            connection.execute(
+                                "SELECT * FROM inputs.orders ORDER BY rowid"
+                            ).fetchall(),
+                            previous_rows,
+                        )
+
+    def test_valid_header_block_can_match_after_an_ambiguous_marker_projection(self):
+        with tempfile.TemporaryDirectory() as root:
+            source = Path(root) / "markers.xlsx"
+            marker_source(source)
+            workbook = load_workbook(source)
+            sheet = workbook["Data"]
+            sheet["B11"] = "column1"
+            sheet["D11"] = "column2"
+            sheet["B12"] = "later block"
+            sheet["B13"] = "END"
+            workbook.save(source)
+            workbook.close()
+            target = workspace(root)
+            selected_step(
+                source,
+                columns=["column1", "column2"],
+                column_types={},
+                stop_before="END",
+                marker_header="column1",
+            ).run(target, "orders")
+            with duckdb.connect(str(target.database_path)) as connection:
+                self.assertEqual(
+                    connection.execute("SELECT * FROM inputs.orders").fetchall(),
+                    [("later block", None)],
+                )
+
+    def test_period_headers_resolve_names_and_types_for_each_selected_month(self):
+        header = (
+            "Sales {{ (reporting_period - 1M).calendar_end:MMDDYYYY }}"
+            " - {{ reporting_period.business_end:MMDDYYYY }}"
+        )
+        with tempfile.TemporaryDirectory() as root:
+            source = Path(root) / "period.xlsx"
+            step = selected_step(
+                source,
+                columns=["region", header],
+                column_types={header: "DECIMAL(18,2)"},
+                stop_before="END",
+                marker_header=header,
+            )
+            for month, marker_column, expected in (
+                (10, "D", "Sales 09302026 - 10302026"),
+                (11, "C", "Sales 10312026 - 11302026"),
+            ):
+                with self.subTest(month=month):
+                    scattered_source(source)
+                    workbook = load_workbook(source)
+                    sheet = workbook["Data"]
+                    sheet[f"{marker_column}5"] = expected
+                    sheet[f"{marker_column}6"] = 12.5
+                    sheet[f"{marker_column}7"] = 20
+                    sheet[f"{marker_column}8"] = "END"
+                    sheet["E9"] = "END"
+                    workbook.save(source)
+                    workbook.close()
+                    target = workspace(root, month)
+                    step.run(target, "orders")
+                    with duckdb.connect(str(target.database_path)) as connection:
+                        result = connection.execute("SELECT * FROM inputs.orders")
+                        self.assertEqual(
+                            [column[0] for column in result.description],
+                            ["region", expected],
+                        )
+                        self.assertEqual(
+                            result.fetchall(),
+                            [("East", Decimal("12.50")), ("West", Decimal("20.00"))],
+                        )
+                    exported = load_workbook(target.inputs_dir / "orders.xlsx")
+                    self.assertEqual(exported.active["B1"].value, expected)
+                    exported.close()
+            self.assertEqual(step.columns, ["region", header])
+            self.assertEqual(step.column_types, {header: "DECIMAL(18,2)"})
+            self.assertEqual(step.marker_header, header)
+
+    def test_dagster_defers_period_headers_and_preserves_scoped_templates(self):
+        from report_workbench.components.report import ReportComponent
+
+        expression = "{{ (reporting_period - 1M).business_end:MMDDYYYY }}"
+        for columns, scope, expected in (
+            (
+                ["{{ prefix }} " + expression],
+                {"prefix": "Sales"},
+                ["Sales " + expression],
+            ),
+            ("{{ headers }}", {"headers": [expression]}, [expression]),
+            ([expression], {"reporting_period": "wrong_load_time_value"}, [expression]),
+        ):
+            with self.subTest(columns=columns):
+                resolved = ReportComponent.resolve_from_yaml(
+                    yaml.safe_dump(
+                        {
+                            "report_id": "sales",
+                            "steps": {
+                                "raw": {
+                                    "type": "excel_table",
+                                    "source_path": "unused.xlsx",
+                                    "sheet": "Data",
+                                    "columns": columns,
+                                    "column_types": "{{ overrides }}",
+                                    "target_table": "inputs.sales",
+                                }
+                            },
+                        }
+                    ),
+                    scope={**scope, "overrides": {expected[0]: "INTEGER"}},
+                )
+                self.assertEqual(resolved.steps["raw"].columns, expected)
+                self.assertEqual(
+                    resolved.steps["raw"].column_types, {expected[0]: "INTEGER"}
+                )
+
+    def test_invalid_period_selectors_preserve_previous_results(self):
+        with tempfile.TemporaryDirectory() as root:
+            source = Path(root) / "scattered.xlsx"
+            scattered_source(source)
+            target = workspace(root)
+            selected_step(source).run(target, "orders")
+            previous = (target.inputs_dir / "orders.xlsx").read_bytes()
+            for settings, message in (
+                (
+                    {"columns": ["{{ reporting_period.business_end:asdfasdf }}"]},
+                    "asdfasdf",
+                ),
+                (
+                    {"columns": ["{{ reporting_period.business_end:MMDDYYYY }}"]},
+                    "10302026",
+                ),
+                (
+                    {
+                        "columns": [
+                            "{{ reporting_period.business_end:MMDDYYYY }}",
+                            "10302026",
+                        ]
+                    },
+                    "[Dd]uplicate.*10302026",
+                ),
+                (
+                    {
+                        "column_types": {
+                            "{{ reporting_period.business_end:MMDDYYYY }}": "INTEGER",
+                            "10302026": "DOUBLE",
+                        }
+                    },
+                    "[Dd]uplicate.*10302026",
+                ),
+            ):
+                with (
+                    self.subTest(settings=settings),
+                    self.assertRaisesRegex(RuntimeError, message),
+                ):
+                    selected_step(source, **settings).run(target, "orders")
+                self.assertEqual(
+                    (target.inputs_dir / "orders.xlsx").read_bytes(), previous
+                )
+                with duckdb.connect(str(target.database_path)) as connection:
+                    self.assertEqual(
+                        connection.execute(
+                            "SELECT SUM(amount) FROM inputs.orders"
+                        ).fetchone(),
+                        (Decimal("32.50"),),
+                    )
+
     def test_normalized_headers_keep_configured_names_types_and_source_coordinates(
         self,
     ):
@@ -234,6 +636,58 @@ class HeaderSelectionTest(unittest.TestCase):
                         ("O1", "ignore", Decimal("12.50"), "East"),
                         ("O2", "ignore", Decimal("20.00"), "West"),
                     ],
+                )
+
+    def test_explicit_blank_row_boundary_rejects_native_table_discovery(self):
+        with tempfile.TemporaryDirectory() as root:
+            source = Path(root) / "native.xlsx"
+            scattered_source(source, native=True)
+            target = workspace(root)
+            selected_step(source).run(target, "orders")
+            preview = target.inputs_dir / "orders.xlsx"
+            previous_export = preview.read_bytes()
+
+            with self.assertRaisesRegex(
+                RuntimeError, "(?i)blank-row boundary.*native Excel Table"
+            ):
+                selected_step(source, blank_rows=1).run(target, "orders")
+            self.assertEqual(preview.read_bytes(), previous_export)
+            with duckdb.connect(
+                str(target.database_path), read_only=True
+            ) as connection:
+                self.assertEqual(
+                    connection.execute(
+                        "SELECT order_id FROM inputs.orders ORDER BY order_id"
+                    ).fetchall(),
+                    [("O1",), ("O2",)],
+                )
+
+    def test_marker_boundary_rejects_native_discovery_before_replacing_outputs(self):
+        with tempfile.TemporaryDirectory() as root:
+            source = Path(root) / "native.xlsx"
+            scattered_source(source, native=True)
+            target = workspace(root)
+            selected_step(source).run(target, "orders")
+            preview = target.inputs_dir / "orders.xlsx"
+            previous_export = preview.read_bytes()
+
+            workbook = load_workbook(source)
+            workbook["Data"]["B6"] = "replacement"
+            workbook["Data"]["B8"] = "END"
+            workbook.save(source)
+            workbook.close()
+            step = selected_step(source, stop_before="END", marker_header="order_id")
+            with self.assertRaisesRegex(
+                RuntimeError, "(?i)marker boundary.*native Excel Table"
+            ):
+                step.run(target, "orders")
+            self.assertEqual(preview.read_bytes(), previous_export)
+            with duckdb.connect(str(target.database_path)) as connection:
+                self.assertEqual(
+                    connection.execute(
+                        "SELECT order_id FROM inputs.orders ORDER BY order_id"
+                    ).fetchall(),
+                    [("O1",), ("O2",)],
                 )
 
     def test_header_columns_can_be_supplied_by_a_dagster_template(self):

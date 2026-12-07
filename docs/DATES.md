@@ -4,7 +4,7 @@ The report date describes the report's business reference, such as October 31.
 A source may use a business date derived from that reference while the report
 keeps its original date.
 
-`my_project.business_calendar.BusinessCalendar` provides calendar calculations
+`report_workbench.business_calendar.BusinessCalendar` provides calendar calculations
 independently of file lookup, report configuration, and the UI. Monday through
 Friday are business days by default. Supply an iterable of `datetime.date`
 holidays to exclude additional dates; the calendar keeps a frozen copy so later
@@ -13,7 +13,7 @@ changes to the caller's collection do not change its results.
 ```python
 from datetime import date
 
-from my_project.business_calendar import BusinessCalendar
+from report_workbench.business_calendar import BusinessCalendar
 
 report_date = date(2026, 10, 31)
 calendar = BusinessCalendar()

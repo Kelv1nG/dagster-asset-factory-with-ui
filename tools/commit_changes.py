@@ -9,9 +9,9 @@ empty front/package-lock.json untracked and removes itself after full success.
 It creates local commits only; it does not push or change branches.
 """
 
-from pathlib import Path
 import argparse
 import subprocess
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -43,29 +43,29 @@ BLOCKS = [
             "docs/superpowers/specs/2026-11-28-scattered-tables-design.md",
             "pyproject.toml",
             "sandbox/dagster.yaml",
-            "src/my_project/__init__.py",
-            "src/my_project/components/__init__.py",
-            "src/my_project/components/dbt_table.py",
-            "src/my_project/components/excel_report.py",
-            "src/my_project/components/excel_table.py",
-            "src/my_project/components/report.py",
-            "src/my_project/definitions.py",
-            "src/my_project/defs/__init__.py",
-            "src/my_project/defs/monthly_sales/README.md",
-            "src/my_project/defs/monthly_sales/build_source.py",
-            "src/my_project/defs/monthly_sales/build_template.py",
-            "src/my_project/defs/monthly_sales/dbt/dbt_project.yml",
-            "src/my_project/defs/monthly_sales/dbt/models/summary.sql",
-            "src/my_project/defs/monthly_sales/dbt/profiles.yml",
-            "src/my_project/defs/monthly_sales/defs.yaml",
-            "src/my_project/defs/monthly_sales/source.xlsx",
-            "src/my_project/defs/monthly_sales/template.xlsx",
-            "src/my_project/inspection_exports.py",
-            "src/my_project/report_sources.py",
-            "src/my_project/report_workspace.py",
-            "src/my_project/report_yaml.py",
-            "src/my_project/sql_queries.py",
-            "src/my_project/table_frames.py",
+            "src/report_workbench/__init__.py",
+            "src/report_workbench/components/__init__.py",
+            "src/report_workbench/components/dbt_table.py",
+            "src/report_workbench/components/excel_report.py",
+            "src/report_workbench/components/excel_table.py",
+            "src/report_workbench/components/report.py",
+            "src/report_workbench/definitions.py",
+            "src/report_workbench/defs/__init__.py",
+            "src/report_workbench/defs/monthly_sales/README.md",
+            "src/report_workbench/defs/monthly_sales/build_source.py",
+            "src/report_workbench/defs/monthly_sales/build_template.py",
+            "src/report_workbench/defs/monthly_sales/dbt/dbt_project.yml",
+            "src/report_workbench/defs/monthly_sales/dbt/models/summary.sql",
+            "src/report_workbench/defs/monthly_sales/dbt/profiles.yml",
+            "src/report_workbench/defs/monthly_sales/defs.yaml",
+            "src/report_workbench/defs/monthly_sales/source.xlsx",
+            "src/report_workbench/defs/monthly_sales/template.xlsx",
+            "src/report_workbench/inspection_exports.py",
+            "src/report_workbench/report_sources.py",
+            "src/report_workbench/report_workspace.py",
+            "src/report_workbench/report_yaml.py",
+            "src/report_workbench/sql_queries.py",
+            "src/report_workbench/table_frames.py",
             "tests/__init__.py",
             "tests/report_helpers.py",
             "tests/test_dbt_table.py",
@@ -78,8 +78,8 @@ BLOCKS = [
             "tests/test_report_sources.py",
             "tests/test_report_workspace.py",
             "tests/test_table_frames.py",
-            "uv.lock"
-        ]
+            "uv.lock",
+        ],
     ],
     [
         "feat(workbench): add Svelte UI and shared analyst report libraries",
@@ -123,45 +123,50 @@ BLOCKS = [
             "frontend/tests/theme.test.mjs",
             "frontend/vite.config.js",
             "launch-ui.bat",
-            "src/my_project/report_library.py",
-            "src/my_project/ui.py",
-            "src/my_project/ui_static/.vite/manifest.json",
-            "src/my_project/ui_static/assets/index-UAwFOf3s.js",
-            "src/my_project/ui_static/assets/index-t9KzUaeB.css",
-            "src/my_project/ui_static/index.html",
-            "src/my_project/ui_worker.py",
+            "src/report_workbench/report_library.py",
+            "src/report_workbench/ui.py",
+            "src/report_workbench/ui_static/.vite/manifest.json",
+            "src/report_workbench/ui_static/assets/index-UAwFOf3s.js",
+            "src/report_workbench/ui_static/assets/index-t9KzUaeB.css",
+            "src/report_workbench/ui_static/index.html",
+            "src/report_workbench/ui_worker.py",
             "tests/test_report_library.py",
-            "tests/test_ui.py"
-        ]
+            "tests/test_ui.py",
+        ],
     ],
     [
         "feat(calendar): add extensible business-day calendar",
         [
             "docs/DATES.md",
             "docs/REPORTS.md",
-            "src/my_project/business_calendar.py",
-            "tests/test_business_calendar.py"
-        ]
+            "src/report_workbench/business_calendar.py",
+            "tests/test_business_calendar.py",
+        ],
     ],
     [
         "docs(packaging): plan portable Windows releases and updates",
         [
             "docs/superpowers/plans/2026-11-29-windows-packaging.md",
-            "docs/superpowers/specs/2026-11-29-windows-packaging-design.md"
-        ]
-    ]
+            "docs/superpowers/specs/2026-11-29-windows-packaging-design.md",
+        ],
+    ],
 ]
 
 
 def git(*args, capture=False, content=None, check=True):
     return subprocess.run(
-        ["git", "-C", str(ROOT), *args], input=content, text=True,
-        capture_output=capture, check=check,
+        ["git", "-C", str(ROOT), *args],
+        input=content,
+        text=True,
+        capture_output=capture,
+        check=check,
     )
 
 
 def stage_text(path, content):
-    oid = git("hash-object", "-w", "--stdin", content=content, capture=True).stdout.strip()
+    oid = git(
+        "hash-object", "-w", "--stdin", content=content, capture=True
+    ).stdout.strip()
     git("update-index", "--add", "--cacheinfo", f"100644,{oid},{path}")
 
 
@@ -176,9 +181,13 @@ def main():
         return
     git("rev-parse", "--is-inside-work-tree", capture=True)
     if git("rev-parse", "--verify", "HEAD", capture=True, check=False).returncode == 0:
-        raise SystemExit("Expected the newly initialized repository with no commits. Stop and review existing history.")
+        raise SystemExit(
+            "Expected the newly initialized repository with no commits. Stop and review existing history."
+        )
     if git("diff", "--cached", "--name-only", capture=True).stdout.strip():
-        raise SystemExit("Existing staged changes found; review them before running this helper.")
+        raise SystemExit(
+            "Existing staged changes found; review them before running this helper."
+        )
     for key in ("user.name", "user.email"):
         if not git("config", "--get", key, capture=True, check=False).stdout.strip():
             raise SystemExit(f"Configure Git {key} before creating commits.")

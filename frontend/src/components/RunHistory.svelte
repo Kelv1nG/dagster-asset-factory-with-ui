@@ -14,18 +14,18 @@
 
 <section class="section-card" id="runs-view" aria-label="Run history">
   <header class="section-card-heading">
-    <div><h2>Run history</h2><p>Manual runs for this report, across all months.</p></div>
+    <div><h2>Run history</h2><p>Manual runs for this report, across all periods.</p></div>
     <span class="count-tag">{entries.length} runs</span>
   </header>
   {#if entries.length}
     <div class="table-scroll">
       <table>
-        <thead><tr><th>Started</th><th>Month</th><th>Status</th><th>Duration</th><th>Details</th></tr></thead>
+        <thead><tr><th>Started</th><th>Period</th><th>Status</th><th>Duration</th><th>Details</th></tr></thead>
         <tbody>
           {#each entries as run (run.id)}
             <tr class:selected={selectedRun === run.id}>
               <td>{startedAt(run)}</td>
-              <td><strong>{run.month}</strong></td>
+              <td><strong>{run.month}</strong>{#if run.asset_id}<div>Asset: {run.asset_id}</div>{/if}</td>
               <td><StatusBadge status={run.status} /></td>
               <td>{run.duration !== undefined ? `${run.duration}s` : '—'}</td>
               <td>

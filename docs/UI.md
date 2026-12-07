@@ -1,16 +1,19 @@
 # Analyst sandbox prototype
 
+For an explanation of how the browser, API, report workers, and Dagster interact,
+see [how the app works](HOW_IT_WORKS.md).
+
 The app runs locally with a compiled Svelte UI. The packaged Windows entry point
 is **Open Workbench.cmd**, followed by its local desktop shortcut; Python and app
 dependencies are included. See [Windows packaging](PACKAGING.md) for packaging
-and its pending native acceptance checks. Analysts do not need Node.js, npm, or
+and its remaining rollout checks. Analysts do not need Node.js, npm, or
 a separate frontend server.
 
 For source development, use an existing Python environment. From the project
 folder, launch:
 
 ```bash
-uv run python -m my_project.ui --workspace ./analyst-sandbox
+uv run python -m report_workbench.ui --workspace ./analyst-sandbox
 ```
 
 On Windows, `launch-ui.bat` starts the same app. Pass a workspace directory as its
@@ -19,7 +22,7 @@ For example, `launch-ui.bat "%USERPROFILE%\Documents\My Report Sandbox"` opens
 an analyst-owned folder outside the application directory.
 Python 3.12, uv, and the existing project dependencies must already be installed.
 The launcher does not install those prerequisites. Alternatively, use the
-environment's Python directly: `python -m my_project.ui --workspace <folder>`.
+environment's Python directly: `python -m report_workbench.ui --workspace <folder>`.
 
 Source development opens at http://127.0.0.1:8765; packaged launches choose a free
 local port. The app defaults to a dark theme; the
@@ -27,14 +30,22 @@ sidebar's appearance button switches between dark and light, and remembers the
 choice in the browser. `--no-browser` disables opening it;
 `--port` changes the port. Keep the console open while running reports.
 
+Open `/docs` on the same address to explore and try the FastAPI endpoints. The
+documentation assets are bundled locally. Requests use typed models in
+`src/report_workbench/api/schemas.py`; routes are grouped in `api/workspace.py`,
+`api/reports.py`, and `api/runs.py`. These call the service in `workspace.py`.
+`ui.py` owns the sandbox and serves the application through Uvicorn.
+
 ## Workspace ownership
 
 On first launch into an empty workspace, the application copies the monthly sales
 example into `reports/monthly_sales`. Configuration, SQL, source workbook, and
 template edits then belong to this copy. Existing report folders are preserved.
-The workspace also contains `resources` (generated files), `workspaces` (working
-databases), `state` (Dagster history), and `runs` (launch records, report snapshots,
-and console logs). Report folder preferences are saved in `settings.json`.
+The workspace also contains `output` (generated files), `workspaces` (working
+databases), `state` (Dagster history and captured logs), `runs` (launch journals),
+and `execution` (cached report snapshots, service ownership and asset status).
+Report and output folder preferences are saved in `settings.json`. Existing
+`resources` outputs remain readable without being moved.
 Use different workspace paths for independent analyst sandboxes. Only one app
 instance should open a given workspace at a time.
 
@@ -43,20 +54,42 @@ run records. Reopening a running sandbox uses its existing loopback UI; a stale
 endpoint from a crashed process does not prevent recovery. Packaged launches use
 an automatically assigned loopback port and expose their build ID for support.
 
+## Create a report
+
+Click **Create report** in the sidebar, enter a unique name, and choose Local or
+Shared. The report opens with **Workbook source → Import workbook data → Build
+Excel report** connected.
+Set the workbook path, worksheet and column headers, then set the report's
+template path and bindings. Replace the starter's `Column1` header with a name
+from your workbook. You supply the workbook and template; the starter
+does not include sample files. Paths can be absolute, or relative to the report
+folder shown in the header.
+
+For a Workbook source node, **Saved copy filename** controls the workbook
+copied into the period's `sources` output folder. New nodes keep the original
+filename by default; choose **Use custom filename** to give the copy a
+different `.xlsx` name. The asset name stays the same. Existing reports that have no filename
+setting continue using `<asset name>.xlsx` until you change the option. The
+node shows **Getting file…** while the copy runs. If you change a source's
+saved filename, fetch it again before running only a downstream table asset.
+
+**Save a report copy** creates an independent copy of the selected report,
+including its current settings and SQL.
+
 ## Shared report folders
 
 Open **Report folders** in the sidebar, enter an existing network directory such
 as `\\server\TeamReports`, and choose **Shared** as the default. The directory
 contains report subfolders, each with its own `defs.yaml`, SQL, and template.
-The app does not populate the shared directory automatically; use **Save a report
-copy** to copy a local example there, or place existing report bundles there.
+Use **Create report** to start a report there, **Save a report copy** to copy a
+local example, or place existing report bundles there.
 The same report name can exist in both locations; sidebar labels show which copy
 you are opening. These preferences belong to each analyst's sandbox.
 
 You can also set the shared default at launch on Windows:
 
 ```powershell
-uv run python -m my_project.ui --workspace "$env:LOCALAPPDATA\ReportWorkbench" --shared-reports "\\server\TeamReports"
+uv run python -m report_workbench.ui --workspace "$env:LOCALAPPDATA\ReportWorkbench" --shared-reports "\\server\TeamReports"
 ```
 
 **Save shared report** updates the opened shared bundle directly. **Save local
@@ -72,36 +105,119 @@ appears and local reports remain available; the shared preference is retained.
 Folder settings require an accessible existing directory when you change them.
 
 Each run first snapshots its configuration, SQL, and template into
-`runs/<launch-id>/report`. External dbt projects and templates are copied into
+`execution/snapshots/<key>/report`. External dbt projects and templates are copied into
 that snapshot, including installed dbt packages; external source workbooks remain
 references to their original locations and must stay accessible. Later edits to the shared bundle do not
-change the running snapshot. Working databases and generated files always stay
-in the sandbox, with shared reports under `workspaces/shared/<report-id>` and
-`resources/shared/<report-id>`. Local reports retain their existing paths.
+change the running snapshot. Working databases stay in the sandbox under
+`workspaces/<report-id>/<period>` (or `workspaces/shared/<report-id>/<period>`).
+Generated files default to `output/<report-id>/<period>/<stage>`; shared reports
+use `output/shared/<report-id>/<period>/<stage>`. The output root and layout can
+be changed in folder settings, including destinations outside the sandbox.
 Runs and downloads are filtered by both report name and location.
+
+## Output folders and report periods
+
+Folder settings has an optional **Output folder** and **Folder layout**. Leave
+the folder blank for `<sandbox>/output`. The default layout is
+`{report}/{period}/{stage}`; each placeholder must appear exactly once as a full
+directory segment. For example, `{period}/{report}/{stage}` groups reports by
+period instead. Literal segments such as `exports/` are allowed. The preview is
+validated by the same resolver as execution; it does not create directories.
+Windows-invalid names, traversal, redirects, and protected-path overlaps are
+rejected. Settings apply to all reports in this sandbox and cannot change while
+a run is preparing, active, or awaiting confirmation.
+Use an empty destination or folders already owned by this sandbox. A small
+`.wb-owner` marker prevents another analyst's sandbox from claiming the same
+generated folders. Existing unregistered workbooks are protected from overwrite.
+
+The stages are `sources` (fetched copies), `inputs` (extracted inspection files),
+`processed` (transformed inspection files), and `reports` (rendered Excel files).
+Report output filenames remain configured on report nodes; source copy names
+follow each Workbook source node's saved filename option. Assets shows the latest
+published file for each output, even if a layout change left files in several
+roots. A selected historical run shows its own registered files. Missing files
+are marked unavailable; download identifiers cannot browse arbitrary folders.
+Reruns may replace workbook contents at the same path; history preserves paths,
+not immutable versions.
+
+Changing settings does not move old files. The old `resources` layout and links
+remain readable. Extraction-only reruns reuse the latest fetched source copy for
+the same report/location/period, including copies under an earlier layout. SQL
+and report reruns reuse the existing working database. Fetch the source explicitly
+to refresh its copy from the original workbook.
+
+The period is always `YYYY-MM`, for monthly and quarterly reports. It labels the
+output folders; SQL controls data coverage. A quarterly `2026-12` report should
+select `[2026-10-01, 2027-01-01)`. Existing `partition_start` and `partition_end`
+variables retain their monthly meaning. For example, in dbt/DuckDB:
+
+```sql
+-- Monthly: December 2026 when period = 2026-12.
+where transaction_date >= cast('{{ var("partition_start") }}' as date)
+  and transaction_date < cast('{{ var("partition_end") }}' as date)
+
+-- Quarterly: October–December 2026 when period = 2026-12.
+-- Use the quarter's ending month as the label.
+where transaction_date >= cast('{{ var("partition_end") }}' as date) - interval '3 months'
+  and transaction_date < cast('{{ var("partition_end") }}' as date)
+```
+
+Report-node SELECT bindings use the same pattern with `$partition_start` and
+`$partition_end` parameters instead of dbt's `var(...)`. The source/working tables
+must contain all required months; folder naming does not aggregate data.
 
 ## Prototype workflow
 
 - Choose a report and month (the example has October and November 2026 data).
-- Select a node to edit its settings. SQL steps include a model editor. Workbook
-  paths may point to local files or mounted shares accessible to the analyst.
+- Select a node to edit its settings. **Transform with SQL** nodes include a
+  model editor. Workbook paths may point to local files or mounted shares
+  accessible to the analyst.
+- In an **Import workbook data** node, open **How to extract** to choose
+  **Excel Table** or **Column headers**. New reports start with Column headers.
+  In that mode, open **Body rules** to set **After blank rows** and its count
+  (two by default). **Stop before marker** excludes the marker row;
+  **Stop at marker** imports it. Enter the
+  marker text and select an `@header` under **Search in selected column**. The
+  reader checks whole cells in that column below the header through the
+  worksheet's apparent bottom. Excel Tables retain their authored bounds and
+  do not use marker rules.
+- In a **Transform with SQL** node, edit **Model SQL** directly. **Advanced
+  settings** contains the model name and dbt project folder for reports that
+  use custom names or projects. A new SQL node uses its asset name as the model
+  name and the report's `dbt/` folder by default. Saving the first SQL node
+  creates the default dbt project files alongside the report configuration.
+  Its starter SQL reads the first configured workbook import and runs after
+  that asset. Choose another asset name if it would reuse an existing model
+  name. Custom dbt folders need their own `dbt_project.yml` and `profiles.yml`.
+  SQL in an external project is edited in that project rather than in the panel.
 - Add extraction, transformation, or rendering steps; connect an output port to
   an input port, or edit the dependency list in the settings panel. Connections
   control execution order; SQL and query bindings still name their input tables.
+- Select a node and choose **Rename** to change its asset name after creation.
+  Source links and step dependencies follow the new name. Its workbook filename,
+  destination table, SQL model name, and report output filename stay as configured.
+  Existing run history keeps the old asset name; run the renamed asset to publish
+  a result under its new identity. Existing Workbook source nodes retain their previous
+  saved-copy filename when renamed.
 - Save validates with the existing ReportComponent before replacing configuration.
   Invalid dependencies and cycles leave the saved report intact. Node positions
   are saved separately from report configuration. Source connections edit the
   extraction step's `source` reference.
 - Run saves a changed draft, then executes the entire report for that month
-  using real Dagster assets in a subprocess. One run is allowed at a time per
-  workspace. Progress, failures, and logs appear in the custom UI.
+  through the private Dagster API. Select a node and choose Run this asset to
+  materialize only that asset using existing upstream data. Cancel run remains
+  available in Run activity while execution is busy. One run is allowed at a
+  time per workspace. Progress, failures, and logs appear in the custom UI.
 - Assets shows the same nodes as produced files, with materialization status for
   the selected month. Runs shows persistent launch history and downloadable
   generated workbooks. A dependency link does not automatically select data or
   rewrite SQL.
 - Duplicate a report to experiment with a separate configuration bundle.
 - Drag the divider between the canvas and settings to change their widths. Drag
-  the divider above Run activity to give more height to the editor or the logs.
+  the divider above Run activity to change the height of the logs.
+  The workflow canvas extends downward with its nodes, leaving empty space below
+  them. Scroll the page to reach lower nodes; the canvas is not capped by the
+  browser's height. Horizontal scrolling stays inside the canvas.
   Sizes are remembered in this browser and do not change report configuration.
   Focus a divider and use the arrow keys for keyboard adjustment; Home/End select
   its minimum/maximum size. Double-click resets that divider. On narrow screens,
@@ -109,7 +225,8 @@ Runs and downloads are filtered by both report name and location.
   showing it again restores the saved height.
 
 Closing the browser does not stop the application. Exiting the console stops its
-worker; incomplete launches appear as interrupted when reopened. Completed files
+owned Dagster services and workers; reopening reconciles stopped native runs.
+Completed files
 and history persist. There are no schedules, automatic retries, cross-report
 dependencies, authentication, or background Windows services in this prototype.
 The server binds only to loopback and is intended for a trusted local analyst.
@@ -132,7 +249,7 @@ frontend/src/
     AssetsView.svelte          # Materialization status and generated files
     RunHistory.svelte          # Previous report executions
     RunActivity.svelte         # Live logs and output downloads
-    NameDialog.svelte          # Add-node and save-copy dialogs
+    NameDialog.svelte          # Create-report, add-node and save-copy dialogs
     ReportFolders.svelte       # Shared/local folder preferences
     Icon.svelte                # Shared SVG icons
     StatusBadge.svelte         # Run and asset status
@@ -152,9 +269,11 @@ npm ci --prefix frontend
 npm run build --prefix frontend
 ```
 
-Vite builds to `src/my_project/ui_static/`. Include that generated directory when
+Vite builds to `src/report_workbench/ui_static/`. Include that generated directory when
 distributing the application; rebuild it after changing frontend source. Python
 serves its HTML, JavaScript, and CSS using the same launcher and existing APIs.
+The build also copies Swagger UI from the pinned `swagger-ui-dist` npm package
+into `ui_static/docs-assets/`, including its license notices.
 Do not edit generated bundles directly. There are no CDN or runtime npm downloads.
 
 For frontend development with live reload, run the normal Python launcher and
@@ -164,17 +283,19 @@ it proxies API and file requests to Python on port 8765.
 ## Verification
 
 ```bash
-uv run python -m unittest tests.test_ui tests.test_report_library -v
+uv run python -m unittest tests.test_api tests.test_api_runtime tests.test_ui tests.test_report_library -v
 npm test --prefix frontend
 ```
 
 The Python checks use real report copies, Dagster runs, dbt, DuckDB, and reopened
-Excel output. They also exercise HTTP routes using an in-memory connection, so
-they run where local network sockets are unavailable. Frontend tests rebuild the
+Excel output. API tests use FastAPI's in-process TestClient; runtime tests also
+start real loopback Uvicorn/Dagster services to check readiness, duplicate launches,
+selection, cancellation and owner-crash recovery on Windows.
+Frontend tests rebuild the
 actual Svelte bundle, then exercise it in jsdom. They cover node editing, JSON
 drafts, dependencies, dragging, run status, history, theme persistence, and pure
 graph/theme rules without requiring a browser or local socket. Shared-folder
 checks use separate temporary directories and analyst sandboxes, including
 conflicting saves and real execution after the source template/SQL change.
 Windows UNC paths, SMB locking, and share permissions still need verification
-on the target Windows machines; these checks run on Linux.
+with a real test share. Local checks run on Windows.

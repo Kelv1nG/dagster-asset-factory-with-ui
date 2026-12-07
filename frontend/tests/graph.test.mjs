@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { connect, disconnect, edgesFor, layoutFor, nodesFor, removeNode } from '../src/lib/graph.mjs';
+import * as graph from '../src/lib/graph.mjs';
+
+const { connect, disconnect, edgesFor, layoutFor, nodesFor, removeNode } = graph;
 
 const sample = () => ({ sources: { workbook: { path: 'source.xlsx' } }, steps: {
   raw: { type: 'excel_table', source: 'workbook' },
@@ -8,6 +10,23 @@ const sample = () => ({ sources: { workbook: { path: 'source.xlsx' } }, steps: {
   summary: { type: 'dbt_table', depends_on: ['raw'] },
   report: { type: 'excel_report', depends_on: ['summary'] },
 } });
+
+test('workflow node types keep distinct actions under shared processing categories', () => {
+  assert.deepEqual(Object.fromEntries(Object.entries(graph.TYPES).map(([key, value]) => [key, [value.label, value.category]])), {
+    source: ['Workbook source', 'Sources'],
+    excel_table: ['Import workbook data', 'Processing'],
+    dbt_table: ['Transform with SQL', 'Processing'],
+    excel_report: ['Build Excel report', 'Reports'],
+  });
+  assert.equal(graph.isNetworkSource({ type: 'source', settings: { path: String.raw`\\server\share\book.xlsx` } }), true);
+  assert.equal(graph.isNetworkSource({ type: 'source', settings: { path: '//server/share/book.xlsx' } }), true);
+  assert.equal(graph.isNetworkSource({ type: 'source', settings: { path: String.raw`\\?\UNC\server\share\book.xlsx` } }), true);
+  assert.equal(graph.isNetworkSource({ type: 'source', settings: { path: String.raw`\\?\C:\book.xlsx` } }), false);
+  assert.equal(graph.isNetworkSource({ type: 'source', settings: { path: String.raw`\\.\C:\book.xlsx` } }), false);
+  assert.equal(graph.isNetworkSource({ type: 'source', settings: { path: 'Z:\\book.xlsx' } }), false);
+  assert.equal(graph.isNetworkSource({ type: 'source', settings: { path: 'source.xlsx' } }), false);
+  assert.equal(graph.isNetworkSource({ type: 'excel_table', settings: { source_path: String.raw`\\server\share\book.xlsx` } }), false);
+});
 test('connections support branches and joins and prevent cycles without changing the graph', () => {
   const config = sample();
   connect(config, 'products', 'summary');
@@ -37,4 +56,52 @@ test('layout follows dependency levels and removal cleans dependent connections'
   removeNode(config, 'summary');
   assert.deepEqual(config.steps.report.depends_on, []);
   assert.ok(!edgesFor(config).some(e => e.source === 'summary' || e.target === 'summary'));
+});
+
+test('renaming a workbook preserves its saved filename and rewrites table sources', () => {
+  assert.equal(typeof graph.renameNode, 'function');
+  const config = sample();
+  const renamed = graph.renameNode(config, 'source:workbook', 'incoming');
+  assert.equal(renamed, 'source:incoming');
+  assert.deepEqual(Object.keys(config.sources), ['incoming']);
+  assert.deepEqual(config.sources.incoming, {
+    path: 'source.xlsx', filename_mode: 'custom', output_filename: 'workbook.xlsx',
+  });
+  assert.equal(config.steps.raw.source, 'incoming');
+  assert.equal(config.steps.products.source, 'incoming');
+  assert.ok(edgesFor(config).some((edge) => edge.source === 'source:incoming' && edge.target === 'raw'));
+});
+
+test('renaming a processing asset rewrites dependencies without changing its settings', () => {
+  assert.equal(typeof graph.renameNode, 'function');
+  const config = sample();
+  config.steps.summary.dbt_model = 'summary';
+  const renamed = graph.renameNode(config, 'summary', 'regional_summary');
+  assert.equal(renamed, 'regional_summary');
+  assert.deepEqual(Object.keys(config.steps), ['raw', 'products', 'regional_summary', 'report']);
+  assert.equal(config.steps.regional_summary.dbt_model, 'summary');
+  assert.deepEqual(config.steps.report.depends_on, ['regional_summary']);
+});
+
+test('Excel table and report asset renames keep their data and output settings', () => {
+  const config = sample();
+  config.steps.raw.target_table = 'inputs.sales';
+  config.steps.report.output_filename = 'monthly_sales.xlsx';
+  graph.renameNode(config, 'raw', 'sales_rows');
+  graph.renameNode(config, 'report', 'final_report');
+  assert.equal(config.steps.sales_rows.target_table, 'inputs.sales');
+  assert.deepEqual(config.steps.summary.depends_on, ['sales_rows']);
+  assert.equal(config.steps.final_report.output_filename, 'monthly_sales.xlsx');
+});
+
+test('invalid and duplicate renames leave the graph unchanged', () => {
+  assert.equal(typeof graph.renameNode, 'function');
+  const config = sample();
+  const before = structuredClone(config);
+  for (const name of ['bad-name', 'RAW', 'workbook', '']) {
+    assert.throws(() => graph.renameNode(config, 'summary', name));
+    assert.deepEqual(config, before);
+  }
+  assert.equal(graph.renameNode(config, 'summary', 'summary'), 'summary');
+  assert.deepEqual(config, before);
 });

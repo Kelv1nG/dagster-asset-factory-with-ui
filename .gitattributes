@@ -1,2 +1,3 @@
 # Generated bundles can contain significant whitespace inside template literals.
-src/my_project/ui_static/assets/* -whitespace linguist-generated=true
+src/report_workbench/ui_static/assets/* -whitespace linguist-generated=true
+src/report_workbench/ui_static/docs-assets/* -whitespace linguist-generated=true

@@ -8,8 +8,8 @@ from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZIP_STORED, ZipFile
 
-from my_project.release_artifacts import archive_release
-from my_project.releases import (
+from report_workbench.release_artifacts import archive_release
+from report_workbench.releases import (
     initialize_feed,
     publication_lock,
     publish_release,
@@ -111,7 +111,7 @@ class ReleasePublicationTest(unittest.TestCase):
             raise OSError("transfer interrupted")
 
         with (
-            patch("my_project.releases.shutil.copyfileobj", interrupted),
+            patch("report_workbench.releases.shutil.copyfileobj", interrupted),
             self.assertRaises(OSError),
         ):
             publish_release(new, self.feed)
@@ -126,7 +126,7 @@ class ReleasePublicationTest(unittest.TestCase):
             destination.write(source.read() + b"corrupt")
 
         with (
-            patch("my_project.releases.shutil.copyfileobj", corrupted),
+            patch("report_workbench.releases.shutil.copyfileobj", corrupted),
             self.assertRaisesRegex(ValueError, "checksum"),
         ):
             publish_release(new, self.feed)

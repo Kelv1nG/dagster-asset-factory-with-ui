@@ -8,16 +8,17 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import yaml
 from openpyxl import load_workbook
 
-from my_project.report_library import (
+from report_workbench.report_library import (
     ReportConflict,
     copy_bundle,
     report_lock,
     write_configuration,
 )
-from my_project.ui import Workspace
-from tests.report_helpers import BUNDLE
+from report_workbench.ui import Workspace
+from tests.report_helpers import BUNDLE, directory_link
 from tests.test_ui import http
 
 
@@ -35,6 +36,41 @@ class SharedReportTest(unittest.TestCase):
             "default_location": "shared",
         }
         self.workspace.configure_reports(self.settings)
+
+    def test_saved_report_keeps_component_type_for_older_releases(self):
+        draft = self.workspace.report("monthly_sales", "shared")
+        draft["sql"]["summary"] = "select 'East' as region, 10 as sales_amount"
+        self.workspace.save("monthly_sales", draft, "shared")
+        saved = yaml.safe_load(
+            (self.shared / "monthly_sales/defs.yaml").read_text(encoding="utf-8")
+        )
+        self.assertEqual(saved["type"], "my_project.components.report.ReportComponent")
+
+    def test_renamed_sql_asset_saves_and_reloads_with_its_model_file(self):
+        draft = self.workspace.report("monthly_sales", "shared")
+        config = draft["configuration"]
+        config["steps"]["regional_summary"] = config["steps"].pop("summary")
+        config["steps"]["report"]["depends_on"] = ["regional_summary"]
+        draft["sql"]["regional_summary"] = draft["sql"].pop("summary")
+        draft["layout"] = {"regional_summary": {"x": 400, "y": 100}}
+
+        saved = self.workspace.save("monthly_sales", draft, "shared")
+        self.assertNotIn("summary", saved["configuration"]["steps"])
+        self.assertEqual(
+            saved["configuration"]["steps"]["report"]["depends_on"],
+            ["regional_summary"],
+        )
+        self.assertEqual(
+            saved["sql"]["regional_summary"], draft["sql"]["regional_summary"]
+        )
+        self.assertEqual(saved["layout"], draft["layout"])
+        self.assertTrue(
+            (self.shared / "monthly_sales/dbt/models/summary.sql").is_file()
+        )
+        reloaded = self.workspace.report("monthly_sales", "shared")
+        self.assertEqual(reloaded["configuration"], saved["configuration"])
+        self.assertEqual(reloaded["sql"], saved["sql"])
+        self.assertEqual(reloaded["layout"], saved["layout"])
 
     def test_settings_persist_and_same_ids_in_shared_and_local_remain_distinct(self):
         reopened = Workspace(self.workspace.root)
@@ -112,6 +148,23 @@ class SharedReportTest(unittest.TestCase):
             (self.workspace.root / "reports/my_sales/template.xlsx").is_file()
         )
 
+    def test_excel_marker_settings_survive_save_reload_and_duplicate(self):
+        draft = self.workspace.report("monthly_sales", "shared")
+        raw = draft["configuration"]["steps"]["raw"]
+        raw.update(stop_before="END", marker_header="transaction_id")
+        self.workspace.save("monthly_sales", draft, "shared")
+
+        reloaded = self.workspace.report("monthly_sales", "shared")
+        reloaded_raw = reloaded["configuration"]["steps"]["raw"]
+        self.assertEqual(reloaded_raw["stop_before"], "END")
+        self.assertEqual(reloaded_raw["marker_header"], "transaction_id")
+
+        self.workspace.duplicate("my_sales", "monthly_sales", "shared", "local")
+        copied = self.workspace.report("my_sales", "local")
+        copied_raw = copied["configuration"]["steps"]["raw"]
+        self.assertEqual(copied_raw["stop_before"], "END")
+        self.assertEqual(copied_raw["marker_header"], "transaction_id")
+
     def test_unavailable_share_keeps_local_reports_usable_without_changing_settings(
         self,
     ):
@@ -168,7 +221,9 @@ class SharedReportTest(unittest.TestCase):
             write_configuration(destination, configuration)
 
         with (
-            patch("my_project.report_library.write_configuration", start_first_save),
+            patch(
+                "report_workbench.report_library.write_configuration", start_first_save
+            ),
             self.assertRaises(ReportConflict),
         ):
             copy_bundle(folder, snapshot, data)
@@ -206,7 +261,7 @@ class SharedReportTest(unittest.TestCase):
         local = self.root / "local-package"
         local.mkdir()
         (local / "dbt_project.yml").write_text("name: local_package\nversion: '1.0'\n")
-        (packages / "local_package").symlink_to(local, target_is_directory=True)
+        directory_link(packages / "local_package", local)
         data = self.workspace.report("monthly_sales", "shared")
         snapshot = self.root / "snapshot"
         copy_bundle(folder, snapshot, data)
@@ -215,6 +270,7 @@ class SharedReportTest(unittest.TestCase):
         )
         copied = snapshot / "dbt/dbt_packages/local_package"
         self.assertFalse(copied.is_symlink())
+        self.assertFalse(copied.is_junction())
         self.assertEqual(
             (copied / "dbt_project.yml").read_text(),
             (local / "dbt_project.yml").read_text(),
@@ -259,7 +315,9 @@ class SharedReportTest(unittest.TestCase):
             "monthly_sales", "2026-10", "shared", saved["revision"]
         )
         snapshot = Path(entry["snapshot_path"])
-        self.assertTrue(snapshot.is_relative_to(self.workspace.root / "runs"))
+        self.assertTrue(
+            snapshot.is_relative_to(self.workspace.root / "execution/snapshots")
+        )
         self.assertEqual(entry["report_location"], "shared")
         (external_assets / "dbt/models/summary.sql").write_text(
             "select * from missing_table"
@@ -268,13 +326,12 @@ class SharedReportTest(unittest.TestCase):
         book.active["A1"] = "Changed after launch"
         book.save(external_assets / "template.xlsx")
         book.close()
-        assert self.workspace.process is not None
-        self.workspace.process.wait(timeout=120)
+        self.workspace.wait_for_run(entry["id"], timeout=120)
         run = self.workspace.runs()[0]
         self.assertEqual(run["status"], "SUCCESS", run["console"])
         output = (
             self.workspace.root
-            / "resources/shared/monthly_sales/reports/2026-10/monthly_sales.xlsx"
+            / "output/shared/monthly_sales/2026-10/reports/monthly_sales.xlsx"
         )
         book = load_workbook(output, data_only=True)
         self.assertEqual(book.active["A1"].value, "Monthly sales - 2026-10")

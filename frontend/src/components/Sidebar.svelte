@@ -2,15 +2,10 @@
   import Icon from './Icon.svelte';
   import { title } from '../lib/api.js';
 
-  let { workspace, reportId, reportLocation, view, busy, working, theme, onreport, onview, onduplicate, ontheme, onfolders } = $props();
+  let { workspace, reportId, reportLocation, view, busy, createBusy, working, theme, onreport, onview, oncreate, onduplicate, ontheme, onfolders } = $props();
 </script>
 
 <aside class="sidebar">
-  <a class="brand" href="/">
-    <span class="brand-mark">w</span>
-    <span class="brand-name">Workbench<small>REPORT STUDIO</small></span>
-  </a>
-
   <div class="workspace-badge">
     <Icon name="folder" />
     <div>
@@ -42,6 +37,9 @@
         <Icon name="workflow" size={16} /><span>{title(report.id)}<small>{title(report.location || 'local')}</small></span>
       </button>
     {/each}
+    <button id="create-report" class="sidebar-add" disabled={createBusy} onclick={oncreate}>
+      <Icon name="plus" size={16} />Create report
+    </button>
     <button class="sidebar-add" disabled={busy} onclick={onduplicate}>
       <Icon name="copy" size={16} />Save a report copy
     </button>
@@ -55,8 +53,6 @@
       <Icon name={theme === 'dark' ? 'sun' : 'moon'} />
       <span>{theme === 'dark' ? 'Light appearance' : 'Dark appearance'}</span>
     </button>
-    <div class="local-caption"><span class="local-dot"></span><strong>Runs on your computer</strong></div>
-    <p>Your files. Your workspace.</p>
     <code title={workspace?.path}>{workspace?.path || 'Opening workspace…'}</code>
   </div>
 </aside>
@@ -73,42 +69,6 @@
     background: var(--sidebar);
     border-right: 1px solid var(--sidebar-border);
     z-index: 10;
-  }
-
-  .brand {
-    display: flex;
-    gap: 12px;
-    align-items: center;
-    padding: 0 8px 28px;
-    color: var(--sidebar-text);
-    text-decoration: none;
-  }
-
-  .brand-mark {
-    display: grid;
-    place-items: center;
-    width: 38px;
-    height: 38px;
-    border-radius: 11px;
-    background: var(--accent);
-    color: #08251d;
-    font-size: 31px;
-    font-weight: 650;
-  }
-
-  .brand-name {
-    font-size: 21px;
-    font-weight: 650;
-    letter-spacing: -.5px;
-  }
-
-  .brand-name small {
-    display: block;
-    margin-top: 5px;
-    color: var(--sidebar-muted);
-    font-size: 10px;
-    letter-spacing: 2px;
-    font-weight: 500;
   }
 
   .workspace-badge {
@@ -223,18 +183,6 @@
     font-size: 13px;
   }
 
-  .local-caption {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
-  .local-caption strong {
-    color: var(--sidebar-text);
-    font-size: 12px;
-    font-weight: 500;
-  }
-
   .sidebar-footer code {
     display: block;
     overflow: hidden;
@@ -247,10 +195,7 @@
     .sidebar {
       padding: 24px 10px;
     }
-    .brand {
-      padding: 0 3px 28px;
-    }
-    .brand-name, .workspace-badge, .nav-label, .nav-button span, .nav-button small, .report-list, .sidebar-footer p, .sidebar-footer code, .local-caption, .theme-toggle span {
+    .workspace-badge, .nav-label, .nav-button span, .nav-button small, .report-list, .sidebar-footer code, .theme-toggle span {
       display: none;
     }
     .nav-button {

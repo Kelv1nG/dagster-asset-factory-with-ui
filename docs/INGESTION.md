@@ -1,8 +1,8 @@
 # Excel ingestion contract
 
 This document defines the Dagster integration's selection and type-inference behavior. Update it
-before changing that public contract. The reader's [extraction specification](../../related-repositories/excel-data-reader/SPEC.md)
-and the writer's [rendering specification](../../related-repositories/excel-template-writer/SPEC.md)
+before changing that public contract. The reader's [extraction specification](../../excel-data-reader/SPEC.md)
+and the writer's [rendering specification](../../excel-template-writer/SPEC.md)
 remain authoritative for their respective libraries.
 
 ## Read, infer, persist
@@ -40,6 +40,7 @@ attributes:
   sources:
     sales_pack:
       path: source.xlsx
+      filename_mode: original
   steps:
     raw:
       type: excel_table
@@ -50,14 +51,20 @@ attributes:
 ```
 
 `source: sales_pack` automatically depends on the monthly source-fetch asset.
-The fetch copies the original once to the report's `sources/<month>/sales_pack.xlsx`;
-all selections read that same copy. Table-only reruns reuse it even if the original
-has changed or is unavailable. A full run includes the fetch and refreshes it.
+With `filename_mode: original`, the fetch copies the original once to the
+report's `sources/<month>/source.xlsx`; all selections read that same copy.
+Use `filename_mode: custom` with `output_filename: saved-copy.xlsx` to choose a
+different name for the published copy. The output filename must be a plain,
+Windows-safe `.xlsx` filename, with no folder path. Existing sources without a
+filename mode continue using `<source asset name>.xlsx`. Table-only reruns reuse
+the latest successful fetch even if the original has changed or is unavailable.
+After changing the configured filename, fetch the source again before running
+its table steps. A full run includes the fetch and refreshes it.
 
 Direct `source_path: source.xlsx` remains supported instead of `source`. It stages
 an individual `<step>_source.xlsx` in `sources/<month>` on each ingestion attempt.
 Configure exactly one of `source` or `source_path`. A direct step's generated
-snapshot name cannot collide with a named report source.
+snapshot name cannot collide with a named report source's selected filename.
 
 `columns` declares the required header names, not their cell positions. The reader
 finds matching headers on one row, requires exactly one matching table, then
@@ -69,13 +76,86 @@ overrides use those same names even when the source spelling differs. Source-cel
 coordinates remain available for conversion errors.
 
 For header-discovered blocks, two consecutive rows blank across the selected
-columns end the data body; trailing blank rows are excluded. This separates the
-sample's vertically scattered blocks. Missing or ambiguous matches fail before
-destination replacement. An empty `columns` list is invalid.
+columns end the data body by default. Set `blank_rows` to a positive integer
+to change that count. For example, `blank_rows: 3` waits for three consecutive
+blank rows across the selected columns. An explicit count requires a discovered
+header block; it fails if selection resolves to a native Excel Table. Trailing
+blank rows are excluded. This separates the sample's vertically scattered
+blocks. Missing or ambiguous matches fail before destination replacement. An
+empty `columns` list is invalid.
 
 To use a native Excel Table instead, omit `columns` and set
 `table_name: SalesTransactions`. Its authored table bounds and full source column
 order are retained. Supplying neither selector or both is an error.
+
+### Stop markers in selected columns
+
+Set `stop_before` to exclude the marker row, or `stop_at` to include it.
+Set exactly one of these fields and supply `marker_header` with one of the
+configured `columns` entries.
+
+```yaml
+      columns: [transaction_id, region]
+      stop_before: END
+      marker_header: transaction_id
+```
+
+The marker is literal text. The reader compares whole text cells using the same
+normalization as header matching. It searches only the selected header's physical
+column, starting below the header and continuing to the worksheet's apparent
+bottom. The report step offers no row range. A missing or repeated marker rejects
+that header projection, including repeats farther down the worksheet. Another
+matching header block can still be chosen if its projection has one valid marker.
+
+`stop_before` trims blank selected-column rows immediately before the marker and
+keeps internal blank rows. `stop_at` keeps every row through the marker. In
+`stop_at` mode the marker text is part of the output and can fail a strict type
+override on its column. Native Excel Tables always use their authored bounds.
+Marker settings require a header-discovered block and fail for both `table_name`
+selection and header selection that resolves to a native Excel Table. Configure
+either `blank_rows` or a marker rule, not both.
+
+### Reporting-period dates in column headers
+
+Type runtime date placeholders directly into header strings:
+
+```yaml
+      columns:
+        - region
+        - "my HEADER {{ (reporting_period - 1M).business_end:MMDDYYYY }} - {{ reporting_period.business_end:MMDDYYYY }}"
+      column_types:
+        "my HEADER {{ (reporting_period - 1M).business_end:MMDDYYYY }} - {{ reporting_period.business_end:MMDDYYYY }}": DECIMAL(18,2)
+```
+
+`reporting_period` is the selected reporting month, including historical reruns;
+it never refers to the machine's current date. For October 2026, the example
+selects `my HEADER 09302026 - 10302026`.
+
+The grammar is `{{ reporting_period.<rule>:<format> }}` or
+`{{ (reporting_period +/- nM).<rule>:<format> }}`. `n` is a nonnegative integer;
+`M` means calendar months. Whitespace around expressions is optional. Shift to
+the target month first, then choose its `calendar_end` (last calendar date) or
+`business_end` (last business day). Month arithmetic crosses year boundaries and
+accounts for leap years. The default business calendar excludes weekends only;
+no regional holidays are assumed. The resolver helper accepts an existing
+`BusinessCalendar` for callers supplying holidays or custom business-day rules.
+
+Formats use uppercase `YYYY`, `YY`, `MM`, and `DD`, with optional `/`, `-`, `.`,
+space, or `_` separators. Examples: `MMDDYYYY`, `DD/MM/YYYY`, `YYYY-MM-DD`,
+`YYYY-MM`. A format must contain at least one token. Unknown tokens, unsupported
+expressions, missing formats, unbalanced delimiters, and out-of-range month shifts
+fail with the offending header. These placeholders do not evaluate Python or
+arbitrary expressions.
+
+Placeholders resolve in the report integration before reader discovery, not
+during Dagster definition loading. Existing Dagster scoped templates still work.
+Literal headers and native named-table selection keep their existing behavior.
+For a marker boundary on a reporting-period column, copy the configured column
+expression into `marker_header`. It resolves to the same header for each run.
+Resolved names become the DuckDB and inspection-workbook headers. `column_types`
+keys can use the same placeholders or the resolved text. Duplicate resolved
+selectors or override keys fail before replacement, as do missing/ambiguous
+matches; previous table data and inspection output are preserved.
 
 To constrain selected columns, add `column_types` under the raw step using the
 existing DuckDB type names:
@@ -142,7 +222,7 @@ Inference describes observed values, not business intent. An inferred fractional
 quantity is valid Float64 data; an `INTEGER` override makes it invalid. Ordinary
 Excel floating-point values remain floating-point; fixed decimal money requires an
 override or explicit SQL cast. Display formats alone do not establish a financial
-scale. These rules follow the writer's [numeric fidelity notes](../../related-repositories/excel-template-writer/docs/handoffs/numeric-fidelity/NUMERIC_FIDELITY.md).
+scale. These rules follow the writer's [numeric fidelity notes](../../excel-template-writer/docs/handoffs/numeric-fidelity/NUMERIC_FIDELITY.md).
 
 Complete extraction and DataFrame validation precede destination replacement.
 Invalid ingestion preserves the previous DuckDB table and inspection workbook.

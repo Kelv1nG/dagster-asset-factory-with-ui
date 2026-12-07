@@ -1,6 +1,6 @@
 import { api, outputsUrl, reportUrl } from './api.js';
-import { connect, disconnect, nodesFor, edgesFor, removeNode } from './graph.mjs';
-import { FIELD_LABELS, parseSetting } from './settings.js';
+import { connect, disconnect, nodesFor, edgesFor, removeNode, renameNode } from './graph.mjs';
+import { FIELD_LABELS, excelSelectionMode, parseSetting, stopBodyMode } from './settings.js';
 
 export function createWorkbench() {
   const model = $state({
@@ -19,6 +19,7 @@ export function createWorkbench() {
     view: 'workflow',
     dirty: false,
     working: false,
+    canceling: false,
     polling: false,
     runs: [],
     outputs: [],
@@ -33,13 +34,14 @@ export function createWorkbench() {
   });
   let toastTimer;
   let refreshVersion = 0;
+  const extractionDrafts = new WeakMap();
 
   const currentRun = () => model.runs.find(
     (run) => run.report_id === model.reportId && run.month === model.month
       && (run.report_location || 'local') === model.reportLocation,
   );
   const activeRun = () => model.runs.find(
-    (run) => ['QUEUED', 'RUNNING'].includes(run.status),
+    (run) => ['QUEUED', 'RUNNING', 'CANCELING'].includes(run.status),
   );
 
   function notify(message = '', kind = 'error') {
@@ -67,7 +69,7 @@ export function createWorkbench() {
     try {
       await action();
     } catch (error) {
-      model.conflict = error.status === 409;
+      model.conflict = error.status === 409 && (!error.code || error.code === 'report_conflict');
       notify(error.message);
     } finally {
       model.working = false;
@@ -77,14 +79,19 @@ export function createWorkbench() {
   async function refreshRuns() {
     const version = ++refreshVersion;
     const { reportId, month, reportLocation } = model;
+    const selectedId = model.selectedRun;
     const [runs, outputs] = await Promise.all([
       api('/api/runs'),
       api(outputsUrl(reportId, month, reportLocation)),
     ]);
+    const selected = selectedId && runs.find((run) => run.id === selectedId);
+    const history = selected ? await api(outputsUrl(selected.report_id, selected.month,
+      selected.report_location || 'local', selected.backend === 'dagster-api' ? selected.id : undefined)) : [];
     if (version !== refreshVersion || reportId !== model.reportId || month !== model.month
       || reportLocation !== model.reportLocation) return;
     model.runs = runs;
     model.outputs = outputs;
+    if (model.selectedRun === selectedId) model.historyOutputs = history;
   }
 
   async function loadReport(reportId, location = 'local') {
@@ -111,10 +118,21 @@ export function createWorkbench() {
 
   function draft() {
     if (Object.keys(model.invalidValues).length) {
-      throw new Error('Correct the highlighted JSON settings before saving.');
+      throw new Error('Correct the highlighted settings before saving.');
     }
     if (!Object.keys(model.config.steps).length) {
       throw new Error('Add at least one processing step before saving.');
+    }
+    for (const [name, settings] of Object.entries(model.config.steps)) {
+      if (settings.type !== 'excel_table' || settings.table_name != null) continue;
+      const mode = stopBodyMode(settings);
+      if (mode === 'default') continue;
+      if (!settings[mode].trim()) {
+        throw new Error(`${name}: Enter a value for ${FIELD_LABELS[mode]}.`);
+      }
+      if (!settings.marker_header?.trim()) {
+        throw new Error(`${name}: Choose a header in ${FIELD_LABELS.marker_header}.`);
+      }
     }
     return {
       configuration: model.config,
@@ -136,9 +154,87 @@ export function createWorkbench() {
     const draftKey = `${node.id}:${key}`;
     try {
       const value = parseSetting(key, text);
-      if (key === 'source' && !value) delete node.settings.source;
-      else node.settings[key] = value;
+      if (key === 'extraction_mode') {
+        if (!['table_name', 'columns'].includes(value)) {
+          throw new Error('Choose Excel Table or Column headers.');
+        }
+        const settings = node.settings;
+        const previousMode = excelSelectionMode(settings);
+        if (value !== previousMode) {
+          const inactive = extractionDrafts.get(settings) || {};
+          if (value === 'columns') {
+            inactive.table_name = settings.table_name;
+            delete settings.table_name;
+            settings.columns = inactive.columns ?? [];
+            for (const markerKey of ['stop_at', 'stop_before', 'marker_header']) {
+              if (inactive[markerKey] != null) settings[markerKey] = inactive[markerKey];
+            }
+            if (settings.stop_at == null && settings.stop_before == null) {
+              if (inactive.blank_rows != null) settings.blank_rows = inactive.blank_rows;
+              if (inactive.blankRowsDraft !== undefined) {
+                model.invalidValues[`${node.id}:blank_rows`] = inactive.blankRowsDraft;
+              }
+            }
+            if (inactive.columnsDraft !== undefined) {
+              model.invalidValues[`${node.id}:columns`] = inactive.columnsDraft;
+            }
+          } else {
+            const activeBodyMode = stopBodyMode(settings);
+            inactive.columns = settings.columns;
+            inactive.columnsDraft = model.invalidValues[`${node.id}:columns`];
+            for (const markerKey of ['stop_at', 'stop_before', 'marker_header']) {
+              inactive[markerKey] = settings[markerKey];
+              delete settings[markerKey];
+            }
+            if (settings.blank_rows != null) inactive.blank_rows = settings.blank_rows;
+            if (activeBodyMode === 'default') {
+              inactive.blankRowsDraft = model.invalidValues[`${node.id}:blank_rows`];
+            }
+            delete settings.blank_rows;
+            delete model.invalidValues[`${node.id}:blank_rows`];
+            delete settings.columns;
+            settings.table_name = inactive.table_name ?? '';
+          }
+          extractionDrafts.set(settings, inactive);
+        }
+        if (value === 'table_name') delete model.invalidValues[`${node.id}:columns`];
+        delete model.invalidValues[`${node.id}:table_name`];
+      } else if (key === 'stop_body') {
+        const settings = node.settings;
+        const previousMode = stopBodyMode(settings);
+        const inactive = extractionDrafts.get(settings) || {};
+        const marker = settings[previousMode] ?? '';
+        if (previousMode === 'default' && value !== 'default') {
+          if (settings.blank_rows != null) inactive.blank_rows = settings.blank_rows;
+          inactive.blankRowsDraft = model.invalidValues[`${node.id}:blank_rows`];
+          delete settings.blank_rows;
+          delete model.invalidValues[`${node.id}:blank_rows`];
+        }
+        delete settings.stop_before;
+        delete settings.stop_at;
+        if (value === 'default') {
+          delete settings.marker_header;
+          if (inactive.blank_rows != null) settings.blank_rows = inactive.blank_rows;
+          if (inactive.blankRowsDraft !== undefined) {
+            model.invalidValues[`${node.id}:blank_rows`] = inactive.blankRowsDraft;
+          }
+        } else settings[value] = marker;
+        extractionDrafts.set(settings, inactive);
+      } else if ((key === 'source' || key === 'marker_header') && !value) {
+        delete node.settings[key];
+      } else {
+        if (key === 'columns' && node.settings.columns?.includes(node.settings.marker_header)
+          && !value.includes(node.settings.marker_header)) {
+          delete node.settings.marker_header;
+        }
+        node.settings[key] = value;
+      }
       if (key === 'source' && value) delete node.settings.source_path;
+      if (node.type === 'source' && key === 'filename_mode') {
+        if (value === 'original') delete node.settings.output_filename;
+        else node.settings.output_filename ??= `${node.name}.xlsx`;
+      }
+      if (node.type === 'source' && key === 'output_filename') node.settings.filename_mode = 'custom';
       delete model.invalidValues[draftKey];
       notify();
     } catch (error) {
@@ -163,9 +259,12 @@ export function createWorkbench() {
 
   function addNode(name, type) {
     const config = model.config;
+    const firstInput = type === 'dbt_table'
+      ? Object.entries(config.steps).find(([, step]) => step.type === 'excel_table' && step.target_table)
+      : null;
     if (type === 'source') {
       config.sources ||= {};
-      config.sources[name] = { path: 'source.xlsx' };
+      config.sources[name] = { path: 'source.xlsx', filename_mode: 'original' };
       model.selected = `source:${name}`;
     } else {
       const settings = {
@@ -173,18 +272,42 @@ export function createWorkbench() {
           source: Object.keys(config.sources || {})[0] || '',
           sheet: 'Sales', columns: [], target_table: `inputs.${name}`,
         },
-        dbt_table: { depends_on: [], dbt_model: name },
+        dbt_table: { depends_on: firstInput ? [firstInput[0]] : [], dbt_model: name },
         excel_report: {
           depends_on: [], template_path: 'template.xlsx', output_filename: `${name}.xlsx`,
           table_bindings: {}, scalar_bindings: {},
         },
       }[type];
       config.steps[name] = { type, ...settings };
-      if (type === 'dbt_table') model.sql[name] = 'select *\nfrom inputs.sales\n';
+      if (type === 'dbt_table') {
+        model.sql[name] = `select *\nfrom ${firstInput?.[1].target_table || 'inputs.data'}\n`;
+      }
       model.selected = name;
     }
     model.layout = {};
     changed();
+  }
+
+  function startRun(assetId) {
+    const { reportId, month, reportLocation } = model;
+    return perform(async () => {
+      if (model.dirty) await saveReport();
+      let run;
+      try {
+        run = await api('/api/runs', 'POST', {
+          report_id: reportId, month, location: reportLocation, revision: model.revision,
+          ...(assetId ? { asset_id: assetId } : {}),
+        });
+      } catch (error) {
+        if (error.status === 503) await refreshRuns().catch(() => {});
+        throw error;
+      }
+      model.runs.unshift({ ...run, nodes: {}, logs: [] });
+      model.selectedRun = run.id;
+      model.historyOutputs = [];
+      model.activityOpen = true;
+      toast(assetId ? `${assetId} started. Follow its progress below.` : 'Report started. Follow its progress below.');
+    });
   }
 
   return {
@@ -202,6 +325,7 @@ export function createWorkbench() {
       return model.runs.find((run) => run.id === model.selectedRun) || currentRun();
     },
     get activityFiles() {
+      if (model.selectedRun) return model.historyOutputs;
       const run = this.displayRun;
       return run?.report_id === model.reportId && run?.month === model.month
         && (run?.report_location || 'local') === model.reportLocation
@@ -210,8 +334,10 @@ export function createWorkbench() {
     async init() {
       await perform(async () => {
         const workspace = await api('/api/workspace');
+        model.workspace = workspace;
         const first = workspace.reports[0];
-        await loadReport(first?.id || 'monthly_sales', first?.location || 'local');
+        if (first) await loadReport(first.id, first.location || 'local');
+        else if (workspace.warnings?.length) notify(workspace.warnings.join('\n'));
       });
     },
     async selectReport(reportId, location = 'local') {
@@ -229,10 +355,17 @@ export function createWorkbench() {
         await api('/api/settings', 'PUT', settings);
         const workspace = await api('/api/workspace');
         const first = workspace.reports[0];
-        await loadReport(first?.id || 'monthly_sales', first?.location || 'local');
+        const current = workspace.reports.find((report) => report.id === model.reportId && (report.location || 'local') === model.reportLocation);
+        const destination = settings.default_location === model.reportLocation ? current || first : first;
+        await loadReport(destination?.id || 'monthly_sales', destination?.location || 'local');
         model.foldersOpen = false;
-        toast('Report folder settings saved. Your sandbox stays local.');
+        toast('Folder settings saved. New runs use the selected output layout.');
       });
+    },
+    createReport() {
+      model.dialog = {
+        action: 'create', location: model.workspace?.report_settings?.default_location || 'local',
+      };
     },
     copyReport(location) {
       const target = location || (model.reportLocation === 'shared' ? 'local'
@@ -243,6 +376,11 @@ export function createWorkbench() {
       model.dialog = {
         action: 'copy', location: target,
         initialName: sameNameExists ? `${model.reportId}_${target === 'local' && model.reportLocation === 'shared' ? 'local' : 'copy'}` : model.reportId,
+      };
+    },
+    rename(node) {
+      model.dialog = {
+        action: 'rename', type: node.type, nodeId: node.id, initialName: node.name,
       };
     },
     async selectMonth(month) {
@@ -258,41 +396,91 @@ export function createWorkbench() {
       });
     },
     run() {
-      const { reportId, month, reportLocation } = model;
-      return perform(async () => {
-        if (model.dirty) await saveReport();
-        const run = await api('/api/runs', 'POST', {
-          report_id: reportId, month, location: reportLocation, revision: model.revision,
-        });
-        model.runs.unshift({ ...run, nodes: {}, logs: [] });
-        model.selectedRun = run.id;
-        model.activityOpen = true;
-        toast('Report started. Follow its progress below.');
-      });
+      return startRun();
+    },
+    runAsset(assetId) {
+      return startRun(assetId);
+    },
+    async cancelRun(launchId) {
+      if (model.canceling) return;
+      refreshVersion += 1;
+      model.canceling = true;
+      notify();
+      try {
+        const run = await api(`/api/runs/${encodeURIComponent(launchId)}/cancel`, 'POST');
+        const index = model.runs.findIndex((entry) => entry.id === launchId);
+        if (index >= 0) model.runs[index] = { ...model.runs[index], ...run };
+        toast(run.status === 'CANCELING' ? 'Cancellation requested.' : 'Run status updated.');
+      } catch (error) {
+        notify(error.message);
+      } finally {
+        model.canceling = false;
+      }
     },
     async selectRun(run) {
       model.selectedRun = run.id;
       model.activityOpen = true;
       model.historyOutputs = [];
       try {
-        const files = await api(outputsUrl(run.report_id, run.month, run.report_location || 'local'));
+        const files = await api(outputsUrl(run.report_id, run.month, run.report_location || 'local', run.backend === 'dagster-api' ? run.id : undefined));
         if (model.selectedRun === run.id) model.historyOutputs = files;
       } catch (error) { notify(error.message); }
     },
     submitName(name, location = 'local') {
-      const { action, type } = model.dialog;
+      const { action, type, nodeId } = model.dialog;
+      if (action === 'create' && model.dirty
+        && !confirm('Discard your unsaved changes and create a new report?')) return;
+      if (action === 'rename') {
+        const oldName = nodeId.startsWith('source:') ? nodeId.slice(7) : nodeId;
+        if (name === oldName) {
+          model.dialog = null;
+          return;
+        }
+        try {
+          const newId = renameNode(model.config, nodeId, name);
+          for (const values of [model.layout, model.sql]) {
+            if (Object.hasOwn(values, nodeId)) {
+              values[newId] = values[nodeId];
+              delete values[nodeId];
+            }
+          }
+          for (const key of Object.keys(model.invalidValues)) {
+            if (key.startsWith(nodeId + ':')) {
+              model.invalidValues[newId + key.slice(nodeId.length)] = model.invalidValues[key];
+              delete model.invalidValues[key];
+            }
+          }
+          model.selected = newId;
+          model.dialog = null;
+          notify();
+          changed();
+        } catch (error) {
+          notify(error.message);
+        }
+        return;
+      }
       model.dialog = null;
       if (action === 'add') {
         addNode(name, type);
         return;
       }
       return perform(async () => {
-        await api('/api/reports', 'POST', {
-          report_id: name, copy_from: model.reportId,
-          copy_from_location: model.reportLocation, location, draft: draft(),
-        });
+        if (action === 'create') {
+          await api('/api/reports/create', 'POST', { report_id: name, location });
+        } else {
+          await api('/api/reports', 'POST', {
+            report_id: name, copy_from: model.reportId,
+            copy_from_location: model.reportLocation, location, draft: draft(),
+          });
+        }
         await loadReport(name, location);
-        toast('Created an independent report copy.');
+        if (action === 'create') {
+          model.view = 'workflow';
+          notify('Starter workflow created. Set your workbook path, worksheet and column headers, then the template and bindings before running.', 'info');
+          toast('Report created. Configure its starter nodes to get started.');
+        } else {
+          toast('Created an independent report copy.');
+        }
       });
     },
     remove(node) {

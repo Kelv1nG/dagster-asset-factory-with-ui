@@ -3,6 +3,8 @@
 Each report folder contains one `defs.yaml` using `ReportComponent`. The report
 owns its stable identity; its steps contain processing settings and local
 dependencies. The same shape lets a future UI supply report identity once.
+The `my_project` type path is kept for compatibility with existing report files
+and older releases. New application code imports `report_workbench`.
 
 ```yaml
 type: my_project.components.report.ReportComponent
@@ -135,12 +137,27 @@ existing template API. The built-in `partition` and SQL `$partition_start` /
 
 ## Step types and dependencies
 
-- `excel_table`: select a table by its `columns` headers or native `table_name`,
-  apply optional column type overrides, and publish
-  an inspection export. See [ingestion](INGESTION.md).
+- `excel_table` selects a table by its `columns` headers or native `table_name`,
+  applies optional column type overrides, and publishes an inspection export.
+  Header-discovered blocks end after two blank rows across the selected columns
+  by default; set `blank_rows` to a positive integer to change the count. Set
+  `stop_before` to exclude a marker row or `stop_at` to include
+  it. Either option requires `marker_header` to name one of the selected columns.
+  Native Excel Tables keep their authored bounds. See [ingestion](INGESTION.md).
 - `dbt_table`: one selected dbt model and its inspection export. `project_dir`
   defaults to `dbt`. See [dbt integration](DBT.md).
 - `excel_report`: read-only table/scalar queries bound to an authored workbook.
+
+This header selection ends before the row containing `END` in the `transaction_id`
+column. The reader searches that column below the header to the worksheet's apparent
+bottom using normalized whole-cell text matching. A repeated marker rejects that
+header projection, and another projection with exactly one marker can still match.
+
+```yaml
+      columns: [transaction_id, region]
+      stop_before: END
+      marker_header: transaction_id
+```
 
 `depends_on` is a list of local step names and defaults to `[]`. Multiple
 dependencies support branches and joins, for example `depends_on: [raw, rates]`.

@@ -1,0 +1,556 @@
+"""Journal native run submissions without retrying ambiguous network mutations."""
+
+import json
+import re
+import threading
+import time
+from _thread import RLock
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import uuid4
+
+from report_workbench.app_runtime import read_build
+from report_workbench.dagster_backend.graphql import DagsterApi
+from report_workbench.dagster_backend.history import RunProjection
+from report_workbench.dagster_backend.models import (
+    EngineOperationError,
+    EngineUnavailable,
+)
+from report_workbench.dagster_backend.runtime import DagsterRuntime
+from report_workbench.dagster_backend.snapshots import SnapshotCatalog
+from report_workbench.output_artifacts import ArtifactStore
+from report_workbench.output_settings import validate_policy
+from report_workbench.report_library import ReportConflict, ReportLibrary, atomic_text
+from report_workbench.report_workspace import REPORT_PARTITIONS
+
+TERMINAL = {"SUCCESS", "FAILURE", "CANCELED", "INTERRUPTED"}
+STATUS = {
+    "STARTED": "RUNNING",
+    "STARTING": "RUNNING",
+    "NOT_STARTED": "QUEUED",
+    "MANAGED": "QUEUED",
+}
+
+
+class ExecutionService:
+    def __init__(
+        self,
+        root: Path,
+        library: ReportLibrary,
+        *,
+        api: DagsterApi | None = None,
+        build_id: str | None = None,
+        mutation_lock: RLock | None = None,
+    ):
+        self.root = root.resolve()
+        self.library = library
+        self.build_id = build_id if build_id is not None else read_build()["build_id"]
+        self.api = api
+        self.runtime = DagsterRuntime(self.root)
+        self.catalog = SnapshotCatalog(self.root, library)
+        self.projection = RunProjection(self.root)
+        self.lock = threading.RLock()
+        self.condition = threading.Condition(self.lock)
+        self.start_lock = threading.Lock()
+        self.refresh_lock = threading.RLock()
+        self.mutation_lock = mutation_lock or threading.RLock()
+        self.preparing = False
+        self.closed = False
+        self.loaded_snapshot: str | None = None
+
+    def start(self) -> DagsterApi:
+        with self.start_lock:
+            if self.closed:
+                raise ValueError("This workspace is stopping; reopen the application")
+            if self.api is None:
+                self.api = self.runtime.start()
+            return self.api
+
+    def entries(self) -> list[dict]:
+        return [
+            entry
+            for path in (self.root / "runs").glob("*.json")
+            if (entry := json.loads(path.read_text(encoding="utf-8"))).get("backend")
+            == "dagster-api"
+        ]
+
+    def write(self, entry: dict) -> None:
+        with self.lock:
+            path = self.root / "runs" / (entry["id"] + ".json")
+            if path.exists():
+                previous = json.loads(path.read_text(encoding="utf-8"))
+                if previous.get("dagster_run_id"):
+                    entry["dagster_run_id"] = previous["dagster_run_id"]
+                    entry["submission_state"] = "accepted"
+                    if (
+                        previous["status"] in TERMINAL
+                        and entry["status"] not in TERMINAL
+                    ):
+                        entry["status"] = previous["status"]
+                for flag in ("cancel_requested", "cancel_sent"):
+                    if previous.get(flag):
+                        entry[flag] = True
+            atomic_text(path, json.dumps(entry, indent=2))
+
+    def busy(self) -> bool:
+        with self.lock:
+            return self.preparing or any(
+                entry["status"] not in TERMINAL for entry in self.entries()
+            )
+
+    def launch(
+        self,
+        report_id: str,
+        month: str,
+        location: str = "local",
+        revision: str | None = None,
+        *,
+        asset_id: str | None = None,
+    ) -> dict:
+        with self.mutation_lock:
+            report, config, available = self.reserve(
+                report_id, month, location, revision, asset_id
+            )
+        return self.submit(
+            report_id, month, location, report, config, available, asset_id
+        )
+
+    def reserve(
+        self,
+        report_id: str,
+        month: str,
+        location: str,
+        revision: str | None,
+        asset_id: str | None,
+    ) -> tuple[dict, dict, dict]:
+        if (
+            not re.fullmatch(r"\d{4}-\d{2}", month)
+            or month + "-01" not in REPORT_PARTITIONS.get_partition_keys()
+        ):
+            raise ValueError("Choose an available month from October 2026 onward")
+        report = self.library.read(report_id, location)
+        if revision is not None and report["revision"] != revision:
+            raise ReportConflict(
+                "The report changed before the run started. Reload and try again."
+            )
+        config = report["configuration"]
+        if config.get("storage_path") is not None:
+            raise ValueError(
+                "Configure the output folder in Folder settings rather than the report's storage_path"
+            )
+        available = {name: (report_id, name) for name in config["steps"]}
+        available.update(
+            {
+                "source:" + name: (report_id, "sources", name)
+                for name in config.get("sources", {})
+            }
+        )
+        if asset_id is not None and asset_id not in available:
+            raise ValueError("Choose an existing asset to run")
+        with self.refresh_lock:
+            if not self.preparing:
+                self.runs()
+            with self.lock:
+                if self.closed:
+                    raise ValueError(
+                        "This workspace is stopping; reopen the application"
+                    )
+                if self.busy():
+                    raise ValueError(
+                        "A report is already running or its submission is still being confirmed"
+                    )
+                if asset_id is not None:
+                    if any(
+                        entry.get("dagster_run_id")
+                        and entry["report_id"] == report_id
+                        and entry["report_location"] == location
+                        and entry["month"] == month
+                        and not entry.get("events_complete")
+                        for entry in self.entries()
+                    ):
+                        raise EngineUnavailable(
+                            "Confirming previous run results. Wait for run activity to finish updating, then try again."
+                        )
+                    self.projection.assert_reusable(
+                        report_id, location, month, config, asset_id
+                    )
+                self.preparing = True
+        return report, config, available
+
+    def submit(
+        self,
+        report_id: str,
+        month: str,
+        location: str,
+        report: dict,
+        config: dict,
+        available: dict,
+        asset_id: str | None,
+    ) -> dict:
+        entry = None
+        try:
+            policy = validate_policy(self.library, self.library.settings, (month,))
+            prepared = self.catalog.prepare(
+                report_id, location, report["revision"], output_policy=policy
+            )
+            keys = (
+                (available[asset_id],) if asset_id is not None else prepared.asset_keys
+            )
+            entry = {
+                "id": uuid4().hex,
+                "backend": "dagster-api",
+                "build_id": self.build_id,
+                "service_generation": self.runtime.generation_id,
+                "report_id": report_id,
+                "report_location": location,
+                "report_source": str(self.library.folder(report_id, location)),
+                "source_revision": prepared.revision,
+                "snapshot_path": str(prepared.snapshot_path),
+                "output_policy": prepared.output_policy,
+                "month": month,
+                "asset_id": asset_id,
+                "selection": [list(key) for key in keys],
+                "status": "QUEUED",
+                "submission_state": "preparing",
+                "created_at": datetime.now(UTC).isoformat(),
+                "configuration": config,
+                "nodes": {},
+                "logs": [],
+                "console": "",
+            }
+            self.write(entry)
+            api = self.start()
+            if self.loaded_snapshot != prepared.snapshot_id:
+                self.catalog.activate(prepared)
+                api.reload_location(prepared.snapshot_id)
+                self.loaded_snapshot = prepared.snapshot_id
+            with self.lock:
+                if self.closed:
+                    raise ValueError(
+                        "This workspace is stopping; reopen the application"
+                    )
+                entry["submission_state"] = "pending"
+                self.write(entry)
+            try:
+                native_id = api.launch(prepared, entry["id"], month, keys)
+            except EngineUnavailable:
+                self.submission_result(entry)
+                raise
+            self.submission_result(entry, native_id)
+            # Preserve the original launch-response field. History stays small
+            # and omits configuration, as it did before native execution.
+            return {**self.public(entry), "configuration": entry["configuration"]}
+        except (ValueError, RuntimeError) as error:
+            if entry is not None and entry["submission_state"] not in {
+                "unknown",
+                "accepted",
+            }:
+                entry.update(
+                    status="FAILURE", submission_state="rejected", error=str(error)
+                )
+                self.write(entry)
+            raise
+        finally:
+            with self.condition:
+                self.preparing = False
+                self.condition.notify_all()
+
+    def submission_result(self, entry: dict, native_id: str | None = None) -> None:
+        with self.refresh_lock:
+            path = self.root / "runs" / (entry["id"] + ".json")
+            entry.clear()
+            entry.update(json.loads(path.read_text(encoding="utf-8")))
+            if native_id is not None:
+                entry.update(dagster_run_id=native_id, submission_state="accepted")
+            elif not entry.get("dagster_run_id"):
+                entry["submission_state"] = "unknown"
+            self.write(entry)
+
+    def public(self, entry: dict) -> dict:
+        result = {key: value for key, value in entry.items() if key != "configuration"}
+        if entry.get("cancel_error"):
+            result["engine_warning"] = entry["cancel_error"]
+        result["asset_nodes"] = self.projection.nodes(entry) or entry.get("nodes", {})
+        return result
+
+    def cancel(self, launch_id: str) -> dict:
+        if not re.fullmatch(r"[a-f0-9]{32}", launch_id):
+            raise ValueError("Report run was not found in this sandbox")
+        with self.refresh_lock:
+            with self.lock:
+                entry = next(
+                    (item for item in self.entries() if item["id"] == launch_id), None
+                )
+                if entry is None:
+                    raise ValueError("Report run was not found in this sandbox")
+                if entry["status"] in TERMINAL:
+                    return self.public(entry)
+                entry["cancel_requested"] = True
+                entry.pop("cancel_uncertain", None)
+                entry.pop("cancel_error", None)
+                self.write(entry)
+            self.refresh(entry)
+            return self.public(entry)
+
+    def refresh(self, entry: dict) -> None:
+        with self.refresh_lock:
+            # Polls and cancel requests may have read an earlier journal. Reload
+            # only after owning reconciliation so cursors and nodes never regress.
+            path = self.root / "runs" / (entry["id"] + ".json")
+            entry.clear()
+            entry.update(json.loads(path.read_text(encoding="utf-8")))
+            self._refresh(entry)
+
+    def _refresh(self, entry: dict) -> None:
+        api = self.api
+        if api is None:
+            return
+        previous = entry.get("service_generation")
+        # The pending journal is durable before the first launch request. An
+        # earlier session's preparing entry therefore never submitted a run,
+        # including crashes before that session could start the native service.
+        if (
+            previous
+            and previous != self.runtime.generation_id
+            and entry.get("submission_state") == "preparing"
+            and "dagster_run_id" not in entry
+        ):
+            entry.update(
+                status="FAILURE",
+                submission_state="rejected",
+                error="The application stopped while preparing this run. Run it again.",
+            )
+            self.write(entry)
+            return
+        stopped = (
+            previous
+            and previous != self.runtime.generation_id
+            and self.runtime.generation_stopped(previous)
+        )
+        if "dagster_run_id" not in entry and entry["submission_state"] in {
+            "pending",
+            "unknown",
+        }:
+            entry["submission_state"] = "unknown"
+            matches = api.find_launch(entry["id"])
+            if len(matches) > 1:
+                raise EngineUnavailable(
+                    "The engine returned multiple runs for one submission; another run cannot start"
+                )
+            if matches:
+                entry.update(
+                    dagster_run_id=matches[0].run_id, submission_state="accepted"
+                )
+            elif stopped:
+                entry.update(
+                    status="FAILURE",
+                    submission_state="rejected",
+                    error="The application stopped before submission completed. No native run was found.",
+                )
+                self.write(entry)
+                return
+        if "dagster_run_id" not in entry:
+            if entry.get("cancel_requested"):
+                entry["status"] = "CANCELING"
+            self.write(entry)
+            return
+        native = api.get_run(entry["dagster_run_id"])
+        if (
+            stopped
+            and native.status not in TERMINAL
+            and native.tags.get("workbench/service_generation") == previous
+        ):
+            api.recover_stopped_run(native.run_id)
+            native = api.get_run(native.run_id)
+            entry["interrupted_session"] = True
+        previous_status = entry["status"]
+        entry["status"] = STATUS.get(native.status, native.status)
+        if native.end_time is not None:
+            entry["end_time"] = native.end_time
+            entry["duration"] = round(
+                native.end_time - (native.start_time or native.created_time), 1
+            )
+        if entry.get("cancel_requested") and entry["status"] not in TERMINAL:
+            if native.status == "CANCELING":
+                entry["cancel_sent"] = True
+                entry.pop("cancel_error", None)
+            elif not entry.get("cancel_sent") and not entry.get("cancel_uncertain"):
+                try:
+                    api.terminate(native.run_id)
+                    entry["cancel_sent"] = True
+                    entry.pop("cancel_error", None)
+                except (EngineOperationError, EngineUnavailable) as error:
+                    entry["cancel_uncertain"] = True
+                    entry["cancel_error"] = (
+                        "Cancellation is not confirmed: "
+                        + str(error)
+                        + ". Status checks continue; you can retry cancel."
+                    )
+                    # Persist intent before another request that may also fail.
+                    self.write(entry)
+                    if isinstance(error, EngineOperationError):
+                        completed = api.get_run(native.run_id)
+                        if completed.status in TERMINAL:
+                            entry["status"] = STATUS.get(
+                                completed.status, completed.status
+                            )
+            if entry["status"] not in TERMINAL:
+                entry["status"] = "CANCELING"
+        if entry["status"] in TERMINAL:
+            entry.pop("cancel_error", None)
+            if previous_status not in TERMINAL:
+                entry["events_complete"] = False
+                entry["logs_complete"] = False
+        self.write(entry)
+        self.refresh_events(entry, api)
+
+    def refresh_events(self, entry: dict, api: DagsterApi) -> None:
+        cursor = entry.get("event_cursor")
+        for _ in range(10):
+            page = api.events(entry["dagster_run_id"], cursor)
+            for event in page.events:
+                entry["logs"] = [*entry.get("logs", []), event][-100:]
+                key = event.get("step_key")
+                if key:
+                    name = key.removeprefix(entry["report_id"] + "__").replace(
+                        "sources__", "source:", 1
+                    )
+                    status = {
+                        "STEP_START": "RUNNING",
+                        "STEP_SUCCESS": "SUCCESS",
+                        "STEP_FAILURE": "FAILURE",
+                        "STEP_SKIPPED": "SKIPPED",
+                    }.get(event.get("event_type"))
+                    if status:
+                        entry["nodes"][name] = status
+                if event.get("log_key"):
+                    keys = entry.setdefault("log_keys", [])
+                    if list(event["log_key"]) not in keys:
+                        keys.append(list(event["log_key"]))
+            cursor = page.cursor
+            entry["event_cursor"] = cursor
+            self.projection.record(entry, page.events)
+            ArtifactStore(self.root).reconcile(entry)
+            entry["events_complete"] = not page.has_more
+            if not page.has_more:
+                break
+        if entry["status"] == "FAILURE":
+            skipped = []
+            selected = {key[-1] for key in entry["selection"] if len(key) == 2}
+            steps = entry["configuration"]["steps"]
+            for _ in steps:
+                for name in selected:
+                    if name in entry["nodes"]:
+                        continue
+                    parents = list(steps[name].get("depends_on", []))
+                    if steps[name].get("source"):
+                        parents.append("source:" + steps[name]["source"])
+                    if any(
+                        entry["nodes"].get(parent) in {"FAILURE", "SKIPPED"}
+                        for parent in parents
+                    ):
+                        entry["nodes"][name] = "SKIPPED"
+                        skipped.append(
+                            {
+                                "step_key": entry["report_id"] + "__" + name,
+                                "event_type": "STEP_SKIPPED",
+                                "time": entry.get("end_time") or 0,
+                            }
+                        )
+            if skipped:
+                self.projection.record(entry, skipped)
+        self.write(entry)
+        logs_drained = True
+        for key in entry.get("log_keys", []):
+            token = "/".join(key)
+            cursors = entry.setdefault("log_cursors", {})
+            drained = False
+            for _ in range(10):
+                previous_cursor = cursors.get(token)
+                page = api.logs(tuple(key), previous_cursor)
+                entry["console"] = (
+                    entry.get("console", "") + page.stdout + page.stderr
+                )[-24000:]
+                cursors[token] = page.cursor
+                if (
+                    not page.stdout
+                    and not page.stderr
+                    and page.cursor == previous_cursor
+                ):
+                    drained = True
+                    break
+            logs_drained = logs_drained and drained
+        entry["logs_complete"] = (
+            entry["status"] in TERMINAL
+            and entry.get("events_complete", False)
+            and logs_drained
+        )
+        self.write(entry)
+
+    def runs(self) -> list[dict]:
+        with self.refresh_lock:
+            entries = self.entries()
+            self.projection.restore_missing(entries)
+            ArtifactStore(self.root).reconcile_all(entries)
+            for entry in entries:
+                if (
+                    entry["status"] not in TERMINAL
+                    or not entry.get("events_complete")
+                    or (entry.get("dagster_run_id") and not entry.get("logs_complete"))
+                ):
+                    try:
+                        self.refresh(entry)
+                        entry.pop("engine_warning", None)
+                    except (EngineUnavailable, EngineOperationError) as error:
+                        entry["engine_warning"] = str(error)
+            entries.sort(key=lambda entry: entry["created_at"], reverse=True)
+            return [self.public(entry) for entry in entries[:30]]
+
+    def close(self) -> None:
+        with self.condition:
+            self.closed = True
+            while self.preparing:
+                self.condition.wait(timeout=1)
+        try:
+            deadline = time.monotonic() + 20
+            for entry in self.entries():
+                if (
+                    entry["status"] not in TERMINAL
+                    and self.api is not None
+                    and entry.get("dagster_run_id")
+                ):
+                    try:
+                        self.api.terminate(entry["dagster_run_id"])
+                        while time.monotonic() < deadline:
+                            native = self.api.get_run(entry["dagster_run_id"])
+                            entry["status"] = STATUS.get(native.status, native.status)
+                            entry["events_complete"] = False
+                            if native.end_time is not None:
+                                entry["end_time"] = native.end_time
+                            self.projection.record(entry, [])
+                            self.write(entry)
+                            if entry["status"] in TERMINAL:
+                                break
+                            time.sleep(0.1)
+                    except (EngineUnavailable, EngineOperationError):
+                        pass
+        finally:
+            self.runtime.close()
+
+    def wait(self, launch_id: str, timeout: float = 180) -> dict:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            entry = next(
+                (item for item in self.runs() if item["id"] == launch_id), None
+            )
+            if (
+                entry is not None
+                and entry["status"] in TERMINAL
+                and (
+                    not entry.get("dagster_run_id")
+                    or (entry.get("events_complete") and entry.get("logs_complete"))
+                )
+            ):
+                return entry
+            time.sleep(0.2)
+        raise TimeoutError("The report has not finished; its run history is preserved")

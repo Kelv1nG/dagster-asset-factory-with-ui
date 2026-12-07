@@ -1,0 +1,271 @@
+"""FastAPI contract, interactive documentation, and local request boundaries."""
+
+import io
+import json
+import re
+import tempfile
+import threading
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+from openpyxl import load_workbook
+
+from report_workbench.api.app import create_app
+from report_workbench.ui import Workspace
+from tests.report_helpers import directory_link
+from tests.test_ui import http
+
+
+class ApiTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.workspace = Workspace(Path(directory.name) / "sandbox")
+        self.addCleanup(self.workspace.close)
+
+    def test_openapi_describes_grouped_routes_and_run_request(self):
+        status, body = http(self.workspace, "/openapi.json")
+        self.assertEqual(status, 200, body)
+        schema = json.loads(body)
+        for path in (
+            "/api/health",
+            "/api/workspace",
+            "/api/settings",
+            "/api/report",
+            "/api/reports",
+            "/api/runs",
+            "/api/outputs",
+        ):
+            self.assertIn(path, schema["paths"])
+        operation = schema["paths"]["/api/runs"]["post"]
+        self.assertEqual(operation["tags"], ["Runs"])
+        reference = operation["requestBody"]["content"]["application/json"]["schema"][
+            "$ref"
+        ]
+        model = schema["components"]["schemas"][reference.rsplit("/", 1)[1]]
+        self.assertIn("report_id", model["required"])
+        self.assertIn("month", model["required"])
+
+    def test_docs_uses_only_bundled_assets(self):
+        status, body = http(self.workspace, "/docs")
+        self.assertEqual(status, 200, body)
+        html = body.decode()
+        self.assertIn("SwaggerUIBundle", html)
+        assets = re.findall(r'(?:src|href)="([^"]+)"', html)
+        self.assertTrue(assets)
+        for asset in assets:
+            self.assertTrue(asset.startswith("/"), asset)
+            status, content = http(self.workspace, asset)
+            self.assertEqual(status, 200, asset)
+            self.assertTrue(content, asset)
+
+    def test_invalid_run_body_has_field_errors_and_does_not_start_a_worker(self):
+        status, body = http(self.workspace, "/api/runs", "POST", {})
+        self.assertEqual(status, 422, body)
+        self.assertIn("report_id", json.loads(body)["error"])
+        self.assertIn("month", json.loads(body)["error"])
+        self.assertIsNone(self.workspace.execution.api)
+        self.assertEqual(list((self.workspace.root / "runs").iterdir()), [])
+
+    def test_unknown_location_is_rejected_with_a_json_error(self):
+        status, body = http(self.workspace, "/api/report?location=unknown")
+        self.assertEqual(status, 422, body)
+        self.assertIn("location", json.loads(body)["error"])
+
+    def test_origin_guard_preserves_settings_and_accepts_same_origin_requests(self):
+        before = self.workspace.library.describe()
+        settings = {"shared_reports_path": None, "default_location": "local"}
+        status, body = http(
+            self.workspace, "/api/settings", "PUT", settings, "http://external.example"
+        )
+        self.assertEqual(status, 400, body)
+        self.assertEqual(self.workspace.library.describe(), before)
+        self.assertEqual(
+            http(
+                self.workspace,
+                "/api/settings",
+                "PUT",
+                settings,
+                "http://127.0.0.1:8765",
+            )[0],
+            200,
+        )
+
+    def test_oversized_json_and_chunked_bodies_are_bounded(self):
+        def chunks():
+            yield b'{"configuration":'
+            yield b" " * 2_000_001
+            yield b"{}}"
+
+        with TestClient(create_app(self.workspace)) as client:
+            for content in (b" " * 2_000_001, chunks()):
+                with self.subTest(chunked=not isinstance(content, bytes)):
+                    response = client.put(
+                        "/api/report",
+                        content=content,
+                        headers={"Content-Type": "application/json"},
+                    )
+                    self.assertEqual(response.status_code, 413, response.text)
+                    self.assertIn("error", response.json())
+
+    def test_static_and_download_paths_cannot_escape_their_roots(self):
+        for path in (
+            "/assets/%2e%2e/%2e%2e/ui.py",
+            "/docs-assets/%2e%2e/%2e%2e/ui.py",
+            "/files/%2e%2e/reports/monthly_sales/source.xlsx",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(http(self.workspace, path)[0], 404)
+        output = (
+            self.workspace.root / "resources/monthly_sales/reports/2026-10/test.xlsx"
+        )
+        output.parent.mkdir(parents=True)
+        output.write_bytes(b"workbook download")
+        with TestClient(create_app(self.workspace)) as client:
+            response = client.get("/files/monthly_sales/reports/2026-10/test.xlsx")
+            self.assertEqual(response.content, b"workbook download")
+            self.assertIn("attachment", response.headers["content-disposition"])
+            self.assertEqual(response.headers["cache-control"], "no-store")
+            self.assertEqual(response.headers["x-content-type-options"], "nosniff")
+
+    def test_health_remains_responsive_during_a_blocking_report_operation(self):
+        entered, release, finished = (
+            threading.Event(),
+            threading.Event(),
+            threading.Event(),
+        )
+
+        def slow_runs():
+            entered.set()
+            release.wait(timeout=5)
+            finished.set()
+            return []
+
+        with (
+            patch.object(self.workspace, "runs", slow_runs),
+            TestClient(create_app(self.workspace)) as client,
+            ThreadPoolExecutor(max_workers=1) as pool,
+        ):
+            request = pool.submit(client.get, "/api/runs")
+            try:
+                self.assertTrue(entered.wait(timeout=5))
+                self.assertEqual(client.get("/api/health").status_code, 200)
+                self.assertFalse(
+                    finished.is_set(), "A blocking route stalled the server event loop"
+                )
+            finally:
+                release.set()
+            self.assertEqual(request.result(timeout=5).status_code, 200)
+
+    def test_partial_folder_settings_keep_the_services_shared_default(self):
+        shared = self.workspace.root.parent / "shared"
+        shared.mkdir()
+        status, body = http(
+            self.workspace,
+            "/api/settings",
+            "PUT",
+            {"shared_reports_path": str(shared)},
+        )
+        self.assertEqual(status, 200, body)
+        self.assertEqual(
+            self.workspace.library.describe()["default_location"], "shared"
+        )
+
+    def test_redirected_resources_cannot_download_external_workbooks(self):
+        external = self.workspace.root.parent / "external"
+        external.mkdir()
+        (external / "private.xlsx").write_bytes(b"outside sandbox")
+        resources = self.workspace.root / "resources"
+        if resources.exists():
+            resources.rmdir()
+        directory_link(resources, external)
+        try:
+            self.assertEqual(http(self.workspace, "/files/private.xlsx")[0], 404)
+        finally:
+            if resources.is_symlink():
+                resources.unlink()
+            else:
+                resources.rmdir()  # Remove only this test's Windows junction.
+            resources.mkdir()
+
+    def test_close_waits_for_preparation_and_prevents_late_workers(self):
+        entered, release, closing = (
+            threading.Event(),
+            threading.Event(),
+            threading.Event(),
+        )
+        prepare = self.workspace.execution.catalog.prepare
+
+        def paused_preparation(*args, **kwargs):
+            entered.set()
+            if not release.wait(timeout=10):
+                raise TimeoutError("Test did not release preparation")
+            return prepare(*args, **kwargs)
+
+        def close():
+            closing.set()
+            self.workspace.close()
+
+        try:
+            with (
+                patch.object(
+                    self.workspace.execution.catalog, "prepare", paused_preparation
+                ),
+                patch.object(self.workspace.execution.runtime, "start") as start,
+                ThreadPoolExecutor(max_workers=2) as pool,
+            ):
+                launch = pool.submit(self.workspace.launch, "monthly_sales", "2026-10")
+                try:
+                    self.assertTrue(entered.wait(timeout=5))
+                    cleanup = pool.submit(close)
+                    self.assertTrue(closing.wait(timeout=5))
+                    with self.assertRaises(TimeoutError):
+                        cleanup.result(timeout=0.2)
+                finally:
+                    release.set()
+                with self.assertRaisesRegex(ValueError, "stopping"):
+                    launch.result(timeout=30)
+                cleanup.result(timeout=15)
+            start.assert_not_called()
+            self.assertFalse(self.workspace.execution.runtime.alive())
+            with self.assertRaisesRegex(ValueError, "stopping"):
+                self.workspace.launch("monthly_sales", "2026-10")
+        finally:
+            self.workspace.close()
+
+    def test_run_endpoint_executes_dagster_and_downloads_the_real_report(self):
+        status, body = http(
+            self.workspace,
+            "/api/runs",
+            "POST",
+            {"report_id": "monthly_sales", "month": "2026-10"},
+        )
+        self.assertEqual(status, 200, body)
+        launch = json.loads(body)
+        self.assertEqual(launch["status"], "QUEUED")
+        self.assertIsNotNone(self.workspace.execution.api)
+        self.workspace.wait_for_run(launch["id"], timeout=180)
+        status, body = http(self.workspace, "/api/runs")
+        self.assertEqual(status, 200, body)
+        run = next(item for item in json.loads(body) if item["id"] == launch["id"])
+        self.assertEqual(run["status"], "SUCCESS", run["console"])
+        self.assertEqual(set(run["nodes"].values()), {"SUCCESS"})
+        status, body = http(self.workspace, "/api/outputs?month=2026-10")
+        self.assertEqual(status, 200, body)
+        files = json.loads(body)
+        self.assertEqual(len(files), 6)
+        report = next(item for item in files if item["stage"] == "reports")
+        status, workbook = http(self.workspace, report["url"])
+        self.assertEqual(status, 200)
+        book = load_workbook(io.BytesIO(workbook), data_only=True)
+        try:
+            self.assertEqual(book.active.cell(book.active.max_row, 2).value, 1400)
+        finally:
+            book.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,40 +1,32 @@
 """Real sandbox configuration, execution, and HTTP routes without network sockets."""
 
-import io
 import json
 import re
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
+from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 
-from my_project.ui import Workspace, handler_for
-
-
-class MemoryConnection:
-    def __init__(self, request):
-        self.request = io.BytesIO(request)
-        self.response = bytearray()
-
-    def makefile(self, *args, **kwargs):
-        return self.request
-
-    def sendall(self, data):
-        self.response.extend(data)
+from report_workbench.api.app import create_app
+from report_workbench.ui import Workspace
 
 
 def http(workspace, path, method="GET", data=None, origin=None):
-    body = json.dumps(data).encode() if data is not None else b""
-    headers = f"{method} {path} HTTP/1.0\r\nHost: 127.0.0.1:8765\r\nContent-Length: {len(body)}\r\n"
-    if origin:
-        headers += f"Origin: {origin}\r\n"
-    connection = MemoryConnection(headers.encode() + b"\r\n" + body)
-    handler_for(workspace)(connection, ("127.0.0.1", 1), SimpleNamespace())
-    head, payload = bytes(connection.response).split(b"\r\n\r\n", 1)
-    return int(head.split()[1]), payload
+    with TestClient(
+        create_app(workspace),
+        base_url="http://127.0.0.1:8765",
+        raise_server_exceptions=False,
+    ) as client:
+        response = client.request(
+            method,
+            path,
+            headers={"Origin": origin} if origin else {},
+            **({"json": data} if data is not None else {}),
+        )
+    return response.status_code, response.content
 
 
 class AnalystUITest(unittest.TestCase):
@@ -107,7 +99,7 @@ class AnalystUITest(unittest.TestCase):
             (static / "index.html").write_text(
                 '<script src="/assets/app-123.js"></script>'
             )
-            with patch("my_project.ui.STATIC", static):
+            with patch("report_workbench.api.app.STATIC", static):
                 status, payload = http(self.workspace, "/assets/app-123.js")
                 self.assertEqual(status, 200)
                 self.assertIn(b"compiled app", payload)
@@ -132,7 +124,7 @@ class AnalystUITest(unittest.TestCase):
         )
         reopened = Workspace(self.workspace.root)
         self.assertEqual(reopened.runs()[0]["status"], "INTERRUPTED")
-        self.assertIsNone(reopened.process)
+        self.assertIsNone(reopened.execution.api)
         self.assertFalse(reopened.outputs("monthly_sales", "2026-10"))
 
     def test_real_manual_run_output_history_failure_and_preserved_output(self):
@@ -140,8 +132,7 @@ class AnalystUITest(unittest.TestCase):
         self.assertIn(self.workspace.runs()[0]["status"], {"QUEUED", "RUNNING"})
         with self.assertRaisesRegex(ValueError, "already running"):
             self.workspace.launch("monthly_sales", "2026-11")
-        assert self.workspace.process is not None
-        self.workspace.process.wait(timeout=120)
+        self.workspace.wait_for_run(entry["id"], timeout=120)
         run = self.workspace.runs()[0]
         self.assertEqual(run["id"], entry["id"])
         self.assertEqual(run["status"], "SUCCESS", run["console"])
@@ -150,7 +141,7 @@ class AnalystUITest(unittest.TestCase):
         self.assertTrue(run["logs"])
         output = (
             self.workspace.root
-            / "resources/monthly_sales/reports/2026-10/monthly_sales.xlsx"
+            / "output/monthly_sales/2026-10/reports/monthly_sales.xlsx"
         )
         original = output.read_bytes()
         book = load_workbook(output, data_only=True)
@@ -167,9 +158,8 @@ class AnalystUITest(unittest.TestCase):
         data = self.workspace.report("monthly_sales")
         data["sql"]["summary"] = "select * from missing_table"
         self.workspace.save("monthly_sales", data)
-        self.workspace.launch("monthly_sales", "2026-10")
-        assert self.workspace.process is not None
-        self.workspace.process.wait(timeout=120)
+        failed_launch = self.workspace.launch("monthly_sales", "2026-10")
+        self.workspace.wait_for_run(failed_launch["id"], timeout=120)
         failed = self.workspace.runs()[0]
         self.assertEqual(failed["status"], "FAILURE", failed["console"])
         self.assertEqual(failed["nodes"]["summary"], "FAILURE")

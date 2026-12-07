@@ -14,7 +14,10 @@ from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from my_project.release_artifacts import (
+from excel_data_reader import BodyPolicy
+
+from report_workbench.packaging_smoke import check_imports
+from report_workbench.release_artifacts import (
     archive_release,
     extract_runtime,
     validate_app_wheel,
@@ -39,15 +42,19 @@ class ReleaseBuildTest(unittest.TestCase):
         cls.wheel = build_wheel(ROOT, Path(cls.directory.name))
 
     def test_built_wheel_contains_ui_example_and_runtime_smoke_entry(self):
+        self.assertTrue(self.wheel.name.startswith("report_workbench-"))
         validate_app_wheel(self.wheel)
         with ZipFile(self.wheel) as archive:
             names = set(archive.namelist())
+            self.assertIn("report_workbench/packaging_smoke.py", names)
+            self.assertIn("report_workbench/defs/monthly_sales/source.xlsx", names)
+            self.assertIn("report_workbench/defs/monthly_sales/template.xlsx", names)
+            self.assertIn("report_workbench/bootstrap/launcher.ps1", names)
+            self.assertIn("report_workbench/bootstrap/Workbench.psm1", names)
+            self.assertIn("report_workbench/bootstrap/Open Workbench.cmd", names)
+            self.assertIn("my_project/components/report.py", names)
+            self.assertIn("my_project/ui.py", names)
             self.assertIn("my_project/packaging_smoke.py", names)
-            self.assertIn("my_project/defs/monthly_sales/source.xlsx", names)
-            self.assertIn("my_project/defs/monthly_sales/template.xlsx", names)
-            self.assertIn("my_project/bootstrap/launcher.ps1", names)
-            self.assertIn("my_project/bootstrap/Workbench.psm1", names)
-            self.assertIn("my_project/bootstrap/Open Workbench.cmd", names)
             self.assertFalse(any("__pycache__" in name for name in names))
 
     def test_missing_compiled_asset_is_rejected_even_when_index_exists(self):
@@ -55,20 +62,38 @@ class ReleaseBuildTest(unittest.TestCase):
             broken = Path(directory) / "broken.whl"
             with ZipFile(self.wheel) as source, ZipFile(broken, "w") as target:
                 for name in source.namelist():
-                    if not name.startswith("my_project/ui_static/assets/"):
+                    if not name.startswith("report_workbench/ui_static/assets/"):
                         target.writestr(name, source.read(name))
             with self.assertRaisesRegex(ValueError, "asset"):
                 validate_app_wheel(broken)
+
+    def test_missing_api_module_or_offline_docs_asset_is_rejected(self):
+        for omitted in (
+            "report_workbench/api/dependencies.py",
+            "report_workbench/dagster_backend/runtime.py",
+            "report_workbench/dagster_backend/process_host.py",
+            "report_workbench/dagster_backend/windows_job.py",
+            "report_workbench/ui_static/docs-assets/swagger-ui-bundle.js",
+            "report_workbench/ui_static/docs-assets/swagger-ui.css",
+            "report_workbench/ui_static/docs-assets/favicon-32x32.png",
+        ):
+            with (
+                self.subTest(omitted=omitted),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                broken = Path(directory) / "broken.whl"
+                with ZipFile(self.wheel) as source, ZipFile(broken, "w") as target:
+                    for name in source.namelist():
+                        if name != omitted:
+                            target.writestr(name, source.read(name))
+                with self.assertRaisesRegex(ValueError, "missing required files"):
+                    validate_app_wheel(broken)
 
     def test_wheel_does_not_require_sibling_source_directories(self):
         with tempfile.TemporaryDirectory(prefix="isolated wheels ") as directory:
             wheels = [self.wheel]
             for name in ("excel-data-reader", "excel-template-writer"):
-                wheels.append(
-                    build_wheel(
-                        ROOT.parent / "related-repositories" / name, Path(directory)
-                    )
-                )
+                wheels.append(build_wheel(ROOT.parent / name, Path(directory)))
             for wheel in wheels:
                 with ZipFile(wheel) as archive:
                     self.assertFalse(
@@ -90,7 +115,10 @@ class ReleaseBuildTest(unittest.TestCase):
             code = (
                 "import importlib,json,pathlib,sys; root=pathlib.Path(sys.argv[1]); "
                 "sys.path.insert(0,str(root)); "
-                "names=['my_project.components.report','excel_data_reader','excel_template_writer']; "
+                "from excel_data_reader import BodyPolicy; "
+                "assert BodyPolicy.stop_at('END', header='column1').marker_header == 'column1'; "
+                "assert BodyPolicy.stop_before('END', header='column1').marker_header == 'column1'; "
+                "names=['report_workbench.api.app','report_workbench.components.report','my_project.components.report','my_project.ui','my_project.packaging_smoke','excel_data_reader','excel_template_writer']; "
                 "print(json.dumps({name:pathlib.Path(importlib.import_module(name).__file__).is_relative_to(root) "
                 "for name in names}))"
             )
@@ -104,11 +132,29 @@ class ReleaseBuildTest(unittest.TestCase):
             self.assertEqual(
                 json.loads(result.stdout),
                 {
+                    "report_workbench.api.app": True,
+                    "report_workbench.components.report": True,
                     "my_project.components.report": True,
+                    "my_project.ui": True,
+                    "my_project.packaging_smoke": True,
                     "excel_data_reader": True,
                     "excel_template_writer": True,
                 },
             )
+
+
+class ReleaseSmokeTest(unittest.TestCase):
+    def test_import_check_rejects_reader_without_header_keyword(self):
+        for method in ("stop_at", "stop_before"):
+            with (
+                self.subTest(method=method),
+                patch.object(Path, "is_relative_to", return_value=True),
+                patch.object(BodyPolicy, method, side_effect=lambda marker: None),
+                self.assertRaisesRegex(
+                    ValueError, rf"excel_data_reader.*{method}.*header"
+                ),
+            ):
+                check_imports(ROOT)
 
 
 class ReleaseArtifactTest(unittest.TestCase):

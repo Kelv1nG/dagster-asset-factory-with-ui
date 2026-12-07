@@ -2,13 +2,16 @@
   import Icon from './Icon.svelte';
   import StatusBadge from './StatusBadge.svelte';
   import { TYPES } from '../lib/graph.mjs';
+  import { sourceFilename } from '../lib/settings.js';
 
   let { nodes, edges, outputs, statuses, month } = $props();
 
   function fileFor(node) {
     const stage = { source: 'sources', excel_table: 'inputs', dbt_table: 'processed', excel_report: 'reports' }[node.type];
-    const name = node.type === 'excel_report' ? node.settings.output_filename : `${node.name}.xlsx`;
-    return outputs.find((file) => file.stage === stage && file.name === name);
+    const name = node.type === 'source' ? sourceFilename(node)
+      : node.type === 'excel_report' ? node.settings.output_filename : `${node.name}.xlsx`;
+    return outputs.find((file) => file.stage === stage && file.name === name && file.asset_id === node.id)
+      || outputs.find((file) => file.stage === stage && file.name === name && !file.asset_id);
   }
 </script>
 
@@ -34,10 +37,14 @@
             </td>
             <td>{parents.join(', ') || '—'}</td>
             <td><StatusBadge status={statuses[node.id]} /></td>
-            <td>{#if file}<a href={file.url} download>{file.name}</a>{:else}<span class="muted">No file yet</span>{/if}</td>
+            <td>{#if file}<div>{#if file.available !== false}<a href={file.url} download title={file.path}>{file.name}</a>{:else}<span class="muted">File unavailable</span>{/if}<small class="output-path">{file.path}</small></div>{:else}<span class="muted">No file yet</span>{/if}</td>
           </tr>
         {/each}
       </tbody>
     </table>
   </div>
 </section>
+
+<style>
+  .output-path { display: block; margin-top: 5px; max-width: 440px; color: var(--muted); overflow-wrap: anywhere; }
+</style>

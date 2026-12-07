@@ -24,6 +24,7 @@ function New-TestManifest {
 }
 
 function New-ArchiveFixture([string]$Path, [string[]]$Names, [switch]$Link) {
+    Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zip = [IO.Compression.ZipFile]::Open($Path, [IO.Compression.ZipArchiveMode]::Create)
     try {
@@ -185,6 +186,7 @@ try {
     $passed++
 
     if ($ReleaseArchive) {
+        Write-Host 'Verifying real archive installation and cache reuse.'
         $source = (Resolve-Path -LiteralPath $ReleaseArchive).Path
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         $zip = [IO.Compression.ZipFile]::OpenRead($source)

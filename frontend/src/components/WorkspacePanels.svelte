@@ -81,8 +81,9 @@
 <style>
   .panels {
     display: grid;
-    grid-template-rows: minmax(240px, 1fr) 12px var(--activity-height);
-    height: max(640px, calc(100dvh - 340px));
+    grid-template-rows: minmax(240px, auto) 12px var(--activity-height);
+    height: auto;
+    min-height: max(640px, calc(100dvh - 340px));
   }
 
   .editor-row {
@@ -101,7 +102,16 @@
     overflow: auto;
   }
 
-  .editor-pane :global(.canvas-panel), .settings-pane :global(.inspector) {
+  .editor-pane {
+    overflow: visible;
+  }
+
+  .editor-pane :global(.canvas-panel) {
+    height: auto;
+    min-height: 100%;
+  }
+
+  .settings-pane :global(.inspector) {
     height: 100%;
     max-height: none;
   }
@@ -133,7 +143,7 @@
   }
 
   .stacked .editor-pane {
-    height: 460px;
+    height: auto;
     flex: none;
   }
 

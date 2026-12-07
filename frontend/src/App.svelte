@@ -19,6 +19,11 @@
   const model = workbench.state;
   let theme = $state(loadTheme());
   const selectedNode = $derived(workbench.nodes.find((node) => node.id === model.selected));
+  const defaultDbtModelNames = $derived(workbench.nodes
+    .filter((node) => node.type === 'dbt_table'
+      && (!node.settings.project_dir || node.settings.project_dir === 'dbt')
+      && typeof node.settings.dbt_model === 'string')
+    .map((node) => node.settings.dbt_model));
   const latest = $derived(workbench.currentRun);
 
   onMount(() => {
@@ -67,10 +72,12 @@
   reportLocation={model.reportLocation}
   view={model.view}
   busy={!model.config || workbench.busy}
+  createBusy={!model.workspace || workbench.busy}
   working={model.working}
   {theme}
   onreport={workbench.selectReport}
   onview={(view) => { model.view = view; }}
+  oncreate={workbench.createReport}
   onduplicate={duplicate}
   ontheme={changeTheme}
   onfolders={() => { workbench.notify(); model.foldersOpen = true; }}
@@ -121,14 +128,14 @@
       {/each}
     </div>
     <label class="month-picker">
-      <span>Report month</span>
+      <span>Report period</span>
       <input
         id="month"
         type="month"
         min="2026-10"
         value={model.month}
         disabled={model.working}
-        aria-label="Report month"
+        aria-label="Report period"
         onchange={(event) => workbench.selectMonth(event.currentTarget.value)}
       />
     </label>
@@ -172,7 +179,7 @@
             config={model.config}
             layout={model.layout}
             selected={model.selected}
-            statuses={latest?.nodes || {}}
+            statuses={latest?.asset_nodes || latest?.nodes || {}}
             busy={workbench.busy}
             onselect={(id) => { model.selected = id; }}
             onmove={moveNode}
@@ -182,7 +189,7 @@
             onarrange={() => { model.layout = {}; workbench.changed(); }}
           />
         {:else if model.view === 'assets'}
-          <AssetsView nodes={workbench.nodes} edges={workbench.edges} outputs={model.outputs} statuses={latest?.nodes || {}} month={model.month} />
+          <AssetsView nodes={workbench.nodes} edges={workbench.edges} outputs={model.outputs} statuses={latest?.asset_nodes || latest?.nodes || {}} month={model.month} />
         {:else}
           <RunHistory runs={model.runs} reportId={model.reportId} location={model.reportLocation} selectedRun={model.selectedRun} onselect={workbench.selectRun} />
         {/if}
@@ -197,7 +204,9 @@
           onfield={workbench.updateField}
           onsql={updateSql}
           ondependency={workbench.changeConnection}
+          onrename={workbench.rename}
           onremove={workbench.remove}
+          onrun={workbench.runAsset}
         />
       {/snippet}
       {#snippet activity()}
@@ -205,6 +214,9 @@
           run={workbench.displayRun}
           files={workbench.activityFiles}
           open={model.activityOpen}
+          activeRun={workbench.activeRun}
+          canceling={model.canceling}
+          oncancel={workbench.cancelRun}
           ontoggle={() => { model.activityOpen = !model.activityOpen; }}
         />
       {/snippet}
@@ -212,12 +224,15 @@
   {:else}
     <div class="empty-state">
       <Icon name="folder" size={30} />
-      <strong>{model.working ? 'Opening your workspace…' : 'Workspace unavailable'}</strong>
-      {#if !model.working}<button class="button secondary" onclick={workbench.init}>Try again</button>{/if}
+      <strong>{model.working ? 'Opening your workspace…' : model.workspace ? 'Choose a report or create a new one' : 'Workspace unavailable'}</strong>
+      {#if !model.working}
+        {#if model.workspace}<button class="button primary" disabled={workbench.busy} onclick={workbench.createReport}>Create report</button>{/if}
+        <button class="button secondary" onclick={workbench.init}>Try again</button>
+      {/if}
     </div>
   {/if}
 
-  <footer class="page-footer"><span>Runs and outputs stay in your local sandbox.</span><span>No schedules · Run when you’re ready</span></footer>
+  <footer class="page-footer"><span>Output: {model.workspace?.report_settings?.output_root || model.workspace?.report_settings?.default_output_root || 'Inside your sandbox: output'}</span><span>No schedules · Run when you’re ready</span></footer>
 </main>
 
 {#if model.toast}<div class="toast" role="status" aria-live="polite">{model.toast}</div>{/if}
@@ -225,7 +240,8 @@
   <NameDialog
     request={model.dialog}
     reportId={model.reportId}
-    existingNames={workbench.nodes.map((node) => node.name)}
+    existingNames={workbench.nodes.filter((node) => model.dialog.action !== 'rename' || node.id !== model.dialog.nodeId).map((node) => node.name)}
+    existingModelNames={model.dialog.action === 'add' && model.dialog.type === 'dbt_table' ? defaultDbtModelNames : []}
     reportNames={model.workspace?.reports || []}
     sharedAvailable={Boolean(model.workspace?.report_settings?.shared_reports_path)}
     onsubmit={workbench.submitName}
@@ -235,6 +251,10 @@
 {#if model.foldersOpen}
   <ReportFolders
     settings={model.workspace?.report_settings}
+    reportId={model.reportId}
+    month={model.month}
+    location={model.reportLocation}
+    outputFilename={Object.values(model.config?.steps || {}).find((step) => step.type === 'excel_report')?.output_filename}
     busy={model.working}
     error={model.notice}
     onsubmit={workbench.configureFolders}

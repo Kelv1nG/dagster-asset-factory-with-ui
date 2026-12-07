@@ -2,12 +2,15 @@
   import { onMount } from 'svelte';
   import Icon from './Icon.svelte';
   import { TYPES } from '../lib/graph.mjs';
-  let { request, reportId, existingNames, reportNames = [], sharedAvailable = false, onsubmit, oncancel } = $props();
+  let { request, reportId, existingNames, existingModelNames = [], reportNames = [], sharedAvailable = false, onsubmit, oncancel } = $props();
   let dialog;
   let name = $state('');
   let nameInput;
   let destination = $state('local');
-  const duplicate = $derived(request.action !== 'add');
+  const duplicate = $derived(request.action === 'copy');
+  const creating = $derived(request.action === 'create');
+  const renaming = $derived(request.action === 'rename');
+  const reportAction = $derived(duplicate || creating);
 
   onMount(() => {
     name = request.initialName || (duplicate ? `${reportId}_copy` : '');
@@ -18,11 +21,17 @@
 
   function submit(event) {
     event.preventDefault();
-    const names = duplicate
+    const names = reportAction
       ? reportNames.filter((report) => (report.location || 'local') === destination).map((report) => report.id)
       : existingNames;
     if (names.some((existing) => existing.toLowerCase() === name.trim().toLowerCase())) {
       nameInput.setCustomValidity('Choose a name that is not already used.');
+      nameInput.reportValidity();
+      return;
+    }
+    if (request.action === 'add' && request.type === 'dbt_table'
+      && existingModelNames.some((existing) => existing.toLowerCase() === name.trim().toLowerCase())) {
+      nameInput.setCustomValidity('A SQL model already uses this name. Choose another asset name.');
       nameInput.reportValidity();
       return;
     }
@@ -33,8 +42,8 @@
 <dialog bind:this={dialog} id="name-dialog" oncancel={(event) => { event.preventDefault(); oncancel(); }}>
   <form id="name-form" onsubmit={submit}>
     <span class="dialog-icon"><Icon name="plus" size={22} /></span>
-    <h2>{duplicate ? 'Save a report copy' : `Add ${TYPES[request.type].label.toLowerCase()}`}</h2>
-    <p>{duplicate ? 'Create an independent copy with its own outputs.' : 'Choose a unique name for this node.'}</p>
+    <h2>{creating ? 'Create report' : duplicate ? 'Save a report copy' : renaming ? `Rename asset: ${TYPES[request.type].label}` : `Add node: ${TYPES[request.type].label}`}</h2>
+    <p>{creating ? 'Start with Workbook source → Import workbook data → Build Excel report. Configure the nodes with your own workbook and template before running.' : duplicate ? 'Create an independent copy with its own outputs.' : renaming ? 'Change this asset’s name. Its connections stay linked; past runs keep the old name.' : 'Choose a unique name for this node.'}</p>
     <label class="field">Name
       <input
         id="new-name"
@@ -48,18 +57,18 @@
       />
       <small>Letters, numbers, and underscores. Start with a letter or underscore.</small>
     </label>
-    {#if duplicate}
+    {#if reportAction}
       <label class="field">Save to
-        <select id="copy-report-location" bind:value={destination} onchange={() => nameInput.setCustomValidity('')}>
+        <select id={creating ? 'create-report-location' : 'copy-report-location'} bind:value={destination} onchange={() => nameInput.setCustomValidity('')}>
           <option value="local">Local reports folder</option>
           <option value="shared" disabled={!sharedAvailable}>Shared reports folder</option>
         </select>
-        <small>Your current settings and SQL are copied. The original report stays in place.</small>
+        <small>{creating ? 'Creates a new report folder. Workbook paths can be local files or shared files.' : 'Your current settings and SQL are copied. The original report stays in place.'}</small>
       </label>
     {/if}
     <div class="dialog-actions">
       <button type="button" class="button secondary" onclick={oncancel}>Cancel</button>
-      <button type="submit" class="button primary">{duplicate ? 'Save copy' : 'Add node'}</button>
+      <button type="submit" class="button primary">{creating ? 'Create report' : duplicate ? 'Save copy' : renaming ? 'Rename asset' : 'Add node'}</button>
     </div>
   </form>
 </dialog>

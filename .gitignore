@@ -139,6 +139,7 @@ celerybeat.pid
 .dagster_home/
 workspaces/
 resources/
+output/
 analyst-sandbox/
 node_modules/
 **/dbt/target/

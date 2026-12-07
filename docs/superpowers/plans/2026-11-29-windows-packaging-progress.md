@@ -6,11 +6,87 @@ Goal: implement the full Windows packaging, launch, update, and publication flow
 
 ## Current status
 
-All planned source components are implemented. The runtime builder, app process
-ownership, bootstrap/cache, publication/rollback, and native acceptance scripts
-are available. Native Windows and UNC acceptance are still pending; no Windows
-release archive, share deployment, or Git commit is claimed. The chronological
-entries below include earlier checkpoints superseded by continued implementation.
+All planned source components are implemented. Native Windows runtime relocation
+and real-report acceptance have passed, and Windows release archives are available
+under dist/releases/. Native launcher installation/reuse (11 checks) and local
+two-release delivery (10 applicable checks) have passed after fixing a first-install
+verification timeout. UNC/SMB, desktop/browser, and target analyst-environment
+acceptance remain pending. One transient HTTP 500 from an earlier delivery run
+was not reproduced by the diagnostic rerun; see the continuation notes below.
+No live share deployment or Git commit was attempted. The
+chronological entries below include earlier checkpoints superseded by continued
+implementation.
+
+## Native Windows continuation (2026-11-29)
+
+- Resumed on the user's Windows x64 PC with Python 3.12.16, uv 0.13.10,
+  Node 26.13.1, npm 11.20.0, and Windows PowerShell 5.1.26100.9818.
+  The user explicitly approved CurrentUser RemoteSigned; the launcher itself
+  continues to leave execution policy unchanged.
+- Ruling: use direct sibling Excel-library repositories, matching the user's
+  cloned layout, instead of the old related-repositories subdirectory. Updated
+  source paths, wheel test, current documentation, and uv.lock. No dependency
+  versions changed (uv upgraded only its lockfile format revision).
+- Native launcher tests reproduced File.Replace rejecting the empty backup path:
+  PowerShell 5.1 converts $null to an empty string for .NET string parameters.
+  Using [NullString]::Value preserves atomic replacement without a backup.
+- The next native test failure exposed a missing System.IO.Compression assembly
+  load in the ZIP fixture. Added the explicit load. All 10 launcher fixture checks
+  now pass; real archive installation/reuse still requires the built release.
+- First native build started with ID 0.1.0-20261129.1. Build/report receipts and
+  native delivery checks remain pending. No live share publication or Git commit.
+- Native build IDs 0.1.0-20261129.1 and 0.1.0-20261129.3 both completed:
+  relocated imports and real dbt/report execution passed, six workbooks were
+  produced, the October total was 1400, and runtime hashes were unchanged.
+  Archives and acceptance/manifest/release JSON are under dist/releases/.
+- The first full Windows suite ran 124 tests and found seven fixture errors from
+  four test methods: Windows symlink creation requires a privilege this standard
+  account lacks. Ruling: use real directory junctions in Windows test fixtures,
+  retaining symlinks on other platforms, rather than skipping redirect protection.
+  The seven focused fixture tests now pass, including snapshot copy isolation;
+  the full suite is being rerun. Production report behavior is unchanged.
+- Ruff lint/format and ty passed for src/tests (and lint/format for the release
+  builder); Dagster component YAML and definitions loaded on Windows. A broader
+  tools scan found a pre-existing import-order issue in tools/commit_changes.py,
+  outside this change. All 21 frontend tests passed during each release build.
+- The user has no writable UNC test share and requested completion of local
+  checks only. Actual UNC/SMB delivery remains a rollout gate. Real local cache
+  installation, two-release delivery, and full suite results are still pending.
+- Full Windows suite after junction fixture fixes: 124 tests passed in 299.035s.
+  Read-only review found no critical/important issues in that diff. Minor deferred:
+  the wheel metadata test still checks only the old related-repositories string,
+  rather than structurally rejecting direct URLs for both Excel requirements.
+- Real archive installation and delivery both reproduced the import-only probe's
+  90-second timeout. Measured a 13,513-file, 749,951,427-byte extracted runtime:
+  first checksum scan 138.890s, native imports 77.328s, second scan 11.329s.
+- Fixed redundant full-runtime scans in imports-only verification. The archive
+  size/SHA-256 and bundled imports remain checked; full build acceptance retains
+  before/after hashes and report checks. Import-only receipts no longer claim
+  payload_unchanged or report acceptance. New regression observed RED then GREEN;
+  release 0.1.0-20261129.4 and the expanded full suite are now running.
+- Final source checks: all 125 Python tests passed in 262.657s; frontend 21/21,
+  Ruff lint/format, and ty passed. Native releases 0.1.0-20261129.4 and
+  0.1.0-20261129.5 both completed full acceptance with six workbooks, total 1400,
+  and unchanged payloads. Earlier .1/.2/.3 archives predate the import-probe fix.
+  Real archive installation/reuse is now being rechecked against .5, followed by
+  local delivery with .4 and .5. Native fixtures gained phase messages for support.
+- Local acceptance completed: release .5 passed all 11 launcher checks, including
+  fresh extraction/import verification, deep Windows paths, and immutable cache
+  reuse. The .4 -> .5 delivery test passed all 10 local checks: first launch,
+  duplicate reuse, independent sandboxes, real report output, publication during
+  a run, reuse of the old active version, reopening current, preference retention,
+  cached offline launch, and rollback. Receipts/logs are beside the .5 archive:
+  delivery-acceptance.json and launcher-acceptance.log.
+- An earlier delivery run returned HTTP 500 after the independent-sandbox stage.
+  The original response body was unavailable. Added test-side HTTP error-body
+  diagnostics, then the complete diagnostic rerun passed. Four additional fresh-
+  sandbox launch/immediate-poll probes all returned HTTP 200. This is an observed
+  transient that was not reproduced or separately diagnosed, not a claimed fix.
+  Preserve this caveat during rollout review; do not guess at a production patch.
+- Final scope: local implementation/automation complete; UNC/SMB, manual shortcut
+  and browser checks, and a clean analyst environment remain unverified. The user
+  explicitly chose local checks because no test share is available. No live feed
+  publication, Git index changes, commit, or push was performed.
 
 ## Starting state
 

@@ -6,11 +6,13 @@ raw → summary → report and read-only renderer query bindings.
 
 ## One report, one folder
 
-The full example is under [`src/my_project/defs/monthly_sales/`](../src/my_project/defs/monthly_sales/).
+The full example is under [`src/report_workbench/defs/monthly_sales/`](../src/report_workbench/defs/monthly_sales/).
 Its `dbt/` subfolder contains `dbt_project.yml`, `profiles.yml`, and `models/summary.sql`.
 There is no schema.yml, source metadata, additional staging/totals model, or dbt
-model-test directory. The two small setup files are required dbt scaffolding and
-can be copied with the example. Generating them through a UI is future work.
+model-test directory. The two small setup files are required dbt scaffolding.
+When the first SQL transform is saved in a new report, the app creates a minimal
+`dbt/dbt_project.yml` and `dbt/profiles.yml` beside `defs.yaml`. Existing project
+files are preserved.
 
 Within the report's `steps` mapping, the transformation references the model:
 
@@ -28,6 +30,12 @@ names. See [report configuration](REPORTS.md) for the complete container shape.
 selects `models/summary.sql`. The project config materializes a table with alias
 `regional_sales`; the profile targets schema `processed`. The SQL reads
 `inputs.sales` directly, so no dbt `source()` declaration is needed.
+New SQL transforms use the asset name for `dbt_model` and `models/<name>.sql`.
+Their starter SQL reads the first workbook import and runs after that asset.
+The project folder and model name remain editable under Advanced settings.
+Custom project folders need their own dbt project and profile files.
+Renaming an asset does not rename its SQL model or file, which may be referenced
+by other dbt models.
 
 Business filtering, multiplication, and aggregation live in the model. The renderer
 keeps read-only SELECT bindings for `regional_sales`, `product_catalog`,
@@ -39,7 +47,7 @@ local to this report's project.
 ## Runtime contract
 
 The `dbt_table` step invokes the real dbt CLI through the current Python
-interpreter (`sys.executable -m my_project.dbt_cli`). The wrapper invokes dbt's
+interpreter (`sys.executable -m report_workbench.dbt_cli`). The wrapper invokes dbt's
 exported CLI entry point once. This keeps relocated application
 bundles independent of installed `dbt` executables and build-machine paths.
 It supplies CLI variables for the absolute partition database path and inclusive

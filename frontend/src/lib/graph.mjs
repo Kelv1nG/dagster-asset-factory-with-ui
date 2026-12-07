@@ -1,9 +1,17 @@
 export const TYPES = {
-  source: { label: 'Workbook', category: 'Source', color: 'blue', symbol: 'file' },
-  excel_table: { label: 'Excel table', category: 'Extract', color: 'teal', symbol: 'table' },
-  dbt_table: { label: 'SQL model', category: 'Transform', color: 'purple', symbol: 'code' },
-  excel_report: { label: 'Excel report', category: 'Publish', color: 'orange', symbol: 'report' },
+  source: { label: 'Workbook source', category: 'Sources', color: 'blue', symbol: 'file' },
+  excel_table: { label: 'Import workbook data', category: 'Processing', color: 'teal', symbol: 'table' },
+  dbt_table: { label: 'Transform with SQL', category: 'Processing', color: 'purple', symbol: 'code' },
+  excel_report: { label: 'Build Excel report', category: 'Reports', color: 'orange', symbol: 'report' },
 };
+
+export function isNetworkSource(node) {
+  if (node.type !== 'source' || typeof node.settings?.path !== 'string') return false;
+  const path = node.settings.path.replaceAll('\\', '/');
+  if (/^\/\/\?\/UNC\//i.test(path)) return /^\/\/\?\/UNC\/[^/]+\/[^/]+/i.test(path);
+  if (path.startsWith('//?/') || path.startsWith('//./')) return false;
+  return /^\/\/[^/]+\/[^/]+/.test(path);
+}
 
 export function nodesFor(config) {
   return [
@@ -74,4 +82,38 @@ export function removeNode(config, id) {
     delete config.steps[id];
     for (const step of Object.values(config.steps)) step.depends_on = (step.depends_on || []).filter(name => name !== id);
   }
+}
+
+export function renameNode(config, oldId, newName) {
+  const node = nodesFor(config).find((item) => item.id === oldId);
+  if (!node) throw new Error('Choose an existing asset to rename.');
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(newName)) {
+    throw new Error('Use letters, numbers, and underscores; start with a letter or underscore.');
+  }
+  if (nodesFor(config).some((item) => item.id !== oldId && item.name.toLowerCase() === newName.toLowerCase())) {
+    throw new Error('Choose a name that is not already used.');
+  }
+  if (newName === node.name) return oldId;
+
+  const source = node.type === 'source';
+  const collection = source ? config.sources : config.steps;
+  if (source && node.settings.filename_mode == null) {
+    node.settings.filename_mode = 'custom';
+    node.settings.output_filename = `${node.name}.xlsx`;
+  }
+  const renamed = Object.fromEntries(Object.entries(collection).map(
+    ([name, settings]) => [name === node.name ? newName : name, settings],
+  ));
+  if (source) {
+    config.sources = renamed;
+    for (const step of Object.values(config.steps)) {
+      if (step.source === node.name) step.source = newName;
+    }
+    return `source:${newName}`;
+  }
+  config.steps = renamed;
+  for (const step of Object.values(config.steps)) {
+    if (step.depends_on) step.depends_on = step.depends_on.map((name) => name === node.name ? newName : name);
+  }
+  return newName;
 }

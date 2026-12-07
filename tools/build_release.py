@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 
 from packaging.requirements import Requirement
 
-from my_project.release_artifacts import (
+from report_workbench.release_artifacts import (
     archive_release,
     extract_runtime,
     file_hash,
@@ -259,7 +259,7 @@ def build_release(
                     **source_identity(source),
                 }
             )
-        app_wheel = next(wheels.glob("my_project-*.whl"))
+        app_wheel = next(wheels.glob("report_workbench-*.whl"))
         validate_app_wheel(app_wheel)
         requirements = stage / "production.txt"
         subprocess.run(
@@ -346,9 +346,9 @@ def build_release(
             "frontend_lock_sha256": file_hash(ROOT / "frontend/package-lock.json"),
             "frontend_assets": {
                 path.relative_to(
-                    ROOT / "src/my_project/ui_static"
+                    ROOT / "src/report_workbench/ui_static"
                 ).as_posix(): file_hash(path)
-                for path in sorted((ROOT / "src/my_project/ui_static").rglob("*"))
+                for path in sorted((ROOT / "src/report_workbench/ui_static").rglob("*"))
                 if path.is_file()
             },
             "wheels": built,
@@ -366,7 +366,7 @@ def build_release(
                 "-I",
                 "-B",
                 "-m",
-                "my_project.packaging_smoke",
+                "report_workbench.packaging_smoke",
                 "--release",
                 str(relocated),
                 "--workspace",

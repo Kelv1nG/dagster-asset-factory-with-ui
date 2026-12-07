@@ -5,6 +5,12 @@ export const FIELD_LABELS = {
   sheet: 'Worksheet',
   columns: 'Column headers',
   table_name: 'Excel table name',
+  extraction_mode: 'How to extract',
+  stop_body: 'Stop body',
+  blank_rows: 'Consecutive blank rows',
+  stop_before: 'Stop before marker text',
+  stop_at: 'Stop at marker text',
+  marker_header: 'Search in selected column',
   target_table: 'Destination table',
   column_types: 'Column type overrides',
   dbt_model: 'Model name',
@@ -17,7 +23,24 @@ export const FIELD_LABELS = {
 
 const JSON_FIELDS = new Set(['columns', 'column_types', 'table_bindings', 'scalar_bindings']);
 
+export function stopBodyMode(settings) {
+  if (settings.stop_before != null) return 'stop_before';
+  if (settings.stop_at != null) return 'stop_at';
+  return 'default';
+}
+
+export function excelSelectionMode(settings) {
+  return settings.table_name != null ? 'table_name' : 'columns';
+}
+
 export function parseSetting(key, text) {
+  if (key === 'blank_rows') {
+    const count = Number(text);
+    if (!String(text).trim() || !Number.isSafeInteger(count) || count < 1) {
+      throw new Error('Enter a whole number of at least 1.');
+    }
+    return count;
+  }
   if (!JSON_FIELDS.has(key)) return text;
   const value = JSON.parse(text);
   if (key === 'columns') {
@@ -37,11 +60,11 @@ export function fieldsFor(node) {
     excel_table: [
       settings.source_path !== undefined ? 'source_path' : 'source',
       'sheet',
-      settings.table_name !== undefined ? 'table_name' : 'columns',
+      excelSelectionMode(settings),
       'target_table',
       'column_types',
     ],
-    dbt_table: ['dbt_model', 'project_dir'],
+    dbt_table: [],
     excel_report: ['template_path', 'output_filename', 'table_bindings', 'scalar_bindings'],
   }[node.type];
   return keys.map((key) => ({
@@ -50,4 +73,11 @@ export function fieldsFor(node) {
     kind: JSON_FIELDS.has(key) ? 'json' : key === 'source' ? 'source' : 'text',
     value: settings[key] ?? (key === 'columns' ? [] : JSON_FIELDS.has(key) ? {} : key === 'project_dir' ? 'dbt' : ''),
   }));
+}
+
+export function sourceFilename(node) {
+  if (node.settings.filename_mode === 'original') {
+    return node.settings.path.split(/[\\/]/).pop();
+  }
+  return node.settings.output_filename ?? `${node.name}.xlsx`;
 }

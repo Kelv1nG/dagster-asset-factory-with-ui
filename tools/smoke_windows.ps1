@@ -12,6 +12,6 @@ if (-not (Test-Path -LiteralPath $python -PathType Leaf)) {
 $identity = [Guid]::NewGuid().ToString("N")
 if (-not $Workspace) { $Workspace = Join-Path $env:TEMP "ReportWorkbenchAcceptance-$identity" }
 if (-not $Receipt) { $Receipt = Join-Path $env:TEMP "ReportWorkbenchAcceptance-$identity.json" }
-& $python -I -B -X utf8 -m my_project.packaging_smoke --release $release --workspace $Workspace --receipt $Receipt
+& $python -I -B -X utf8 -m report_workbench.packaging_smoke --release $release --workspace $Workspace --receipt $Receipt
 if ($LASTEXITCODE -ne 0) { throw "Native acceptance failed (exit $LASTEXITCODE)." }
 Write-Host "Acceptance receipt: $Receipt"

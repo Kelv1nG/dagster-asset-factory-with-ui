@@ -2,18 +2,28 @@
 
 ## Local analyst UI prototype
 
+See the [Windows quick start](docs/WINDOWS_QUICKSTART.md) for starting the app,
+publishing an update, rollback, and offline launch.
+
+For the relationship between the UI, backend, API, and Dagster, see
+[how the app works](docs/HOW_IT_WORKS.md).
+
 For the packaged Windows app, use **Open Workbench.cmd** from the deployment
 share, then the local desktop shortcut. The package includes Python and its
 dependencies. See [Windows packaging](docs/PACKAGING.md) for build, publication,
-and native acceptance instructions; Windows acceptance is still pending.
+and native acceptance instructions. Local Windows automation has passed;
+UNC/SMB and manual desktop/browser acceptance remain pending.
 
 For source development:
 
-Run `uv run python -m my_project.ui --workspace ./analyst-sandbox` to open the
+Run `uv run python -m report_workbench.ui --workspace ./analyst-sandbox` to open the
 custom report editor. On Windows, double-click `launch-ui.bat` after installing
 the project dependencies. The prototype copies the demo into your own sandbox,
 supports editable nodes and dependencies, and runs real reports with progress,
-asset outputs, and persistent history. The Svelte UI includes dark and light
+asset outputs, and persistent history. **Run report** runs the graph; select a node
+and choose **Run this asset** to rerun just that step, or **Cancel run** to stop
+active work. FastAPI delegates execution to a private local Dagster service.
+The Svelte UI includes dark and light
 themes; its built assets are included, so analysts do not need npm. See the
 [UI guide](docs/UI.md) for launch and frontend development instructions.
 
@@ -35,7 +45,7 @@ monthly_sales/sources/sales_pack
 ## The complete report folder
 
 ```text
-src/my_project/defs/monthly_sales/
+src/report_workbench/defs/monthly_sales/
 ├── defs.yaml
 ├── source.xlsx
 ├── template.xlsx
@@ -49,9 +59,9 @@ src/my_project/defs/monthly_sales/
         └── summary.sql        # The report's transformation
 ```
 
-Start with the [report guide](src/my_project/defs/monthly_sales/README.md),
-[configuration](src/my_project/defs/monthly_sales/defs.yaml), or
-[SQL model](src/my_project/defs/monthly_sales/dbt/models/summary.sql).
+Start with the [report guide](src/report_workbench/defs/monthly_sales/README.md),
+[configuration](src/report_workbench/defs/monthly_sales/defs.yaml), or
+[SQL model](src/report_workbench/defs/monthly_sales/dbt/models/summary.sql).
 There is no schema.yml, dbt source declaration, extra model, or dbt data-test file
 in this minimal example.
 
@@ -66,6 +76,8 @@ report's identity.
 
 `defs.yaml` declares `type: my_project.components.report.ReportComponent`. Its
 attributes contain one stable `report_id`, named `sources`, and a `steps` mapping.
+The old type spelling stays in report files so retained releases can still open
+them after rollback; current application imports use `report_workbench`.
 The demo's three inputs use `source: sales_pack` and share one saved workbook.
 `storage_path: null` uses the local default `resources/<report_id>`; an explicit
 path selects a complete report storage folder. Step names become
@@ -80,7 +92,8 @@ validation rules, and migration from separate component instances.
 ## Run the demo
 
 Use Python 3.12 and uv. Keep the sibling `excel-data-reader` and
-`excel-template-writer` repositories under `../related-repositories/`.
+`excel-template-writer` repositories alongside this project (`../excel-data-reader`
+and `../excel-template-writer`).
 
 From the project root in Bash:
 

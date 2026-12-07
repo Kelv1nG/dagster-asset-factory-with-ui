@@ -3,10 +3,25 @@ import unittest
 from datetime import UTC, datetime
 from pathlib import Path
 
-from my_project.report_workspace import ReportWorkspace
+from report_workbench.output_layout import OutputPolicy
+from report_workbench.report_workspace import ReportWorkspace
+from tests.report_helpers import directory_link
 
 
 class ReportWorkspaceTest(unittest.TestCase):
+    def test_named_source_filename_obeys_managed_output_path_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = ReportWorkspace(
+                root / "runtime",
+                "sales",
+                datetime(2026, 10, 1, tzinfo=UTC),
+                datetime(2026, 11, 1, tzinfo=UTC),
+                output_policy=OutputPolicy(root / "output"),
+            )
+            with self.assertRaisesRegex(ValueError, "too long"):
+                target.source_path("pack", "x" * 240 + ".xlsx")
+
     def test_a_month_directory_cannot_redirect_to_another_month(self):
         for stage in ("sources", "inputs", "processed", "reports"):
             with self.subTest(stage=stage), tempfile.TemporaryDirectory() as directory:
@@ -16,9 +31,7 @@ class ReportWorkspaceTest(unittest.TestCase):
                 november.mkdir(parents=True)
                 original = november / "previous.xlsx"
                 original.write_bytes(b"November result")
-                (storage / stage / "2026-10").symlink_to(
-                    november, target_is_directory=True
-                )
+                directory_link(storage / stage / "2026-10", november)
                 target = ReportWorkspace(
                     root / "runtime",
                     "sales",
@@ -59,14 +72,14 @@ class ReportWorkspaceTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 target.source_path("../escape")
 
-    def test_symlink_cannot_redirect_published_files_outside_storage(self):
+    def test_directory_link_cannot_redirect_published_files_outside_storage(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             storage = root / "published"
             storage.mkdir()
             outside = root / "outside"
             outside.mkdir()
-            (storage / "sources").symlink_to(outside, target_is_directory=True)
+            directory_link(storage / "sources", outside)
             target = ReportWorkspace(
                 root / "runtime",
                 "sales",

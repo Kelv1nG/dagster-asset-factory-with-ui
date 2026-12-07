@@ -12,13 +12,13 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.response import addinfourl
 
-from my_project.app_runtime import (
+from report_workbench.app_runtime import (
     SandboxBusy,
     find_running,
     runtime_environment,
     sandbox_session,
 )
-from my_project.ui import Workspace, apply_deployment_defaults, main
+from report_workbench.ui import Workspace, apply_deployment_defaults, main
 from tests.test_ui import http
 
 
@@ -44,7 +44,8 @@ class AppRuntimeTest(unittest.TestCase):
                 ],
             ),
             patch(
-                "my_project.ui.ThreadingHTTPServer", side_effect=OSError("bind failed")
+                "report_workbench.ui.socket.create_server",
+                side_effect=OSError("bind failed"),
             ),
             self.assertRaisesRegex(OSError, "bind failed"),
         ):
@@ -102,7 +103,7 @@ class AppRuntimeTest(unittest.TestCase):
     def test_another_process_cannot_take_an_owned_sandbox(self):
         code = (
             "import sys; from pathlib import Path; "
-            "from my_project.app_runtime import sandbox_session,SandboxBusy\n"
+            "from report_workbench.app_runtime import sandbox_session,SandboxBusy\n"
             "try:\n with sandbox_session(Path(sys.argv[1])): pass\n"
             "except SandboxBusy:\n sys.exit(42)\n"
         )
@@ -133,7 +134,7 @@ class AppRuntimeTest(unittest.TestCase):
     def test_endpoint_is_removed_after_shutdown_and_crash_does_not_keep_lock(self):
         code = (
             "import sys,os; from pathlib import Path; "
-            "from my_project.app_runtime import sandbox_session\n"
+            "from report_workbench.app_runtime import sandbox_session\n"
             "with sandbox_session(Path(sys.argv[1])) as session:\n"
             " session.publish(8765)\n os._exit(0)\n"
         )
@@ -158,13 +159,13 @@ class AppRuntimeTest(unittest.TestCase):
             health = json.loads(body)
             self.assertEqual(health["sandbox"], str(self.root.resolve()))
             with patch(
-                "my_project.app_runtime._LOOPBACK_HTTP.open",
+                "report_workbench.app_runtime._LOOPBACK_HTTP.open",
                 return_value=io.BytesIO(body),
             ):
                 self.assertEqual(find_running(self.root), "http://127.0.0.1:8765")
             health["instance_id"] = "wrong-process"
             with patch(
-                "my_project.app_runtime._LOOPBACK_HTTP.open",
+                "report_workbench.app_runtime._LOOPBACK_HTTP.open",
                 return_value=io.BytesIO(json.dumps(health).encode()),
             ):
                 self.assertIsNone(find_running(self.root))

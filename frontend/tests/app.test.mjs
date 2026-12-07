@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { JSDOM, VirtualConsole } from 'jsdom';
 
-const output = new URL('../../src/my_project/ui_static/', import.meta.url);
+const output = new URL('../../src/report_workbench/ui_static/', import.meta.url);
 const html = readFileSync(new URL('index.html', output), 'utf8');
 const script = html.match(/<script[^>]+type="module"[^>]+src="([^"]+)"/)[1];
 const bundle = readFileSync(new URL(script.slice(1), output), 'utf8');
@@ -65,13 +65,21 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
       ...fixture(), location, revision: `${location}-1`, path: `/${location}/monthly_sales`,
     });
   }
+  if (options.emptyReports) reports.clear();
   let report = reports.get('local/monthly_sales');
+  const failInitialReport = options.failInitialReport;
   const failSharedSave = options.conflictOnSave;
+  const blockUpstream = options.upstreamError;
   const buildId = options.buildId || 'development';
+  const outputFiles = options.outputFiles || [];
+  const historyFiles = options.historyFiles || [];
   let settings = {
     shared_reports_path: options.shared ? '/team/reports' : null,
     local_reports_path: '/sandbox/reports',
     default_location: options.shared ? 'shared' : 'local',
+    output_root: null,
+    output_template: '{report}/{period}/{stage}',
+    default_output_root: '/sandbox/output',
   };
   let runs = [];
   let delayRuns = false;
@@ -92,9 +100,18 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
     if (url === '/api/workspace') {
       const entries = [...reports.entries()]
         .filter(([key]) => settings.shared_reports_path || key.startsWith('local/'))
-        .map(([key, value]) => ({ id: value.configuration.report_id, location: key.split('/')[0], steps: 5 }));
+        .map(([key, value]) => ({ id: value.configuration.report_id, location: key.split('/')[0], steps: Object.keys(value.configuration.steps).length }));
       entries.sort((a, b) => Number(b.location === settings.default_location) - Number(a.location === settings.default_location));
       result = { name: 'analyst-sandbox', path: '/sandbox', reports: entries, report_settings: settings, warnings: [], build_id: buildId };
+    } else if (url === '/api/output-preview') {
+      const proposal = JSON.parse(options.body);
+      if (proposal.output_template.includes('..')) {
+        return { ok: false, status: 400, json: async () => ({ error: 'Invalid folder layout' }) };
+      }
+      const root = proposal.output_root || '/sandbox/output';
+      const template = proposal.output_template || '{report}/{period}/{stage}';
+      const relative = template.replace('{report}', proposal.report_id).replace('{period}', proposal.month).replace('{stage}', 'reports');
+      result = { report_path: `${root}${proposal.location === 'shared' ? '/shared' : ''}/${relative}/${proposal.output_filename}` };
     } else if (url === '/api/settings') {
       settings = { ...settings, ...JSON.parse(options.body) };
       result = settings;
@@ -106,8 +123,27 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
       reports.set(`${location}/${reportId}`, report);
       result = report;
     } else if (url.startsWith('/api/report?')) {
+      if (failInitialReport && reportId === 'monthly_sales') {
+        return { ok: false, status: 409, json: async () => ({ error: 'The report is locked. Try again later.' }) };
+      }
       report = reports.get(`${location}/${reportId}`);
+      if (!report) return { ok: false, status: 400, json: async () => ({ error: 'Report does not exist.' }) };
       result = report;
+    } else if (url === '/api/reports/create') {
+      const created = JSON.parse(options.body);
+      const location = created.location || 'local';
+      reports.set(`${location}/${created.report_id}`, {
+        configuration: {
+          report_id: created.report_id, storage_path: null,
+          sources: { workbook: { path: 'source.xlsx' } },
+          steps: {
+            raw: { type: 'excel_table', source: 'workbook', sheet: 'Sheet1', columns: ['Column1'], target_table: 'inputs.data' },
+            report: { type: 'excel_report', depends_on: ['raw'], template_path: 'template.xlsx', output_filename: `${created.report_id}.xlsx`, table_bindings: {}, scalar_bindings: {} },
+          },
+        },
+        sql: {}, layout: {}, location, revision: 'created-1', path: `/${location}/${created.report_id}`,
+      });
+      result = { id: created.report_id, location };
     } else if (url === '/api/reports') {
       const copy = JSON.parse(options.body);
       const source = copy.draft || reports.get(`${copy.copy_from_location || 'local'}/${copy.copy_from}`);
@@ -119,9 +155,13 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
       reports.set(`${cloned.location}/${copy.report_id}`, cloned);
       result = { id: copy.report_id, location: cloned.location };
     } else if (url === '/api/runs' && options.method === 'POST') {
-      result = { id: 'launch-one', ...JSON.parse(options.body), status: 'QUEUED', created_at: new Date().toISOString() };
+      if (blockUpstream) return { ok: false, status: 409, json: async () => ({ error: 'Rerun these input assets successfully first: raw', code: 'upstream_rebuild_required', asset_ids: ['raw'] }) };
+      result = { id: 'launch-one', backend: 'dagster-api', ...JSON.parse(options.body), status: 'QUEUED', created_at: new Date().toISOString() };
       result.report_location = result.location || 'local';
       runs.unshift({ ...result, nodes: {}, logs: [] });
+    } else if (url === '/api/runs/launch-one/cancel' && options.method === 'POST') {
+      runs[0].status = 'CANCELING';
+      result = runs[0];
     } else if (url === '/api/runs') {
       const snapshot = JSON.stringify(runs);
       if (delayRuns) {
@@ -130,7 +170,7 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
       }
       result = JSON.parse(snapshot);
     } else if (url.startsWith('/api/outputs')) {
-      result = [];
+      result = query.get('run_id') ? historyFiles : outputFiles;
     } else {
       throw new Error(`Unexpected request: ${url}`);
     }
@@ -139,7 +179,10 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
     return { ok: true, json: async () => window.JSON.parse(JSON.stringify(result)) };
   };
   window.eval(bundle);
-  await waitFor(() => document.querySelectorAll('.node').length === 6);
+  await waitFor(() => options.failInitialReport
+    ? document.querySelector('#notice')
+    : options.emptyReports ? !document.querySelector('#create-report').disabled
+      : document.querySelectorAll('.node').length === 6);
   return {
     window, document, errors, calls,
     get report() { return report; },
@@ -154,6 +197,334 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
     close: () => window.close(),
   };
 }
+
+test('Create report opens an independent starter without copying the selected draft', async () => {
+  const app = await openApp();
+  try {
+    await app.click('[aria-label="Configure summary"]');
+    const sql = app.byId('model-sql');
+    sql.value = 'select 999 as experiment';
+    sql.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    await app.click('#create-report');
+    assert.match(app.byId('name-dialog').textContent, /Create report/);
+    assert.equal(app.byId('new-name').value, '');
+    app.byId('new-name').value = 'new_report';
+    app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => app.document.querySelectorAll('.node').length === 3);
+    const request = app.calls.find(({ url }) => url === '/api/reports/create');
+    assert.deepEqual(JSON.parse(request.options.body), { report_id: 'new_report', location: 'local' });
+    assert.equal(app.calls.filter(({ url, options }) => options.method === 'PUT' || url === '/api/reports').length, 0);
+    assert.equal(app.byId('draft-state').textContent, 'All changes saved');
+    assert.ok(app.document.querySelector('[data-report="new_report"].active'));
+    assert.match(app.byId('notice').textContent, /workbook.*template/i);
+    assert.ok(app.document.querySelector('[data-field="columns"]'));
+    assert.equal(app.document.querySelector('[data-field="stop_body"]').value, 'default');
+    assert.deepEqual(app.report.sql, {});
+    assert.equal(app.reports.get('local/monthly_sales').sql.summary, 'select * from inputs.sales');
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('node labels describe actions while canvas tags classify unchanged asset names', async () => {
+  const app = await openApp();
+  try {
+    assert.equal(app.document.querySelector('[data-node="source:sales_pack"] .node-heading strong').textContent, 'sales_pack');
+    assert.equal(app.document.querySelector('[data-node="source:sales_pack"] .node-category').textContent, 'Sources');
+    assert.equal(app.document.querySelector('[data-node="raw"] .node-category').textContent, 'Processing');
+    assert.equal(app.document.querySelector('[data-node="summary"] .node-category').textContent, 'Processing');
+    assert.equal(app.document.querySelector('[data-node="report"] .node-category').textContent, 'Reports');
+    assert.equal(app.document.querySelector('[data-node="source:sales_pack"] [data-tag="network"]'), null);
+
+    await app.click('#add-step');
+    assert.deepEqual([...app.document.querySelectorAll('[data-add]')].map((button) => button.textContent), [
+      'Workbook source', 'Import workbook data', 'Transform with SQL', 'Build Excel report',
+    ]);
+    await app.click('[data-add="excel_table"]');
+    assert.match(app.byId('name-dialog').querySelector('h2').textContent, /Import workbook data/);
+    app.byId('new-name').value = 'incoming_rows';
+    app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => app.document.querySelector('[data-node="incoming_rows"]'));
+    assert.equal(app.document.querySelector('[data-node="incoming_rows"] .node-heading strong').textContent, 'incoming_rows');
+    assert.equal(app.document.querySelector('[data-node="incoming_rows"] .node-category').textContent, 'Processing');
+
+    await app.click('[aria-label="Configure sales_pack"]');
+    await editSetting(app, 'path', String.raw`\\server\share\source.xlsx`, 'input');
+    assert.equal(app.document.querySelector('[data-node="source:sales_pack"] [data-tag="network"]').textContent, 'Network');
+    const sourceButton = app.document.querySelector('[data-node="source:sales_pack"] .node-select');
+    const tagId = sourceButton.getAttribute('aria-describedby');
+    assert.ok(tagId);
+    assert.match(app.document.getElementById(tagId).textContent, /Sources.*Network/);
+    assert.equal(app.document.querySelector('[data-node="source:sales_pack"] .node-heading strong').textContent, 'sales_pack');
+    await editSetting(app, 'path', 'source.xlsx', 'input');
+    assert.equal(app.document.querySelector('[data-node="source:sales_pack"] [data-tag="network"]'), null);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('a new report starts with column headers and can switch to an Excel Table and back', async () => {
+  const app = await openApp();
+  try {
+    await app.click('#create-report');
+    app.byId('new-name').value = 'new_report';
+    app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => app.document.querySelector('[data-report="new_report"].active'));
+
+    const mode = app.document.querySelector('[data-field="extraction_mode"]');
+    assert.ok(mode, 'The starter must offer an extraction method choice');
+    assert.equal(mode.value, 'columns');
+    assert.deepEqual(JSON.parse(app.document.querySelector('[data-field="columns"]').value), ['Column1']);
+    assert.ok(app.document.querySelector('[data-group="body"]'));
+
+    mode.focus();
+    assert.equal(app.document.activeElement, mode);
+    assert.equal(app.document.querySelector('[data-field="table_name"]'), null);
+    assert.ok(app.document.querySelector('[data-field="columns"]'));
+    assert.ok(app.document.querySelector('[data-group="body"]'));
+    await editSetting(app, 'columns', '["region", "sales"]');
+    await editSetting(app, 'stop_body', 'stop_before');
+    await editSetting(app, 'stop_before', 'END', 'input');
+    await editSetting(app, 'marker_header', 'region');
+    await app.click('#save');
+    assert.deepEqual(app.report.configuration.steps.raw, {
+      type: 'excel_table', source: 'workbook', sheet: 'Sheet1',
+      columns: ['region', 'sales'], stop_before: 'END', marker_header: 'region', target_table: 'inputs.data',
+    });
+
+    await editSetting(app, 'extraction_mode', 'table_name');
+    assert.equal(app.document.activeElement, mode);
+    await editSetting(app, 'table_name', 'SalesTable', 'input');
+    assert.equal(app.document.querySelector('[data-group="body"]'), null);
+    await app.click('#save');
+    assert.deepEqual(app.report.configuration.steps.raw, {
+      type: 'excel_table', source: 'workbook', sheet: 'Sheet1', table_name: 'SalesTable', target_table: 'inputs.data',
+    });
+    await editSetting(app, 'extraction_mode', 'columns');
+    assert.deepEqual(JSON.parse(app.document.querySelector('[data-field="columns"]').value), ['region', 'sales']);
+    assert.equal(app.document.querySelector('[data-field="stop_before"]').value, 'END');
+    assert.equal(app.document.querySelector('[data-field="marker_header"]').value, 'region');
+    await app.click('#save');
+    assert.deepEqual(app.report.configuration.steps.raw, {
+      type: 'excel_table', source: 'workbook', sheet: 'Sheet1',
+      columns: ['region', 'sales'], stop_before: 'END', marker_header: 'region', target_table: 'inputs.data',
+    });
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('switching from invalid column JSON to a native table clears the inactive draft', async () => {
+  const app = await openApp();
+  try {
+    await editSetting(app, 'columns', 'invalid json');
+    assert.equal(app.document.querySelector('[data-field="columns"]').getAttribute('aria-invalid'), 'true');
+    await editSetting(app, 'extraction_mode', 'table_name');
+    await editSetting(app, 'table_name', 'SalesTransactions', 'input');
+    await app.click('#save');
+    assert.equal(app.report.configuration.steps.raw.table_name, 'SalesTransactions');
+    assert.equal(app.report.configuration.steps.raw.columns, undefined);
+    assert.equal(app.calls.filter(({ options }) => options.method === 'PUT').length, 1);
+    await editSetting(app, 'extraction_mode', 'columns');
+    const restored = app.document.querySelector('[data-field="columns"]');
+    assert.equal(restored.value, 'invalid json');
+    assert.equal(restored.getAttribute('aria-invalid'), 'true');
+    await app.click('#save');
+    assert.equal(app.calls.filter(({ options }) => options.method === 'PUT').length, 1);
+    assert.match(app.byId('notice').textContent, /highlighted settings/);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('Create report uses the shared default and checks names in the chosen destination', async () => {
+  const app = await openApp(undefined, undefined, undefined, { shared: true });
+  try {
+    await app.click('#create-report');
+    const destination = app.document.querySelector('#name-dialog select');
+    assert.equal(destination.value, 'shared');
+    const name = app.byId('new-name');
+    name.value = 'MONTHLY_SALES';
+    name.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    await tick();
+    assert.equal(name.checkValidity(), false);
+    assert.ok(!app.calls.some(({ url }) => url === '/api/reports/create'));
+    name.value = 'team_report';
+    name.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => app.document.querySelector('[data-report="team_report"]'));
+    assert.deepEqual(JSON.parse(app.calls.find(({ url }) => url === '/api/reports/create').options.body), { report_id: 'team_report', location: 'shared' });
+    assert.match(app.byId('report-location').textContent, /Shared/);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('canceling Create report preserves an unsaved draft and creates nothing', async () => {
+  const app = await openApp();
+  try {
+    await app.click('[aria-label="Configure summary"]');
+    const sql = app.byId('model-sql');
+    sql.value = 'select 123 as keep_me';
+    sql.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    app.window.confirm = () => false;
+    await app.click('#create-report');
+    if (app.byId('name-form')) {
+      app.byId('new-name').value = 'new_report';
+      app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+      app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+      await tick();
+    }
+    assert.ok(!app.calls.some(({ url }) => url === '/api/reports/create'));
+    assert.equal(app.byId('model-sql').value, 'select 123 as keep_me');
+    assert.equal(app.byId('draft-state').textContent, 'Unsaved changes');
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+for (const condition of ['failInitialReport', 'emptyReports']) {
+  test(`Create report is available when ${condition}`, async () => {
+    const app = await openApp(undefined, undefined, undefined, { [condition]: true });
+    try {
+      assert.equal(app.byId('create-report').disabled, false);
+      await app.click('#create-report');
+      app.byId('new-name').value = 'fresh_report';
+      app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+      app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+      await waitFor(() => app.document.querySelectorAll('.node').length === 3);
+      assert.equal(app.report.configuration.report_id, 'fresh_report');
+      assert.deepEqual(app.errors, []);
+    } finally { app.close(); }
+  });
+}
+
+test('running one asset saves its SQL draft and submits only that asset', async () => {
+  const app = await openApp();
+  try {
+    await app.click('[aria-label="Configure summary"]');
+    const sql = app.byId('model-sql');
+    sql.value = 'select 42 as total';
+    sql.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    await tick();
+    assert.ok(app.byId('run-asset'), 'Selected nodes need a Run this asset action');
+    await app.click('#run-asset');
+    await waitFor(() => app.calls.some(({ url, options }) => url === '/api/runs' && options.method === 'POST'));
+    const runIndex = app.calls.findIndex(({ url, options }) => url === '/api/runs' && options.method === 'POST');
+    const saveIndex = app.calls.findIndex(({ url, options }) => url.startsWith('/api/report?') && options.method === 'PUT');
+    assert.ok(saveIndex >= 0 && saveIndex < runIndex);
+    const request = JSON.parse(app.calls[runIndex].options.body);
+    assert.equal(request.asset_id, 'summary');
+    assert.equal(request.month, '2026-10');
+    assert.equal(request.revision, 'local-saved');
+    assert.match(app.document.body.textContent, /summary/);
+  } finally { app.close(); }
+});
+
+test('new workbook nodes keep the original filename and existing nodes can choose it', async () => {
+  const app = await openApp();
+  try {
+    await app.click('[aria-label="Configure sales_pack"]');
+    assert.equal(app.document.querySelector('[data-field="filename_mode"]').value, 'custom');
+    assert.equal(app.document.querySelector('[data-field="output_filename"]').value, 'sales_pack.xlsx');
+    const mode = app.document.querySelector('[data-field="filename_mode"]');
+    mode.value = 'original';
+    mode.dispatchEvent(new app.window.Event('change', { bubbles: true }));
+    await app.click('#save');
+    await waitFor(() => app.report.configuration.sources.sales_pack.filename_mode === 'original');
+    assert.equal(app.document.querySelector('[data-field="output_filename"]'), null);
+
+    await app.click('#add-step');
+    await app.click('[data-add="source"]');
+    const name = app.byId('new-name');
+    name.value = 'network_pack';
+    name.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => app.document.querySelector('[data-node="source:network_pack"]'));
+    assert.equal(app.document.querySelector('[data-field="filename_mode"]').value, 'original');
+    await app.click('#save');
+    await waitFor(() => app.report.configuration.sources.network_pack?.filename_mode === 'original');
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('a workbook can publish a chosen filename independently of its asset name', async () => {
+  const outputFiles = [{ name: 'review-copy.xlsx', stage: 'sources', asset_id: 'source:sales_pack', path: '/sandbox/output/monthly_sales/2026-10/sources/review-copy.xlsx', url: '/api/output-files/custom', available: true }];
+  const app = await openApp(undefined, undefined, undefined, { outputFiles });
+  try {
+    await app.click('[aria-label="Configure sales_pack"]');
+    const filename = app.document.querySelector('[data-field="output_filename"]');
+    filename.value = 'review-copy.xlsx';
+    filename.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    await app.click('#save');
+    await waitFor(() => app.report.configuration.sources.sales_pack.output_filename === 'review-copy.xlsx');
+    assert.equal(app.report.configuration.sources.sales_pack.filename_mode, 'custom');
+    await app.click('#tab-assets');
+    const row = app.document.querySelector('#assets-view tbody tr');
+    assert.equal(row.querySelector('a')?.textContent, 'review-copy.xlsx');
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('a running workbook source says it is getting the file', async () => {
+  const app = await openApp();
+  try {
+    await app.click('#run');
+    await waitFor(() => app.runs.length === 1);
+    app.runs[0].status = 'RUNNING';
+    app.runs[0].nodes = { 'source:sales_pack': 'RUNNING' };
+    await app.poll();
+    assert.match(app.document.querySelector('[data-node="source:sales_pack"] .node-state').textContent, /Getting file/);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('Cancel run stays available while busy and stale polls cannot undo cancellation', async () => {
+  const app = await openApp();
+  try {
+    await app.click('#run');
+    await waitFor(() => app.runs.length === 1);
+    assert.ok(app.byId('cancel-run'), 'An active run needs a cancellation action');
+    assert.equal(app.byId('cancel-run').disabled, false);
+    app.delayNextRuns();
+    const poll = app.poll();
+    await waitFor(() => app.hasPendingRuns);
+    await app.click('#cancel-run');
+    app.releaseRuns();
+    await poll;
+    assert.match(app.document.body.textContent, /Canceling/);
+    assert.equal(app.byId('run').disabled, true);
+    assert.equal(app.byId('cancel-run').disabled, true);
+    assert.equal(app.calls.filter(({ url }) => url.endsWith('/cancel')).length, 1);
+    app.runs[0].status = 'CANCELED';
+    await app.poll();
+    assert.equal(app.byId('run').disabled, false);
+  } finally { app.close(); }
+});
+
+test('an unconfirmed cancellation offers an explicit retry while execution stays blocked', async () => {
+  const app = await openApp();
+  try {
+    await app.click('#run');
+    await waitFor(() => app.runs.length === 1);
+    app.runs[0].status = 'CANCELING';
+    app.runs[0].cancel_error = 'Cancellation is not confirmed. Retry cancel.';
+    app.runs[0].engine_warning = app.runs[0].cancel_error;
+    await app.poll();
+    assert.equal(app.byId('run').disabled, true);
+    assert.equal(app.byId('cancel-run').disabled, false);
+    assert.match(app.byId('cancel-run').textContent, /Retry cancel/);
+  } finally { app.close(); }
+});
+
+test('an input rebuild requirement is explained without offering report-conflict actions', async () => {
+  const app = await openApp(undefined, undefined, undefined, { upstreamError: true });
+  try {
+    await app.click('[aria-label="Configure summary"]');
+    await app.click('#run-asset');
+    await waitFor(() => app.byId('notice')?.textContent.includes('raw'));
+    assert.equal(app.byId('reload-report'), null);
+    assert.equal(app.runs.length, 0);
+  } finally { app.close(); }
+});
 
 test('compiled Svelte components preserve editing, connections, saving, and asset views', async () => {
   const app = await openApp();
@@ -184,6 +555,204 @@ test('compiled Svelte components preserve editing, connections, saving, and asse
   } finally { app.close(); }
 });
 
+test('renaming a SQL asset preserves its position, SQL draft, and connected steps on save', async () => {
+  const app = await openApp();
+  try {
+    await app.click('[aria-label="Configure summary"]');
+    const position = app.document.querySelector('[data-node="summary"]').style.cssText;
+    const sql = app.byId('model-sql');
+    sql.value = 'select 42 as total';
+    sql.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    await app.click('#rename-node');
+    assert.equal(app.byId('new-name').value, 'summary');
+    app.byId('new-name').value = 'regional_summary';
+    app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => app.document.querySelector('[data-node="regional_summary"]'));
+    assert.equal(app.document.querySelector('[data-node="regional_summary"]').style.cssText, position);
+    assert.equal(app.byId('inspector').querySelector('header strong').textContent, 'regional_summary');
+    assert.equal(app.byId('model-sql').value, 'select 42 as total');
+    assert.match(app.document.querySelector('[data-model-reference]').textContent, /SQL model.*summary/);
+    await app.click('#save');
+    await waitFor(() => app.report.configuration.steps.regional_summary);
+    assert.equal(app.report.configuration.steps.summary, undefined);
+    assert.equal(app.report.configuration.steps.regional_summary.dbt_model, 'summary');
+    assert.deepEqual(app.report.configuration.steps.report.depends_on, ['regional_summary']);
+    assert.equal(app.report.sql.regional_summary, 'select 42 as total');
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('SQL model and dbt project fields live in collapsed Advanced settings', async () => {
+  const app = await openApp();
+  try {
+    await app.click('[aria-label="Configure summary"]');
+    const advanced = app.document.querySelector('[data-group="sql-advanced"]');
+    assert.ok(advanced);
+    assert.equal(advanced.open, false);
+    assert.ok(app.byId('model-sql'));
+    assert.equal(advanced.contains(app.byId('model-sql')), false);
+    assert.equal(advanced.querySelector('[data-field="dbt_model"]').value, 'summary');
+    assert.equal(advanced.querySelector('[data-field="project_dir"]').value, 'dbt');
+    assert.equal(app.document.querySelector('[data-model-reference]'), null);
+    await app.poll();
+    assert.equal(advanced.open, false);
+    await app.click('[data-group="sql-advanced"] summary');
+    assert.equal(advanced.open, true);
+    await editSetting(app, 'dbt_model', 'alternate_summary', 'input');
+    await editSetting(app, 'project_dir', 'custom_dbt', 'input');
+    await app.click('#save');
+    assert.equal(app.report.configuration.steps.summary.dbt_model, 'alternate_summary');
+    assert.equal(app.report.configuration.steps.summary.project_dir, 'custom_dbt');
+    assert.match(app.document.querySelector('[data-model-reference]').textContent, /alternate_summary/);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('an external dbt project explains why its SQL editor is unavailable', async () => {
+  const app = await openApp();
+  try {
+    const report = app.reports.get('local/monthly_sales');
+    report.configuration.steps.summary.project_dir = '../external_dbt';
+    delete report.sql.summary;
+    await app.click('[data-report="monthly_sales"]');
+    await app.click('[aria-label="Configure summary"]');
+    const sql = app.byId('model-sql');
+    assert.equal(sql.disabled, true);
+    assert.match(sql.closest('label').textContent, /cannot be edited here.*dbt project/i);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('adding a SQL asset rejects an existing model name after its asset was renamed', async () => {
+  const app = await openApp();
+  try {
+    await app.click('[aria-label="Configure summary"]');
+    await app.click('#rename-node');
+    app.byId('new-name').value = 'regional_summary';
+    app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => app.document.querySelector('[data-node="regional_summary"]'));
+
+    await app.click('#add-step');
+    await app.click('[data-add="dbt_table"]');
+    app.byId('new-name').value = 'summary';
+    app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    assert.equal(app.byId('name-dialog').open, true);
+    assert.match(app.byId('new-name').validationMessage, /SQL model.*already/i);
+    assert.equal(app.document.querySelector('[data-node="summary"]'), null);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('a new report SQL asset starts from its first imported table', async () => {
+  const app = await openApp();
+  try {
+    await app.click('#create-report');
+    app.byId('new-name').value = 'fresh_report';
+    app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => app.document.querySelector('[data-report="fresh_report"].active'));
+
+    await app.click('#add-step');
+    await app.click('[data-add="dbt_table"]');
+    app.byId('new-name').value = 'overview';
+    app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => app.document.querySelector('[data-node="overview"]'));
+    assert.equal(app.byId('model-sql').value, 'select *\nfrom inputs.data\n');
+    await app.click('#save');
+    assert.equal(app.report.configuration.steps.overview.dbt_model, 'overview');
+    assert.equal(app.report.configuration.steps.overview.project_dir, undefined);
+    assert.deepEqual(app.report.configuration.steps.overview.depends_on, ['raw']);
+    assert.equal(app.report.sql.overview, 'select *\nfrom inputs.data\n');
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('a SQL asset without imports keeps an empty dependency list', async () => {
+  const app = await openApp();
+  try {
+    await app.click('#create-report');
+    app.byId('new-name').value = 'empty_import_report';
+    app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => app.document.querySelector('[data-report="empty_import_report"].active'));
+    await app.click('[aria-label="Configure raw"]');
+    await app.click('#delete-node');
+
+    await app.click('#add-step');
+    await app.click('[data-add="dbt_table"]');
+    app.byId('new-name').value = 'overview';
+    app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => app.document.querySelector('[data-node="overview"]'));
+    assert.equal(app.byId('model-sql').value, 'select *\nfrom inputs.data\n');
+    await app.click('#save');
+    assert.deepEqual(app.report.configuration.steps.overview.depends_on, []);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('renaming a workbook rewrites extraction sources while retaining its previous saved filename', async () => {
+  const app = await openApp();
+  try {
+    await app.click('[aria-label="Configure sales_pack"]');
+    await app.click('#rename-node');
+    app.byId('new-name').value = 'incoming_pack';
+    app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => app.document.querySelector('[data-node="source:incoming_pack"]'));
+    await app.click('#save');
+    await waitFor(() => app.report.configuration.sources.incoming_pack);
+    assert.equal(app.report.configuration.sources.sales_pack, undefined);
+    assert.equal(app.report.configuration.sources.incoming_pack.output_filename, 'sales_pack.xlsx');
+    assert.equal(app.report.configuration.sources.incoming_pack.filename_mode, 'custom');
+    assert.equal(app.report.configuration.steps.raw.source, 'incoming_pack');
+    assert.equal(app.report.configuration.steps.products.source, 'incoming_pack');
+    assert.equal(app.report.configuration.steps.targets.source, 'incoming_pack');
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('rename rejects duplicates, allows no-op, and keeps invalid field drafts attached', async () => {
+  const app = await openApp();
+  try {
+    await app.click('[aria-label="Configure summary"]');
+    await app.click('#rename-node');
+    app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    await tick();
+    assert.equal(app.byId('draft-state').textContent, 'All changes saved');
+    assert.equal(app.byId('name-dialog'), null);
+
+    await app.click('#rename-node');
+    app.byId('new-name').value = 'RAW';
+    app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    await tick();
+    assert.ok(app.byId('name-dialog'));
+    assert.ok(app.document.querySelector('[data-node="summary"]'));
+    await app.click('#name-dialog .dialog-actions button[type="button"]');
+
+    await app.click('[aria-label="Configure raw"]');
+    const columns = app.document.querySelector('[data-field="columns"]');
+    columns.value = 'invalid json';
+    columns.dispatchEvent(new app.window.Event('change', { bubbles: true }));
+    await app.click('#rename-node');
+    app.byId('new-name').value = 'raw_rows';
+    app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => app.document.querySelector('[data-node="raw_rows"]'));
+    const restored = app.document.querySelector('[data-field="columns"]');
+    assert.equal(restored.value, 'invalid json');
+    assert.equal(restored.getAttribute('aria-invalid'), 'true');
+    await app.click('#save');
+    assert.match(app.byId('notice').textContent, /highlighted settings/);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
 test('invalid JSON drafts survive node changes and prevent saving until corrected', async () => {
   const app = await openApp();
   try {
@@ -196,13 +765,266 @@ test('invalid JSON drafts survive node changes and prevent saving until correcte
     assert.equal(restored.value, 'invalid json');
     assert.equal(restored.getAttribute('aria-invalid'), 'true');
     await app.click('#save');
-    assert.match(app.byId('notice').textContent, /highlighted JSON/);
+    assert.match(app.byId('notice').textContent, /highlighted settings/);
     assert.ok(!app.calls.some((call) => call.options.method === 'PUT'));
     restored.value = '["region"]';
     restored.dispatchEvent(new app.window.Event('change', { bubbles: true }));
     await app.click('#save');
     await waitFor(() => !app.byId('save').disabled);
     assert.deepEqual(app.report.configuration.steps.raw.columns, ['region']);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+async function editSetting(app, key, value, eventType = 'change') {
+  const field = app.document.querySelector(`[data-field="${key}"]`);
+  assert.ok(field, `Expected the ${key} setting to be visible`);
+  field.value = value;
+  field.dispatchEvent(new app.window.Event(eventType, { bubbles: true }));
+  await tick();
+}
+
+test('Body rules stays expanded through routine polling before a marker is selected', async () => {
+  const app = await openApp();
+  try {
+    const body = app.document.querySelector('[data-group="body"]');
+    assert.equal(body.open, false);
+    await app.click('[data-group="body"] summary');
+    assert.equal(body.open, true);
+    await app.poll();
+    assert.equal(body.open, true);
+    await app.click('[data-group="body"] summary');
+    await app.poll();
+    assert.equal(body.open, false);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('Excel extraction and body controls occupy separate disclosures', async () => {
+  const app = await openApp();
+  try {
+    const extraction = app.document.querySelector('[data-group="extraction"]');
+    const body = app.document.querySelector('[data-group="body"]');
+    assert.ok(extraction);
+    assert.ok(body);
+    assert.equal(extraction.open, true);
+    assert.equal(body.open, false);
+    assert.match(extraction.querySelector('summary').textContent, /How to extract.*Column headers/);
+    assert.match(body.querySelector('summary').textContent, /Body rules.*After blank rows/);
+    assert.ok(extraction.querySelector('[data-field="columns"]'));
+    assert.ok(body.querySelector('[data-field="stop_body"]'));
+    for (const key of ['source', 'sheet', 'target_table', 'column_types']) {
+      const field = app.document.querySelector(`[data-field="${key}"]`);
+      assert.ok(field);
+      assert.equal(extraction.contains(field) || body.contains(field), false);
+    }
+
+    await app.click('[data-group="body"] summary');
+    assert.equal(body.open, true);
+    await app.poll();
+    assert.equal(body.open, true, 'Routine polling must not collapse an opened body rules section');
+    await editSetting(app, 'stop_body', 'stop_before');
+    await editSetting(app, 'stop_before', 'END', 'input');
+    await editSetting(app, 'marker_header', 'region');
+    assert.match(body.querySelector('summary').textContent, /Stop before marker/);
+    await app.click('[aria-label="Configure products"]');
+    assert.equal(app.document.querySelector('[data-group="body"]').open, false);
+    await app.click('[aria-label="Configure raw"]');
+    assert.equal(app.document.querySelector('[data-group="body"]').open, true);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('blank row count is editable, validated, and saved for column header extraction', async () => {
+  const app = await openApp();
+  try {
+    await app.click('[data-group="body"] summary');
+    const mode = app.document.querySelector('[data-field="stop_body"]');
+    assert.equal(mode.value, 'default');
+    assert.match(mode.selectedOptions[0].textContent, /After blank rows/);
+    const count = app.document.querySelector('[data-field="blank_rows"]');
+    assert.equal(count.type, 'number');
+    assert.equal(count.value, '2');
+    await editSetting(app, 'blank_rows', '0', 'input');
+    await app.click('#save');
+    assert.match(app.byId('notice').textContent, /highlighted settings/);
+    assert.equal(app.calls.filter(({ options }) => options.method === 'PUT').length, 0);
+
+    await editSetting(app, 'blank_rows', '3', 'input');
+    await app.click('#save');
+    assert.equal(app.report.configuration.steps.raw.blank_rows, 3);
+    await app.click('[data-report="monthly_sales"]');
+    assert.equal(app.document.querySelector('[data-field="blank_rows"]').value, '3');
+
+    await editSetting(app, 'stop_body', 'stop_before');
+    await editSetting(app, 'stop_before', 'END', 'input');
+    await editSetting(app, 'marker_header', 'region');
+    await app.click('#save');
+    assert.equal(app.report.configuration.steps.raw.blank_rows, undefined);
+    await editSetting(app, 'stop_body', 'default');
+    assert.equal(app.document.querySelector('[data-field="blank_rows"]').value, '3');
+    await app.click('#save');
+    assert.equal(app.report.configuration.steps.raw.blank_rows, 3);
+    assert.equal(app.report.configuration.steps.raw.stop_before, undefined);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('Excel body stop modes save one marker with its selected header and reload unchanged', async () => {
+  const app = await openApp();
+  try {
+    const puts = () => app.calls.filter(({ options }) => options.method === 'PUT');
+    const expected = {
+      type: 'excel_table', source: 'sales_pack', sheet: 'Sales', columns: ['region', 'sales'], target_table: 'inputs.sales',
+    };
+    const mode = app.document.querySelector('[data-field="stop_body"]');
+    assert.ok(mode, 'Expected the Stop body setting to be visible');
+    assert.equal(mode.value, 'default');
+    await editSetting(app, 'stop_body', 'stop_before');
+    await editSetting(app, 'stop_before', 'END', 'input');
+    const header = app.document.querySelector('[data-field="marker_header"]');
+    assert.equal(header.required, true);
+    assert.deepEqual([...header.options].slice(1).map((option) => [option.textContent, option.value]), [
+      ['@region', 'region'], ['@sales', 'sales'],
+    ]);
+    await editSetting(app, 'marker_header', 'region');
+    await app.click('#save');
+    assert.equal(puts().length, 1);
+    assert.deepEqual(JSON.parse(puts()[0].options.body).configuration.steps.raw, {
+      ...expected, stop_before: 'END', marker_header: 'region',
+    });
+
+    const loads = () => app.calls.filter(({ url, options }) => url.startsWith('/api/report?') && options.method === 'GET');
+    const previousLoads = loads().length;
+    await app.click('[data-report="monthly_sales"]');
+    assert.equal(loads().length, previousLoads + 1);
+    assert.equal(app.document.querySelector('[data-field="stop_body"]').value, 'stop_before');
+    assert.equal(app.document.querySelector('[data-field="stop_before"]').value, 'END');
+    assert.equal(app.document.querySelector('[data-field="marker_header"]').value, 'region');
+
+    await editSetting(app, 'stop_body', 'stop_at');
+    assert.equal(app.document.querySelector('[data-field="stop_before"]'), null);
+    assert.equal(app.document.querySelector('[data-field="stop_at"]').value, 'END');
+    await app.click('#save');
+    assert.equal(puts().length, 2);
+    assert.deepEqual(JSON.parse(puts()[1].options.body).configuration.steps.raw, {
+      ...expected, stop_at: 'END', marker_header: 'region',
+    });
+
+    await editSetting(app, 'stop_body', 'default');
+    assert.equal(app.document.querySelector('[data-field="stop_at"]'), null);
+    assert.equal(app.document.querySelector('[data-field="marker_header"]'), null);
+    await app.click('#save');
+    assert.equal(puts().length, 3);
+    assert.deepEqual(JSON.parse(puts()[2].options.body).configuration.steps.raw, expected);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('Excel body stop validation keeps JSON drafts and requires a current header and nonblank marker', async () => {
+  const app = await openApp();
+  try {
+    const puts = () => app.calls.filter(({ options }) => options.method === 'PUT');
+    const periodHeader = '{{ reporting_period.business_end:MMDDYYYY }}';
+    await editSetting(app, 'stop_body', 'stop_before');
+    await editSetting(app, 'stop_before', ` ${periodHeader} `, 'input');
+    await editSetting(app, 'marker_header', 'region');
+    await editSetting(app, 'columns', 'invalid json');
+    await editSetting(app, 'stop_body', 'stop_at');
+    assert.equal(app.document.querySelector('[data-field="columns"]').value, 'invalid json');
+    assert.equal(app.document.querySelector('[data-field="columns"]').getAttribute('aria-invalid'), 'true');
+    await app.click('#save');
+    assert.match(app.byId('notice').textContent, /highlighted settings/);
+    assert.equal(puts().length, 0);
+
+    await editSetting(app, 'columns', JSON.stringify(['sales', periodHeader]));
+    const header = app.document.querySelector('[data-field="marker_header"]');
+    assert.equal(header.value, '');
+    assert.deepEqual([...header.options].slice(1).map((option) => option.textContent), ['@sales', `@${periodHeader}`]);
+    await app.click('#save');
+    assert.match(app.byId('notice').textContent, /Search in selected column/i);
+    assert.equal(puts().length, 0);
+
+    await editSetting(app, 'marker_header', periodHeader);
+    await app.click('#save');
+    assert.equal(puts().length, 1);
+    const saved = JSON.parse(puts()[0].options.body).configuration.steps.raw;
+    assert.equal(saved.marker_header, periodHeader);
+    assert.equal(saved.stop_at, ` ${periodHeader} `);
+
+    await editSetting(app, 'stop_at', '   ', 'input');
+    await app.click('#save');
+    assert.match(app.byId('notice').textContent, /marker text/i);
+    assert.equal(puts().length, 1);
+    await editSetting(app, 'stop_body', 'default');
+    await app.click('#save');
+    assert.equal(puts().length, 2);
+    const reset = JSON.parse(puts()[1].options.body).configuration.steps.raw;
+    assert.deepEqual(reset, {
+      type: 'excel_table', source: 'sales_pack', sheet: 'Sales', columns: ['sales', periodHeader], target_table: 'inputs.sales',
+    });
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('Excel body stop editing preserves a header reference authored in report YAML', async () => {
+  const app = await openApp();
+  try {
+    Object.assign(app.report.configuration.steps.raw, { stop_before: 'END', marker_header: 'REGION' });
+    await app.click('[data-report="monthly_sales"]');
+    const header = app.document.querySelector('[data-field="marker_header"]');
+    assert.ok(header, 'Expected the authored reference to be shown');
+    assert.equal(header.value, 'REGION');
+    assert.match(header.selectedOptions[0].textContent, /@REGION.*YAML/);
+    await editSetting(app, 'stop_body', 'stop_at');
+    await app.click('#save');
+    assert.equal(app.report.configuration.steps.raw.marker_header, 'REGION');
+    assert.equal(app.report.configuration.steps.raw.stop_at, 'END');
+    await editSetting(app, 'marker_header', 'region');
+    await app.click('#save');
+    assert.equal(app.report.configuration.steps.raw.marker_header, 'region');
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('Excel body stop editor accepts a templated column list and an authored header reference', async () => {
+  const app = await openApp();
+  try {
+    Object.assign(app.report.configuration.steps.raw, {
+      columns: "{{ ['region', 'sales'] }}", stop_before: 'END', marker_header: 'region',
+    });
+    await app.click('[data-report="monthly_sales"]');
+    const header = app.document.querySelector('[data-field="marker_header"]');
+    assert.ok(header, 'Expected an editable header reference for templated columns');
+    assert.equal(header.tagName, 'INPUT');
+    assert.equal(header.value, 'region');
+    assert.equal(app.document.querySelector('[data-field="stop_body"]').value, 'stop_before');
+    await editSetting(app, 'marker_header', 'sales', 'input');
+    await app.click('#save');
+    assert.equal(app.report.configuration.steps.raw.marker_header, 'sales');
+    assert.equal(app.report.configuration.steps.raw.columns, "{{ ['region', 'sales'] }}");
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('Excel body stop controls remain available when table_name is null', async () => {
+  const app = await openApp();
+  try {
+    Object.assign(app.report.configuration.steps.raw, {
+      table_name: null, stop_before: 'END', marker_header: 'region',
+    });
+    await app.click('[data-report="monthly_sales"]');
+    assert.ok(app.document.querySelector('[data-field="columns"]'));
+    assert.equal(app.document.querySelector('[data-field="table_name"]'), null);
+    assert.equal(app.document.querySelector('[data-field="stop_body"]').value, 'stop_before');
+    await editSetting(app, 'stop_before', ' ', 'input');
+    await app.click('#save');
+    assert.match(app.byId('notice').textContent, /marker text/i);
+    assert.equal(app.calls.filter(({ options }) => options.method === 'PUT').length, 0);
+    await editSetting(app, 'stop_before', 'DONE', 'input');
+    await app.click('#save');
+    assert.equal(app.report.configuration.steps.raw.stop_before, 'DONE');
+    assert.equal(app.report.configuration.steps.raw.table_name, null);
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });
@@ -241,6 +1063,53 @@ test('adding/removing nodes and dragging preserve layout; run progress and histo
     assert.match(app.byId('run-logs').textContent, /Report complete/);
     await app.click('#tab-runs');
     assert.equal(app.byId('runs-view').querySelectorAll('tbody tr').length, 1);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('the canvas leaves room below nodes and its workspace can grow with the page', async () => {
+  const app = await openApp();
+  try {
+    const node = app.document.querySelector('[data-node="raw"]');
+    node.querySelector('.node-select').dispatchEvent(new app.window.MouseEvent('pointerdown', { bubbles: true, clientX: 100, clientY: 100, button: 0 }));
+    app.window.dispatchEvent(new app.window.MouseEvent('pointermove', { clientX: 100, clientY: 1100 }));
+    app.window.dispatchEvent(new app.window.MouseEvent('pointerup', { clientX: 100, clientY: 1100 }));
+    await tick();
+    const canvas = app.document.querySelector('.canvas');
+    const height = parseFloat(canvas.style.height);
+    assert.ok(height >= parseFloat(node.style.top) + 300, 'Leave space for another node below the lowest node');
+    assert.equal(Number(app.document.querySelector('.edges').getAttribute('height')), height);
+    assert.equal(app.window.getComputedStyle(app.byId('workbench-panels')).height, 'auto');
+    assert.equal(app.window.getComputedStyle(app.document.querySelector('.canvas-panel')).height, 'auto');
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('dragging a node accounts for page scrolling during the drag', async () => {
+  const app = await openApp();
+  try {
+    const node = app.document.querySelector('[data-node="raw"]');
+    const top = parseFloat(node.style.top);
+    node.querySelector('.node-select').dispatchEvent(new app.window.MouseEvent('pointerdown', { bubbles: true, clientX: 100, clientY: 100, button: 0 }));
+    Object.defineProperty(app.window, 'scrollY', { value: 350, configurable: true });
+    app.window.dispatchEvent(new app.window.MouseEvent('pointermove', { clientX: 100, clientY: 120 }));
+    app.window.dispatchEvent(new app.window.MouseEvent('pointerup', { clientX: 100, clientY: 120 }));
+    await tick();
+    assert.equal(parseFloat(node.style.top), top + 370);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('releasing a node after page scrolling applies its final position without another move', async () => {
+  const app = await openApp();
+  try {
+    const node = app.document.querySelector('[data-node="raw"]');
+    const top = parseFloat(node.style.top);
+    node.querySelector('.node-select').dispatchEvent(new app.window.MouseEvent('pointerdown', { bubbles: true, clientX: 100, clientY: 100, button: 0 }));
+    Object.defineProperty(app.window, 'scrollY', { value: 350, configurable: true });
+    app.window.dispatchEvent(new app.window.MouseEvent('pointerup', { clientX: 100, clientY: 100 }));
+    await tick();
+    assert.equal(parseFloat(node.style.top), top + 350);
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });
@@ -403,6 +1272,86 @@ test('folder settings can select a shared default without moving the sandbox', a
     assert.equal(JSON.parse(request.options.body).default_location, 'shared');
     assert.match(app.byId('report-location').textContent, /Shared/);
     assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('output folder settings preview customization and save it with report preferences', async () => {
+  const app = await openApp();
+  try {
+    assert.equal(app.document.querySelector('[aria-label="Report period"]').value, '2026-10');
+    await app.click('#report-folders');
+    await waitFor(() => app.byId('output-path-preview')?.textContent.includes('/sandbox/output/monthly_sales/2026-10/reports/monthly_sales.xlsx'));
+    const root = app.byId('output-root');
+    const layout = app.byId('output-template');
+    assert.equal(root.value, '');
+    assert.equal(layout.value, '{report}/{period}/{stage}');
+    root.value = '/custom';
+    root.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    layout.value = '{period}/{report}/{stage}';
+    layout.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    await waitFor(() => app.byId('output-path-preview')?.textContent.includes('/custom/2026-10/monthly_sales/reports/monthly_sales.xlsx'));
+    app.byId('report-folders-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => !app.byId('report-folders-dialog'));
+    const saved = JSON.parse(app.calls.find(call => call.url === '/api/settings').options.body);
+    assert.equal(saved.output_root, '/custom');
+    assert.equal(saved.output_template, '{period}/{report}/{stage}');
+    assert.equal(saved.default_location, 'local');
+    assert.ok(app.document.querySelector('.page-footer').textContent.includes('/custom'));
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('invalid output preview prevents saving and can be reset to the default', async () => {
+  const app = await openApp();
+  try {
+    await app.click('#report-folders');
+    const layout = app.byId('output-template');
+    assert.ok(layout);
+    layout.value = '../{report}/{period}/{stage}';
+    layout.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    await waitFor(() => app.byId('output-preview-error')?.textContent.includes('Invalid folder layout'));
+    assert.equal(app.byId('save-folder-settings').disabled, true);
+    await app.click('#reset-output-layout');
+    await waitFor(() => !app.byId('save-folder-settings').disabled);
+    assert.equal(layout.value, '{report}/{period}/{stage}');
+  } finally { app.close(); }
+});
+
+test('selecting a run shows its registered files instead of newer files for the same period', async () => {
+  const app = await openApp(undefined, undefined, undefined, {
+    outputFiles: [{ name: 'monthly_sales.xlsx', stage: 'reports', path: '/new/report.xlsx', url: '/api/output-files/new' }],
+    historyFiles: [{ name: 'monthly_sales.xlsx', stage: 'reports', path: '/old/report.xlsx', url: '/api/output-files/old' }],
+  });
+  try {
+    app.runs.push({ id: 'a'.repeat(32), backend: 'dagster-api', report_id: 'monthly_sales', report_location: 'local', month: '2026-10', status: 'SUCCESS', created_at: '2026-12-01T00:00:00Z', nodes: {}, logs: [] });
+    await app.poll();
+    await app.click('#tab-runs');
+    await app.click(`[data-run="${'a'.repeat(32)}"]`);
+    await waitFor(() => app.calls.some(call => call.url.includes(`run_id=${'a'.repeat(32)}`)));
+    await waitFor(() => app.byId('run-detail')?.querySelector('a[href="/api/output-files/old"]'));
+    assert.equal(app.byId('run-detail').querySelector('a[href="/api/output-files/new"]'), null);
+  } finally { app.close(); }
+});
+
+test('output preview includes the shared namespace for a shared report', async () => {
+  const app = await openApp(undefined, undefined, undefined, { shared: true });
+  try {
+    await app.click('#report-folders');
+    await waitFor(() => app.byId('output-path-preview')?.textContent.includes('/sandbox/output/shared/monthly_sales/2026-10/reports/monthly_sales.xlsx'));
+    const proposal = JSON.parse(app.calls.find(call => call.url === '/api/output-preview').options.body);
+    assert.equal(proposal.location, 'shared');
+  } finally { app.close(); }
+});
+
+test('polling adds files published after a run was selected', async () => {
+  const historyFiles = [];
+  const app = await openApp(undefined, undefined, undefined, { historyFiles });
+  try {
+    await app.click('#run');
+    historyFiles.push({ name: 'summary.xlsx', stage: 'processed', path: '/custom/summary.xlsx', url: '/api/output-files/arrived' });
+    app.runs[0].status = 'SUCCESS';
+    await app.poll();
+    await waitFor(() => app.byId('run-detail')?.querySelector('a[href="/api/output-files/arrived"]'));
   } finally { app.close(); }
 });
 

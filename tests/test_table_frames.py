@@ -42,7 +42,7 @@ class TableFramesTest(unittest.TestCase):
     def test_inference_scans_later_rows_and_preserves_values(self):
         import polars as pl
 
-        from my_project.table_frames import table_frame
+        from report_workbench.table_frames import table_frame
 
         table = extracted_table(
             ["amount", "active", "recorded"],
@@ -60,7 +60,7 @@ class TableFramesTest(unittest.TestCase):
     def test_partial_overrides_preserve_column_order_and_original_names(self):
         import polars as pl
 
-        from my_project.table_frames import table_frame
+        from report_workbench.table_frames import table_frame
 
         table = extracted_table(
             ["Order ID", 'a"b', "amount"], [("001", "=literal", 12.5)]
@@ -73,7 +73,7 @@ class TableFramesTest(unittest.TestCase):
     def test_empty_and_null_columns_have_documented_fallbacks(self):
         import polars as pl
 
-        from my_project.table_frames import ArrowFrame, table_frame
+        from report_workbench.table_frames import ArrowFrame, table_frame
 
         for rows in ([], [(None, None)]):
             with self.subTest(rows=rows):
@@ -102,7 +102,7 @@ class TableFramesTest(unittest.TestCase):
     def test_null_fallback_treats_special_headers_as_literal_names(self):
         import polars as pl
 
-        from my_project.table_frames import ArrowFrame, table_frame
+        from report_workbench.table_frames import ArrowFrame, table_frame
 
         for header in ("*", "^price$"):
             with self.subTest(header=header):
@@ -123,7 +123,7 @@ class TableFramesTest(unittest.TestCase):
     def test_mixed_text_is_inferred_without_parsing_strings(self):
         import polars as pl
 
-        from my_project.table_frames import table_frame
+        from report_workbench.table_frames import table_frame
 
         frame = table_frame(
             extracted_table(
@@ -145,7 +145,7 @@ class TableFramesTest(unittest.TestCase):
     def test_declared_types_map_to_expected_polars_schema(self):
         import polars as pl
 
-        from my_project.table_frames import ArrowFrame, table_frame
+        from report_workbench.table_frames import ArrowFrame, table_frame
 
         frame = table_frame(
             extracted_table(
@@ -211,7 +211,7 @@ class TableFramesTest(unittest.TestCase):
             )
 
     def test_unknown_columns_and_invalid_declarations_fail(self):
-        from my_project.table_frames import table_frame
+        from report_workbench.table_frames import table_frame
 
         table = extracted_table(["amount"], [(1,)])
         for override in (
@@ -225,7 +225,7 @@ class TableFramesTest(unittest.TestCase):
                 table_frame(table, override)
 
     def test_date_and_boolean_overrides_normalize_supported_values(self):
-        from my_project.table_frames import ArrowFrame, table_frame
+        from report_workbench.table_frames import ArrowFrame, table_frame
 
         frame = table_frame(
             extracted_table(
@@ -261,7 +261,7 @@ class TableFramesTest(unittest.TestCase):
             )
 
     def test_invalid_date_and_boolean_values_fail_at_the_source_cell(self):
-        from my_project.table_frames import table_frame
+        from report_workbench.table_frames import table_frame
 
         for value, kind in (
             (1, "DATE"),
@@ -275,7 +275,7 @@ class TableFramesTest(unittest.TestCase):
                 table_frame(extracted_table(["value"], [(value,)]), {"value": kind})
 
     def test_temporal_values_cannot_be_reinterpreted_as_double(self):
-        from my_project.table_frames import table_frame
+        from report_workbench.table_frames import table_frame
 
         for value in (datetime(2026, 11, 25), time(12, 45)):
             with (
@@ -285,7 +285,7 @@ class TableFramesTest(unittest.TestCase):
                 table_frame(extracted_table(["value"], [(value,)]), {"value": "DOUBLE"})
 
     def test_varchar_override_formats_temporal_and_boolean_scalars(self):
-        from my_project.table_frames import ArrowFrame, table_frame
+        from report_workbench.table_frames import ArrowFrame, table_frame
 
         frame = table_frame(
             extracted_table(
@@ -301,7 +301,7 @@ class TableFramesTest(unittest.TestCase):
             )
 
     def test_decimal_trailing_zeros_do_not_use_extra_precision(self):
-        from my_project.table_frames import ArrowFrame, table_frame
+        from report_workbench.table_frames import ArrowFrame, table_frame
 
         value = "99999999999999999999999999999999999999.0"
         frame = table_frame(
@@ -316,7 +316,7 @@ class TableFramesTest(unittest.TestCase):
             )
 
     def test_lossy_and_overflowing_numeric_overrides_fail_with_source_location(self):
-        from my_project.table_frames import table_frame
+        from report_workbench.table_frames import table_frame
 
         for value, kind in (
             (1.5, "INTEGER"),
