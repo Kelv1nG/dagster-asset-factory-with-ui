@@ -66,6 +66,18 @@ an individual `<step>_source.xlsx` in `sources/<month>` on each ingestion attemp
 Configure exactly one of `source` or `source_path`. A direct step's generated
 snapshot name cannot collide with a named report source's selected filename.
 
+Original workbook paths can use the same reporting-period date expressions as
+`columns`. For example, a named source can use
+`'\\server\share\{{ reporting_period.calendar_end:MMDD }}\sales.xlsx'`, or a
+filename can include `sales_{{ reporting_period.business_end:MMDDYYYY }}.xlsx`.
+Direct `source_path` accepts the same syntax. The selected run month determines
+the path, including historical reruns and shifted expressions. A source using
+`filename_mode: original` publishes the resolved workbook basename for that
+month; default and custom saved-copy names stay fixed. A bare expression such
+as `{{ reporting_period:MMDD }}` is invalid: choose `.calendar_end` or
+`.business_end` explicitly. The grammar and supported formats are described
+below with the column-header examples.
+
 `columns` declares the required header names, not their cell positions. The reader
 finds matching headers on one row, requires exactly one matching table, then
 extracts only those columns in the configured order. Physical columns may be

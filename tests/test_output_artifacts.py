@@ -51,6 +51,13 @@ class OutputArtifactsTest(unittest.TestCase):
         self.assertEqual(http(self.app, "/api/output-files/" + "f" * 32)[0], 404)
         self.assertEqual(http(self.app, "/api/output-files/C:%5Cprivate.xlsx")[0], 404)
 
+    def test_output_listing_exposes_publication_time_for_latest_source_selection(self):
+        _path, record = self.publish(
+            asset="source:sales_pack", stage="sources", filename="sales_1031.xlsx"
+        )
+        files = self.store.outputs("monthly_sales", "2026-12")
+        self.assertEqual(files[0]["published_at"], record["published_at"])
+
     def test_latest_publication_wins_and_history_can_filter_by_run(self):
         old, _ = self.publish(root="z-old", launch="a" * 32, content=b"old")
         new, _ = self.publish(root="a-new", launch="b" * 32, content=b"new")
@@ -167,6 +174,74 @@ class OutputArtifactsTest(unittest.TestCase):
         self.assertEqual(
             self.store.source(
                 "monthly_sales", "2026-12", "local", "sales_pack", "Incoming Sales.xlsx"
+            ),
+            path,
+        )
+
+    def test_reconcile_uses_selected_month_for_original_mode_date_filename(self):
+        policy = OutputPolicy(self.root / "new")
+        path = policy.file_path(
+            "monthly_sales", "2026-10", "sources", "sales_1031.xlsx"
+        )
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"fetched")
+        self.store.reconcile(
+            {
+                "id": "a" * 32,
+                "output_policy": policy.as_dict(),
+                "report_id": "monthly_sales",
+                "report_location": "local",
+                "month": "2026-10",
+                "created_at": "2027-01-01T00:00:00+00:00",
+                "nodes": {"source:sales_pack": "SUCCESS"},
+                "configuration": {
+                    "sources": {
+                        "sales_pack": {
+                            "path": "incoming/sales_{{ reporting_period.calendar_end:MMDD }}.xlsx",
+                            "filename_mode": "original",
+                        }
+                    },
+                    "steps": {},
+                },
+            }
+        )
+        self.assertEqual(
+            self.store.source(
+                "monthly_sales", "2026-10", "local", "sales_pack", "sales_1031.xlsx"
+            ),
+            path,
+        )
+
+    def test_reconcile_keeps_scoped_directory_when_resolving_date_filename(self):
+        policy = OutputPolicy(self.root / "new")
+        path = policy.file_path(
+            "monthly_sales", "2026-10", "sources", "sales_1031.xlsx"
+        )
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"fetched")
+        self.store.reconcile(
+            {
+                "id": "b" * 32,
+                "output_policy": policy.as_dict(),
+                "report_id": "monthly_sales",
+                "report_location": "local",
+                "month": "2026-10",
+                "created_at": "2027-01-01T00:00:00+00:00",
+                "nodes": {"source:sales_pack": "SUCCESS"},
+                "configuration": {
+                    "sources": {
+                        "sales_pack": {
+                            "path": "{{ folder }}/sales_{{ reporting_period.calendar_end:MMDD }}.xlsx",
+                            "filename_mode": "original",
+                        }
+                    },
+                    "steps": {},
+                },
+            }
+        )
+        self.assertEqual(
+            self.store.source(
+                "monthly_sales", "2026-10", "local", "sales_pack", "sales_1031.xlsx"
             ),
             path,
         )

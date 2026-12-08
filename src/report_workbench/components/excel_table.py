@@ -20,9 +20,11 @@ from report_workbench.inspection_exports import export_table
 from report_workbench.period_headers import (
     resolve_header_reference_template,
     resolve_header_templates,
+    resolve_path_template,
     resolve_period_header,
+    resolve_period_path,
 )
-from report_workbench.report_sources import copy_source
+from report_workbench.report_sources import ReportSource, copy_source
 from report_workbench.report_workspace import (
     PROJECT_ROOT,
     ReportWorkspace,
@@ -59,7 +61,14 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
     type: Literal["excel_table"] = "excel_table"
     depends_on: list[str] = Field(default_factory=list)
     source: Annotated[str, Field(min_length=1)] | None = None
-    source_path: Annotated[str, Field(min_length=1)] | None = None
+    source_path: Annotated[
+        Annotated[str, Field(min_length=1)] | None,
+        dg.Resolver(
+            resolve_path_template,
+            model_field_type=str | None,
+            inject_before_resolve=False,
+        ),
+    ] = None
     sheet: str
     table_name: Annotated[str, Field(min_length=1)] | None = None
     columns: Annotated[
@@ -147,6 +156,7 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
         asset_name: str,
         base_path: Path = PROJECT_ROOT,
         source_filename: str | None = None,
+        source_definition: ReportSource | None = None,
         dbt_models: dict[str, tuple[str, str, str | None]] | None = None,
     ) -> dict[str, str | int]:
         """Stage and extract a workbook, replacing only this asset's destination.
@@ -156,6 +166,7 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
             asset_name: Step name supplied by the containing report.
             base_path: Report configuration folder for resolving relative input paths.
             source_filename: Published name of a referenced named source workbook.
+            source_definition: Named source settings for a period-dependent filename.
             dbt_models: SQL models whose existing output must not be replaced.
 
         Returns:
@@ -166,14 +177,22 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
         identifier(asset_name)
         destination = table_identifier(self.target_table)
         if self.source is not None:
-            source = staged = workspace.fetched_source_path(
-                self.source, source_filename
+            filename = (
+                source_definition.filename_for(
+                    self.source, workspace.partition_start.date()
+                )
+                if source_definition is not None
+                else source_filename
             )
+            source = staged = workspace.fetched_source_path(self.source, filename)
             if not staged.is_file():
                 raise FileNotFoundError(f"Fetch source {self.source!r} first: {staged}")
         else:
             assert self.source_path is not None  # Enforced by validate_source.
-            source = project_path(self.source_path, base_path)
+            source = project_path(
+                resolve_period_path(self.source_path, workspace.partition_start.date()),
+                base_path,
+            )
             if source == (workspace.inputs_dir / f"{asset_name}.xlsx").resolve():
                 raise ValueError(
                     "The original source and inspection output must be different"

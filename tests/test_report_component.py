@@ -46,6 +46,33 @@ def load_report(directory, **attributes):
 
 
 class ReportComponentTest(unittest.TestCase):
+    def test_workbook_path_dates_survive_definition_loading_with_scoped_templates(self):
+        from report_workbench.components.report import ReportComponent
+
+        token = "{{ reporting_period.calendar_end:MMDD }}"
+        resolved = ReportComponent.resolve_from_yaml(
+            yaml.safe_dump(
+                {
+                    "report_id": "sales",
+                    "sources": {
+                        "pack": {"path": "{{ folder }}/" + token + "/sales.xlsx"}
+                    },
+                    "steps": {
+                        "raw": source_step(
+                            source_path="{{ folder }}/sales_" + token + ".xlsx"
+                        )
+                    },
+                }
+            ),
+            scope={"folder": "incoming"},
+        )
+        self.assertEqual(
+            resolved.sources["pack"].path, "incoming/" + token + "/sales.xlsx"
+        )
+        self.assertEqual(
+            resolved.steps["raw"].source_path, "incoming/sales_" + token + ".xlsx"
+        )
+
     def test_legacy_component_path_loads_renamed_component(self):
         from my_project.components.report import ReportComponent as LegacyComponent
         from report_workbench.components.report import ReportComponent

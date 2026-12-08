@@ -95,6 +95,38 @@ class OutputSettingsTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Windows|filename"):
             self.app.configure_reports({"output_root": str(self.root / "exports")})
 
+    def test_output_preferences_resolve_source_directory_dates_before_overlap_check(
+        self,
+    ):
+        exports = self.root / "exports"
+        config = self.app.report("monthly_sales")["configuration"]
+        config["sources"]["sales_pack"]["path"] = str(
+            exports
+            / "monthly_sales"
+            / "2026-{{ reporting_period.calendar_end:MM }}"
+            / "sources"
+            / "Original.xlsx"
+        )
+        write_configuration(self.app.root / "reports/monthly_sales", config)
+
+        with self.assertRaisesRegex(ValueError, "overlap|original"):
+            self.app.configure_reports(
+                {
+                    "output_root": str(exports),
+                    "output_template": "{report}/{period}/{stage}",
+                }
+            )
+
+    def test_output_preferences_preserve_scoped_source_path_while_resolving_dates(self):
+        config = self.app.report("monthly_sales")["configuration"]
+        config["sources"]["sales_pack"]["path"] = (
+            "{{ source }}/{{ reporting_period.calendar_end:MMDDYYYY }}/Original.xlsx"
+        )
+        config["sources"]["sales_pack"]["filename_mode"] = "original"
+        write_configuration(self.app.root / "reports/monthly_sales", config)
+
+        self.app.configure_reports({"output_root": str(self.root / "exports")})
+
     def test_output_folder_cannot_overlap_report_definitions(self):
         before = self.app.library.describe()
         with self.assertRaisesRegex(ValueError, "protected|overlap"):

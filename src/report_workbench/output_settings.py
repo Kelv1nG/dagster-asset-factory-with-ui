@@ -2,11 +2,13 @@
 
 import json
 import os
+from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from report_workbench.output_layout import STAGES, OutputPolicy
 from report_workbench.output_ownership import check_directory
+from report_workbench.period_headers import resolve_raw_period_path
 from report_workbench.report_sources import ReportSource
 
 if TYPE_CHECKING:
@@ -35,19 +37,21 @@ def validate_policy(
             "Output folder overlaps a protected report or runtime directory"
         )
     reports = []
-    originals = []
+    originals: list[tuple[Path, str, bool]] = []
     for location, root in roots:
         for definition in sorted(root.glob("*/defs.yaml")):
             config = read_configuration(definition.parent)
             reports.append((definition.parent.name, location, config))
             originals.extend(
-                reference_path(definition.parent, source["path"])
+                (definition.parent, source["path"], True)
                 for source in config.get("sources", {}).values()
             )
             for step in config["steps"].values():
                 for key in ("source_path", "template_path"):
                     if step.get(key):
-                        originals.append(reference_path(definition.parent, step[key]))
+                        originals.append(
+                            (definition.parent, step[key], key == "source_path")
+                        )
     destinations = {}
     registered = ArtifactStore(library.workspace).entries()
     known_paths = {Path(item["path"]) for item in registered}
@@ -57,6 +61,14 @@ def validate_policy(
         if data.get("month") and data["month"] not in periods:
             periods = (*periods, data["month"])
     for period in periods:
+        reporting_period = date.fromisoformat(period + "-01")
+        resolved_originals = [
+            reference_path(
+                folder,
+                resolve_raw_period_path(value, reporting_period) if workbook else value,
+            )
+            for folder, value, workbook in originals
+        ]
         for report, location, config in reports:
             for stage in STAGES:
                 path = policy.directory(report, period, stage, location)
@@ -67,7 +79,7 @@ def validate_policy(
                     raise ValueError(
                         "Output layout overlaps a protected report or runtime directory"
                     )
-                if any(item.is_relative_to(path) for item in originals):
+                if any(item.is_relative_to(path) for item in resolved_originals):
                     raise ValueError(
                         "Output layout overlaps an original source workbook or template"
                     )
@@ -99,7 +111,17 @@ def validate_policy(
                         )
                 destinations[key] = identity
             filenames = [
-                ("sources", ReportSource(**source).filename_for(name))
+                (
+                    "sources",
+                    ReportSource(
+                        **{
+                            **source,
+                            "path": resolve_raw_period_path(
+                                source["path"], reporting_period
+                            ),
+                        }
+                    ).filename_for(name),
+                )
                 for name, source in config.get("sources", {}).items()
             ]
             for name, step in config["steps"].items():

@@ -1,6 +1,7 @@
 """Fetch complete source workbooks before table extraction begins."""
 
 import shutil
+from datetime import date
 from pathlib import Path
 from typing import Annotated, Literal, Self
 
@@ -9,6 +10,7 @@ from pydantic import Field, model_validator
 
 from report_workbench.inspection_exports import atomic_output
 from report_workbench.output_layout import validate_workbook_filename
+from report_workbench.period_headers import resolve_path_template, resolve_period_path
 from report_workbench.report_workspace import (
     PROJECT_ROOT,
     ReportWorkspace,
@@ -45,7 +47,9 @@ class ReportSource(dg.Model, dg.Resolvable):
         output_filename: Replacement basename when filename_mode is custom.
     """
 
-    path: str = Field(min_length=1)
+    path: Annotated[
+        str, dg.Resolver(resolve_path_template, inject_before_resolve=False)
+    ] = Field(min_length=1)
     filename_mode: Literal["original", "custom"] | None = None
     output_filename: Annotated[str, Field(min_length=1)] | None = None
 
@@ -61,10 +65,17 @@ class ReportSource(dg.Model, dg.Resolvable):
             self.filename_for("source")
         return self
 
-    def filename_for(self, source_name: str) -> str:
+    def filename_for(
+        self, source_name: str, reporting_period: date | None = None
+    ) -> str:
         """Resolve the published name without changing the source asset identity."""
         if self.filename_mode == "original":
-            filename = Path(self.path).name
+            path = (
+                resolve_period_path(self.path, reporting_period)
+                if reporting_period is not None
+                else self.path
+            )
+            filename = Path(path).name
         elif self.filename_mode == "custom":
             assert self.output_filename is not None
             filename = self.output_filename
@@ -89,8 +100,13 @@ class ReportSource(dg.Model, dg.Resolvable):
             Original and snapshot paths plus the copied file size for inspection.
         """
         workspace.create()
-        original = project_path(self.path, base_path)
-        snapshot = workspace.source_path(source_name, self.filename_for(source_name))
+        reporting_period = workspace.partition_start.date()
+        original = project_path(
+            resolve_period_path(self.path, reporting_period), base_path
+        )
+        snapshot = workspace.source_path(
+            source_name, self.filename_for(source_name, reporting_period)
+        )
         copy_source(original, snapshot)
         return {
             "original_path": str(original),

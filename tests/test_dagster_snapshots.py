@@ -120,6 +120,37 @@ class DagsterSnapshotsTest(unittest.TestCase):
             )
         self.assertEqual(len(prepared.asset_keys), 6)
 
+    def test_snapshot_keeps_workbook_date_expressions_until_the_run_month(self):
+        report = self.workspace.report("monthly_sales")
+        config = report["configuration"]
+        named = "incoming/{{ reporting_period.calendar_end:MMDD }}/source.xlsx"
+        direct = (
+            "incoming/direct_{{ (reporting_period - 1M).business_end:MMDDYYYY }}.xlsx"
+        )
+        config["sources"]["sales_pack"]["path"] = named
+        config["steps"]["raw"].pop("source", None)
+        config["steps"]["raw"]["source_path"] = direct
+        self.workspace.save("monthly_sales", report)
+
+        prepared = self.prepare()
+        snapshot = yaml.safe_load(
+            (prepared.snapshot_path / "defs.yaml").read_text(encoding="utf-8")
+        )["attributes"]
+        original_folder = self.workspace.root / "reports/monthly_sales"
+        self.assertEqual(
+            snapshot["sources"]["sales_pack"]["path"],
+            str(original_folder / named),
+        )
+        self.assertEqual(
+            snapshot["steps"]["raw"]["source_path"],
+            str(original_folder / direct),
+        )
+        self.catalog.activate(prepared)
+        with patch.dict(os.environ):
+            dg.Definitions.validate_loadable(
+                load_definitions(self.workspace.root / "execution/active.json")
+            )
+
     def test_same_report_id_in_shared_location_has_a_distinct_snapshot_and_scope(self):
         shared = self.workspace.root.parent / "shared"
         shared.mkdir()

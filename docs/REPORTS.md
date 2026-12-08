@@ -90,8 +90,13 @@ the local working database and dbt files independently of published report stora
 
 For Python utilities that derive a source's business date from a report date,
 see [Report dates and business days](DATES.md). The calendar defaults to weekdays
-and accepts supplied holidays. Path substitutions are not part of this contract
-yet.
+and accepts supplied holidays. Original workbook paths may use the same restricted
+reporting-period date expressions as Excel column headers. For example,
+`\\server\share\{{ reporting_period.calendar_end:MMDD }}\sales.xlsx` selects a
+month-specific folder, and `sales_{{ reporting_period.business_end:MMDDYYYY }}.xlsx`
+selects a month-specific filename. Both named `sources.<name>.path` and direct
+`source_path` resolve using the selected run month. The grammar is documented in
+[Excel ingestion](INGESTION.md); bare `{{ reporting_period:MMDD }}` is invalid.
 
 `sources` maps a source name to its original workbook `path`. An `excel_table` step
 uses `source: <name>` to read its fetched copy; its source asset dependency is added

@@ -10,6 +10,7 @@ from report_workbench.business_calendar import BusinessCalendar
 
 _PLACEHOLDER = re.compile(r"\{\{(.*?)\}\}", re.DOTALL)
 _RUNTIME_PLACEHOLDER = re.compile(r"\{\{\s*\(?\s*reporting_period\b.*?\}\}", re.DOTALL)
+_PERIOD_START = re.compile(r"\{\{\s*\(?\s*reporting_period\b", re.DOTALL)
 _EXPRESSION = re.compile(
     r"(?:reporting_period|\(\s*reporting_period\s*"
     r"(?P<sign>[+-])\s*(?P<months>[0-9]+)M\s*\))"
@@ -27,6 +28,13 @@ def resolve_header_reference_template(
     if value is None:
         return None
     return _resolve_header_text(context, value)
+
+
+def resolve_path_template(
+    context: dg.ResolutionContext, value: str | None
+) -> str | None:
+    """Preserve reporting-period expressions until a workbook month is selected."""
+    return resolve_header_reference_template(context, value)
 
 
 def _resolve_header_text(context: dg.ResolutionContext, value: str) -> str:
@@ -64,10 +72,46 @@ def resolve_period_header(
     The grammar only permits reporting_period, an optional signed month offset,
     an end-date rule, and date-format tokens. It never evaluates expression code.
     """
+    return _resolve_period_text(header, reporting_period, calendar, "header")
+
+
+def resolve_period_path(
+    path: str,
+    reporting_period: date,
+    calendar: BusinessCalendar | None = None,
+) -> str:
+    """Apply the same restricted date language to an original workbook path."""
+    return _resolve_period_text(path, reporting_period, calendar, "workbook path")
+
+
+def resolve_raw_period_path(path: str, reporting_period: date) -> str:
+    """Resolve path dates in stored YAML before Dagster resolves scoped values."""
+
+    def resolve(match: re.Match[str]) -> str:
+        token = match[0]
+        return (
+            resolve_period_path(token, reporting_period)
+            if _PERIOD_START.match(token)
+            else token
+        )
+
+    resolved = _PLACEHOLDER.sub(resolve, path)
+    malformed_period = _PERIOD_START.search(resolved)
+    if malformed_period:
+        resolve_period_path(resolved[malformed_period.start() :], reporting_period)
+    return resolved
+
+
+def _resolve_period_text(
+    value: str,
+    reporting_period: date,
+    calendar: BusinessCalendar | None,
+    label: str,
+) -> str:
     calendar = calendar if calendar is not None else BusinessCalendar()
 
     def fail(reason: str) -> ValueError:
-        return ValueError(f"Invalid header {header!r}: {reason}")
+        return ValueError(f"Invalid {label} {value!r}: {reason}")
 
     def literal(text: str) -> str:
         if "{{" in text or "}}" in text:
@@ -76,8 +120,8 @@ def resolve_period_header(
 
     parts: list[str] = []
     position = 0
-    for placeholder in _PLACEHOLDER.finditer(header):
-        parts.append(literal(header[position : placeholder.start()]))
+    for placeholder in _PLACEHOLDER.finditer(value):
+        parts.append(literal(value[position : placeholder.start()]))
         expression = _EXPRESSION.fullmatch(placeholder[1].strip())
         if expression is None:
             raise fail(f"unsupported placeholder {placeholder[0]!r}")
@@ -108,5 +152,5 @@ def resolve_period_header(
         }
         parts.append(_TOKEN.sub(lambda match, tokens=tokens: tokens[match[0]], pattern))
         position = placeholder.end()
-    parts.append(literal(header[position:]))
+    parts.append(literal(value[position:]))
     return "".join(parts)

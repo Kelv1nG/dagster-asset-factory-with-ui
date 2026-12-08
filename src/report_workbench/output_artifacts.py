@@ -3,7 +3,7 @@
 import json
 import re
 import time
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from urllib.parse import quote
 from uuid import uuid4
@@ -16,6 +16,7 @@ from report_workbench.output_layout import (
     validate_workbook_filename,
 )
 from report_workbench.output_ownership import MARKER, check_directory, claim_directory
+from report_workbench.period_headers import resolve_raw_period_path
 from report_workbench.report_library import atomic_text
 
 
@@ -196,7 +197,15 @@ class ArtifactStore:
                 {
                     **{
                         key: entry[key]
-                        for key in ("id", "name", "stage", "path", "asset_id", "run_id")
+                        for key in (
+                            "id",
+                            "name",
+                            "stage",
+                            "path",
+                            "asset_id",
+                            "run_id",
+                            "published_at",
+                        )
                     },
                     "url": "/api/output-files/" + entry["id"],
                     "size": size,
@@ -306,9 +315,15 @@ class ArtifactStore:
                     from report_workbench.report_sources import ReportSource
 
                     try:
-                        filename = ReportSource(**source_config).filename_for(
-                            source_name
-                        )
+                        period = date.fromisoformat(entry["month"] + "-01")
+                        filename = ReportSource(
+                            **{
+                                **source_config,
+                                "path": resolve_raw_period_path(
+                                    source_config.get("path", ""), period
+                                ),
+                            }
+                        ).filename_for(source_name)
                     except (TypeError, ValueError):
                         continue
                 outputs.append(("sources", filename))

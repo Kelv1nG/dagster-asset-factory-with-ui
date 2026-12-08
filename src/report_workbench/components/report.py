@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field, create_model
 from report_workbench.components.dbt_table import DbtTableStep
 from report_workbench.components.excel_report import ExcelReportStep
 from report_workbench.components.excel_table import ExcelTableStep
+from report_workbench.period_headers import resolve_period_path
 from report_workbench.report_sources import ReportSource
 from report_workbench.report_workspace import (
     ReportWorkspace,
@@ -116,18 +117,25 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
             workspace: Paths for the selected month, including published storage.
             base_path: Report configuration folder for original workbook paths.
         """
+        reporting_period = workspace.partition_start.date()
         originals = [
-            project_path(source.path, base_path) for source in self.sources.values()
+            project_path(resolve_period_path(source.path, reporting_period), base_path)
+            for source in self.sources.values()
         ]
         outputs = [
-            workspace.source_path(name, source.filename_for(name))
+            workspace.source_path(name, source.filename_for(name, reporting_period))
             for name, source in self.sources.items()
         ]
         for name, step in self.steps.items():
             if isinstance(step, ExcelTableStep):
                 outputs.append(workspace.inputs_dir / f"{name}.xlsx")
                 if step.source_path is not None:
-                    originals.append(project_path(step.source_path, base_path))
+                    originals.append(
+                        project_path(
+                            resolve_period_path(step.source_path, reporting_period),
+                            base_path,
+                        )
+                    )
                     outputs.append(workspace.source_path(f"{name}_source"))
             elif isinstance(step, DbtTableStep):
                 outputs.append(workspace.processed_dir / f"{name}.xlsx")
@@ -185,6 +193,9 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
             if isinstance(step, ExcelTableStep) and step.source_path is not None:
                 direct_filename = f"{name}_source.xlsx"
                 for source_name, source in self.sources.items():
+                    if source.filename_mode == "original" and "{{" in source.path:
+                        # A date-named copy is checked for this month at execution.
+                        continue
                     if (
                         source.filename_for(source_name).casefold()
                         == direct_filename.casefold()
@@ -244,9 +255,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 dependencies.append(
                     dg.AssetKey([self.report_id, "sources", step.source])
                 )
-                run_kwargs["source_filename"] = self.sources[step.source].filename_for(
-                    step.source
-                )
+                run_kwargs["source_definition"] = self.sources[step.source]
             if isinstance(step, ExcelTableStep):
                 run_kwargs["dbt_models"] = {
                     other_name: (

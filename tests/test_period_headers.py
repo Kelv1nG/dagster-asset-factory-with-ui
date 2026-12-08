@@ -3,11 +3,29 @@
 import unittest
 from datetime import date
 
+from report_workbench import period_headers
 from report_workbench.business_calendar import BusinessCalendar
 from report_workbench.period_headers import resolve_period_header
 
 
 class PeriodHeaderTest(unittest.TestCase):
+    def test_workbook_path_uses_the_same_month_rules_as_headers(self):
+        self.assertEqual(
+            period_headers.resolve_period_path(
+                r"\\server\share\{{ reporting_period.calendar_end:MMDD }}"
+                r"\sales_{{ (reporting_period - 1M).business_end:MMDDYYYY }}.xlsx",
+                date(2026, 10, 1),
+            ),
+            r"\\server\share\1031\sales_09302026.xlsx",
+        )
+
+    def test_workbook_path_errors_name_the_path_and_reject_bare_period(self):
+        path = "incoming/{{ reporting_period:MMDD }}/sales.xlsx"
+        with self.assertRaises(ValueError) as caught:
+            period_headers.resolve_period_path(path, date(2026, 10, 1))
+        self.assertIn("workbook path", str(caught.exception))
+        self.assertIn(path, str(caught.exception))
+
     def test_literal_headers_are_unchanged(self):
         for header in ("Amount", "HEADER {notes}", "=Sales", "", "123"):
             self.assertEqual(resolve_period_header(header, date(2026, 10, 1)), header)

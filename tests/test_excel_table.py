@@ -1,3 +1,4 @@
+import shutil
 import tempfile
 import unittest
 from datetime import date
@@ -13,6 +14,24 @@ from tests.report_helpers import COLUMN_TYPES, SOURCE, raw_component, workspace
 
 
 class ExcelTableTest(unittest.TestCase):
+    def test_direct_source_path_resolves_previous_month_date_before_copy(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            original = root / "Sales_09302026.xlsx"
+            shutil.copyfile(SOURCE, original)
+            target = workspace(root / "runtime")
+            step = ExcelTableStep(
+                source_path="Sales_{{ (reporting_period - 1M).calendar_end:MMDDYYYY }}.xlsx",
+                sheet="Sales",
+                columns=list(COLUMN_TYPES),
+                target_table="inputs.sales",
+            )
+            metadata = step.run(target, "raw", base_path=root)
+            self.assertEqual(
+                Path(metadata["source_path"]).read_bytes(), original.read_bytes()
+            )
+            self.assertEqual(metadata["row_count"], 10)
+
     def test_inclusive_marker_in_numeric_column_preserves_previous_outputs(self):
         with tempfile.TemporaryDirectory() as root:
             target = workspace(root)

@@ -23,6 +23,130 @@ def asset_definitions(loaded):
 
 
 class ReportSourceTest(unittest.TestCase):
+    def test_named_source_path_selects_the_workbook_for_each_report_month(self):
+        from report_workbench.report_sources import ReportSource
+
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            incoming = root / "incoming"
+            originals = {}
+            for month, folder in ((10, "1031"), (11, "1130")):
+                path = incoming / folder / "Orders.xlsx"
+                path.parent.mkdir(parents=True)
+                shutil.copyfile(SOURCE, path)
+                if month == 11:
+                    workbook = load_workbook(path)
+                    workbook["Sales"]["G6"] = 999
+                    workbook.save(path)
+                    workbook.close()
+                originals[month] = path
+            source = ReportSource(
+                path=str(
+                    incoming
+                    / "{{ reporting_period.calendar_end:MMDD }}"
+                    / "Orders.xlsx"
+                )
+            )
+            for month in (10, 11):
+                with self.subTest(month=month):
+                    target = workspace(
+                        root / "runtime", month=month, report_name="sales"
+                    )
+                    metadata = source.fetch(target, "pack", base_path=root)
+                    self.assertTrue(
+                        Path(metadata["original_path"]).samefile(originals[month])
+                    )
+                    self.assertEqual(
+                        target.source_path("pack").read_bytes(),
+                        originals[month].read_bytes(),
+                    )
+
+    def test_original_filename_date_is_shared_by_fetch_and_downstream_import(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            incoming = root / "incoming"
+            incoming.mkdir()
+            original = incoming / "Orders_1031.xlsx"
+            shutil.copyfile(SOURCE, original)
+            storage = root / "published"
+            loaded = load_report(
+                root / "configuration",
+                report_id="sales",
+                storage_path=str(storage),
+                sources={
+                    "pack": {
+                        "path": str(
+                            incoming
+                            / "Orders_{{ reporting_period.calendar_end:MMDD }}.xlsx"
+                        ),
+                        "filename_mode": "original",
+                    }
+                },
+                steps={"raw": source_step(source_path=None, source="pack")},
+            )
+            with patch.dict(
+                os.environ, {"REPORT_WORKSPACE_ROOT": str(root / "runtime")}
+            ):
+                result = dg.materialize(
+                    asset_definitions(loaded),
+                    partition_key="2026-10-01",
+                    raise_on_error=False,
+                )
+            self.assertTrue(result.success)
+            self.assertEqual(
+                (storage / "sources/2026-10/Orders_1031.xlsx").read_bytes(),
+                original.read_bytes(),
+            )
+            self.assertTrue((storage / "inputs/2026-10/raw.xlsx").is_file())
+
+    def test_resolved_original_cannot_overlap_another_generated_workbook(self):
+        from datetime import UTC, datetime
+
+        from report_workbench.components.excel_table import ExcelTableStep
+        from report_workbench.components.report import ReportComponent
+        from report_workbench.report_sources import ReportSource
+        from report_workbench.report_workspace import ReportWorkspace
+
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            storage = root / "published"
+            original = storage / "inputs/2026-10/raw.xlsx"
+            original.parent.mkdir(parents=True)
+            shutil.copyfile(SOURCE, original)
+            component = ReportComponent(
+                report_id="sales",
+                storage_path=str(storage),
+                sources={
+                    "pack": ReportSource(
+                        path=str(
+                            storage
+                            / "inputs"
+                            / "{{ reporting_period.calendar_end:YYYY-MM }}"
+                            / "raw.xlsx"
+                        )
+                    )
+                },
+                steps={
+                    "raw": ExcelTableStep(
+                        source="pack",
+                        sheet="Sales",
+                        columns=["transaction_id"],
+                        target_table="inputs.sales",
+                    )
+                },
+            )
+            target = ReportWorkspace(
+                root / "runtime",
+                "sales",
+                datetime(2026, 10, 1, tzinfo=UTC),
+                datetime(2026, 11, 1, tzinfo=UTC),
+                storage_path=storage,
+            )
+            with self.assertRaisesRegex(
+                ValueError, "Original workbook conflicts with a generated path"
+            ):
+                component._validate_paths(target, root)
+
     def test_source_filename_settings_reject_invalid_output_names(self):
         from report_workbench.report_sources import ReportSource
 
