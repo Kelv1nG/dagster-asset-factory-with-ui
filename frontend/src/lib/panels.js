@@ -3,6 +3,7 @@ const STORAGE_KEY = 'workbench-panels';
 export const DEFAULT_PANELS = {
   settingsWidth: 310,
   activityHeight: 260,
+  canvasHeight: 520,
 };
 
 export function clampSize(value, min, max) {
@@ -17,6 +18,8 @@ export function loadPanels(storage) {
         ? clampSize(saved.settingsWidth, 240, 600) : DEFAULT_PANELS.settingsWidth,
       activityHeight: Number.isFinite(saved?.activityHeight)
         ? clampSize(saved.activityHeight, 160, 1000) : DEFAULT_PANELS.activityHeight,
+      canvasHeight: Number.isFinite(saved?.canvasHeight)
+        ? Math.round(Math.max(180, saved.canvasHeight)) : DEFAULT_PANELS.canvasHeight,
     };
   } catch {
     return { ...DEFAULT_PANELS };

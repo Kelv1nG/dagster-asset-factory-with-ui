@@ -5,8 +5,11 @@
 
   let { config, layout, selected, statuses, busy, onselect, onmove, onconnect, ondisconnect, onadd, onarrange } = $props();
   let drag = $state(null);
+  let canvasScroll = $state(null);
+  let addButton = $state(null);
   let connection = $state(null);
   let menuOpen = $state(false);
+  let menuPosition = $state({ top: 'auto', bottom: 'auto', right: '8px', maxHeight: '180px' });
 
   const nodes = $derived(nodesFor(config));
   const edges = $derived(edgesFor(config));
@@ -31,15 +34,20 @@
       id: node.id,
       x: event.clientX,
       y: event.clientY,
+      scrollX: window.scrollX,
       scrollY: window.scrollY,
+      canvasScrollLeft: canvasScroll?.scrollLeft ?? 0,
+      canvasScrollTop: canvasScroll?.scrollTop ?? 0,
       original: positions[node.id],
     };
   }
 
   function move(event) {
     if (!drag || busy) return;
-    const dx = event.clientX - drag.x;
-    const dy = event.clientY - drag.y + window.scrollY - drag.scrollY;
+    const dx = event.clientX - drag.x + window.scrollX - drag.scrollX
+      + (canvasScroll?.scrollLeft ?? 0) - drag.canvasScrollLeft;
+    const dy = event.clientY - drag.y + window.scrollY - drag.scrollY
+      + (canvasScroll?.scrollTop ?? 0) - drag.canvasScrollTop;
     if (Math.abs(dx) + Math.abs(dy) < 4) return;
     onmove(drag.id, {
       x: Math.max(15, drag.original.x + dx),
@@ -76,6 +84,22 @@
     }
   }
 
+  function toggleMenu() {
+    if (menuOpen) { menuOpen = false; return; }
+    const rect = addButton.getBoundingClientRect();
+    const belowTop = rect.bottom + 4;
+    const below = window.innerHeight - belowTop - 4;
+    const above = rect.top - 8;
+    const placeAbove = below < 180 && above > below;
+    menuPosition = {
+      top: placeAbove ? 'auto' : `${belowTop}px`,
+      bottom: placeAbove ? `${window.innerHeight - rect.top + 4}px` : 'auto',
+      right: `${Math.max(8, window.innerWidth - rect.right)}px`,
+      maxHeight: `${Math.max(0, placeAbove ? above : below)}px`,
+    };
+    menuOpen = true;
+  }
+
   function subtitle(node) {
     const settings = node.settings;
     return settings.target_table || settings.dbt_model || settings.output_filename || settings.path || TYPES[node.type].label;
@@ -89,6 +113,8 @@
   onblur={() => { drag = null; }}
   onkeydown={keydown}
   onclick={(event) => { if (!event.target.closest('.add-menu')) menuOpen = false; }}
+  onresize={() => { menuOpen = false; }}
+  onscroll={() => { menuOpen = false; }}
 />
 
 <section class="canvas-panel" aria-label="Workflow canvas">
@@ -97,11 +123,11 @@
     <div class="canvas-actions">
       <button class="icon-button" disabled={busy} onclick={onarrange} title="Arrange nodes" aria-label="Arrange nodes"><Icon name="layout" size={16} /></button>
       <div class="add-menu">
-        <button id="add-step" class="button small secondary" disabled={busy} aria-expanded={menuOpen} onclick={() => { menuOpen = !menuOpen; }}>
+        <button id="add-step" class="button small secondary" disabled={busy} aria-expanded={menuOpen} bind:this={addButton} onclick={toggleMenu}>
           <Icon name="plus" size={16} />Add node
         </button>
         {#if menuOpen}
-          <div class="dropdown">
+          <div class="dropdown" style:top={menuPosition.top} style:bottom={menuPosition.bottom} style:right={menuPosition.right} style:max-height={menuPosition.maxHeight}>
             {#each Object.entries(TYPES) as [type, details]}
               <button data-add={type} onclick={() => { menuOpen = false; onadd(type); }}>{details.label}</button>
             {/each}
@@ -115,7 +141,7 @@
     <p class="connection-hint" role="status">Connect {connection} to an input port. Press Escape to cancel.</p>
   {/if}
 
-  <div class="canvas-scroll">
+  <div class="canvas-scroll" bind:this={canvasScroll}>
     <div class="canvas" style:width={`${width}px`} style:height={`${height}px`}>
       <svg class="edges" width={width} height={height} aria-label="Dependency connections">
         <defs>
@@ -244,11 +270,10 @@
   }
 
   .dropdown {
-    position: absolute;
-    top: 44px;
-    right: 0;
+    position: fixed;
     z-index: 8;
     min-width: 180px;
+    overflow-y: auto;
     padding: 5px;
     border: 1px solid var(--border);
     border-radius: 7px;

@@ -6,16 +6,16 @@
   let { editor, settings, activity, showSettings, activityOpen } = $props();
   let container;
   let sizes = $state(loadPanels());
-  let bounds = $state({ width: 1000, height: 700 });
+  let bounds = $state({ width: 1000 });
   const stacked = $derived(bounds.width < 680);
   const maxSettings = $derived(Math.max(240, Math.min(600, bounds.width - 332)));
-  const maxActivity = $derived(Math.max(160, Math.min(1000, bounds.height - 252)));
   const settingsWidth = $derived(clampSize(sizes.settingsWidth, 240, maxSettings));
-  const activityHeight = $derived(clampSize(sizes.activityHeight, 160, maxActivity));
+  const activityHeight = $derived(clampSize(sizes.activityHeight, 160, 1000));
+  const canvasHeight = $derived(Math.max(180, Math.round(sizes.canvasHeight)));
 
   function measure() {
     const rect = container?.getBoundingClientRect();
-    if (rect?.width && rect?.height) bounds = { width: rect.width, height: rect.height };
+    if (rect?.width && rect.width !== bounds.width) bounds = { width: rect.width };
   }
 
   onMount(() => {
@@ -28,7 +28,8 @@
 
   function resize(key, value) {
     sizes[key] = value;
-    savePanels({ settingsWidth: sizes.settingsWidth, activityHeight: sizes.activityHeight });
+    savePanels({ settingsWidth: sizes.settingsWidth, activityHeight: sizes.activityHeight,
+      canvasHeight: sizes.canvasHeight });
   }
 </script>
 
@@ -38,12 +39,14 @@
   id="workbench-panels"
   class="panels"
   class:stacked
+  class:collapsed={!activityOpen}
   bind:this={container}
   style:--settings-width={`${settingsWidth}px`}
-  style:--activity-height={`${activityOpen ? activityHeight : 52}px`}
+  style:--editor-height={`${canvasHeight}px`}
+  style:--activity-height={`${activityHeight}px`}
 >
-  <div class="editor-row" class:with-settings={showSettings && !stacked}>
-    <div class="editor-pane">{@render editor()}</div>
+  <div class="editor-row" class:with-settings={showSettings && !stacked} class:stacked-settings={showSettings && stacked}>
+    <div class="editor-pane" class:workflow={showSettings}>{@render editor()}</div>
     {#if showSettings}
       {#if !stacked}
         <ResizeHandle
@@ -61,35 +64,42 @@
     {/if}
   </div>
 
+  <ResizeHandle
+    orientation="horizontal"
+    label={showSettings ? 'Resize workflow canvas' : 'Resize upper panel'}
+    value={canvasHeight}
+    min={180}
+    onresize={(value) => resize('canvasHeight', value)}
+    onreset={() => resize('canvasHeight', DEFAULT_PANELS.canvasHeight)}
+  />
+  <div class="activity-pane">{@render activity()}</div>
   {#if activityOpen}
     <ResizeHandle
       orientation="horizontal"
       label="Resize run activity"
       value={activityHeight}
       min={160}
-      max={maxActivity}
-      reverse
+      max={1000}
       onresize={(value) => resize('activityHeight', value)}
       onreset={() => resize('activityHeight', DEFAULT_PANELS.activityHeight)}
     />
-  {:else}
-    <div class="collapsed-gap"></div>
   {/if}
-  <div class="activity-pane">{@render activity()}</div>
 </div>
 
 <style>
   .panels {
     display: grid;
-    grid-template-rows: minmax(240px, auto) 12px var(--activity-height);
+    grid-template-rows: max-content 12px var(--activity-height) 12px;
     height: auto;
-    min-height: max(640px, calc(100dvh - 340px));
+    min-height: 0;
   }
 
   .editor-row {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
+    height: var(--editor-height);
     min-height: 0;
+    overflow: visible;
   }
 
   .editor-row.with-settings {
@@ -99,21 +109,34 @@
   .editor-pane, .settings-pane, .activity-pane {
     min-height: 0;
     min-width: 0;
-    overflow: auto;
+    overflow: hidden;
   }
 
   .editor-pane {
-    overflow: visible;
+    overflow: auto;
+  }
+
+  .editor-pane.workflow {
+    overflow: hidden;
+  }
+
+  .settings-pane {
+    position: sticky;
+    top: 16px;
+    align-self: start;
+    height: var(--editor-height);
+    max-height: min(650px, max(180px, calc(100dvh - 32px)));
   }
 
   .editor-pane :global(.canvas-panel) {
-    height: auto;
-    min-height: 100%;
+    height: 100%;
+    min-height: 0;
   }
 
   .settings-pane :global(.inspector) {
     height: 100%;
     max-height: none;
+    min-height: 0;
   }
 
   .editor-pane :global(.canvas-scroll) {
@@ -122,38 +145,32 @@
 
   .activity-pane :global(.activity-panel) {
     height: 100%;
+    min-height: 0;
     margin-top: 0;
   }
 
-  .collapsed-gap {
-    height: 12px;
+  .panels.collapsed {
+    grid-template-rows: max-content 12px max-content;
   }
 
-  .panels.stacked {
-    display: flex;
-    flex-direction: column;
-    gap: 0;
+  .panels.collapsed .activity-pane :global(.activity-panel) {
     height: auto;
   }
 
   .stacked .editor-row {
-    display: flex;
-    flex-direction: column;
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .stacked .editor-row.stacked-settings {
+    height: auto;
+    grid-template-rows: var(--editor-height) minmax(180px, 320px);
     gap: 12px;
   }
 
-  .stacked .editor-pane {
-    height: auto;
-    flex: none;
-  }
-
   .stacked .settings-pane {
-    height: 420px;
-    flex: none;
-  }
-
-  .stacked .activity-pane {
-    height: var(--activity-height);
-    flex: none;
+    position: static;
+    align-self: stretch;
+    height: auto;
+    max-height: none;
   }
 </style>

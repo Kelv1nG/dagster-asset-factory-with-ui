@@ -274,6 +274,7 @@
     display: flex;
     flex-direction: column;
     min-width: 0;
+    min-height: 0;
     max-height: 650px;
     border: 1px solid var(--border);
     border-radius: 9px;
@@ -283,6 +284,7 @@
 
   header {
     display: flex;
+    flex-shrink: 0;
     align-items: center;
     gap: 11px;
     padding: 18px;
@@ -311,6 +313,7 @@
     padding: 18px;
     overflow: auto;
     flex: 1;
+    min-height: 0;
   }
 
   .settings-group {

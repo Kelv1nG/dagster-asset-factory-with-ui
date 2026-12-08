@@ -4,6 +4,12 @@
   import StatusBadge from './StatusBadge.svelte';
   let { run, files, open, ontoggle, activeRun = null, canceling = false, oncancel } = $props();
   const canCancel = $derived(activeRun?.backend === 'dagster-api' && ['QUEUED', 'RUNNING', 'CANCELING'].includes(activeRun.status));
+  const tabs = [
+    { id: 'run-activity', label: 'Run Activity', panel: 'run-activity-panel' },
+    { id: 'diagnostics', label: 'Diagnostics', panel: 'diagnostics-panel' },
+  ];
+  let selectedTab = $state('run-activity');
+  const awaitingLogs = $derived(['QUEUED', 'RUNNING', 'CANCELING'].includes(run?.status));
   let logElement = $state(null);
   const lines = $derived((run?.logs || []).map(
     (log) => `${new Date(log.time * 1000).toLocaleTimeString()}  ${log.message}`,
@@ -14,28 +20,60 @@
     const text = lines;
     const element = logElement;
     const nearBottom = !element || element.scrollHeight - element.clientHeight - element.scrollTop < 40;
-    if (text && nearBottom) tick().then(() => { if (logElement) logElement.scrollTop = logElement.scrollHeight; });
+    if (selectedTab === 'run-activity' && open && text && nearBottom) {
+      tick().then(() => { if (logElement) logElement.scrollTop = logElement.scrollHeight; });
+    }
   });
+
+  function selectTab(id) {
+    selectedTab = id;
+    if (!open) ontoggle();
+  }
+
+  function onTabKeydown(event, index) {
+    let next;
+    switch (event.key) {
+      case 'ArrowLeft': next = (index + tabs.length - 1) % tabs.length; break;
+      case 'ArrowRight': next = (index + 1) % tabs.length; break;
+      case 'Home': next = 0; break;
+      case 'End': next = tabs.length - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    selectTab(tabs[next].id);
+    event.currentTarget.parentElement.querySelectorAll('[role="tab"]')[next].focus();
+  }
 </script>
 
 <section class="activity-panel">
   <div class="activity-controls">
-  <button class="activity-heading" id="toggle-activity" aria-expanded={open} onclick={ontoggle}>
-    <span><Icon name="terminal" size={16} /><strong>Run activity</strong><StatusBadge status={run?.status} ready /></span>
-    <span>{open ? 'Hide' : 'Show'}</span>
-  </button>
-  {#if canCancel}
-    <button id="cancel-run" class="button small secondary" disabled={canceling || (activeRun.status === 'CANCELING' && !activeRun.cancel_error)} onclick={() => oncancel(activeRun.id)}>
-      {canceling ? 'Canceling…' : activeRun.cancel_error ? 'Retry cancel' : activeRun.status === 'CANCELING' ? 'Canceling…' : 'Cancel run'}
+    <div class="activity-tabs" role="tablist" aria-label="Run details">
+      {#each tabs as tab, index (tab.id)}
+        <button type="button" role="tab" id={'tab-' + tab.id} aria-selected={selectedTab === tab.id}
+          aria-controls={tab.panel} tabindex={selectedTab === tab.id ? 0 : -1}
+          onclick={() => selectTab(tab.id)} onkeydown={(event) => onTabKeydown(event, index)}>
+          {tab.label}
+        </button>
+      {/each}
+    </div>
+    <StatusBadge status={run?.status} ready />
+    {#if canCancel}
+      <button id="cancel-run" class="button small secondary" disabled={canceling || (activeRun.status === 'CANCELING' && !activeRun.cancel_error)} onclick={() => oncancel(activeRun.id)}>
+        {canceling ? 'Canceling…' : activeRun.cancel_error ? 'Retry cancel' : activeRun.status === 'CANCELING' ? 'Canceling…' : 'Cancel run'}
+      </button>
+    {/if}
+    <button type="button" class="activity-toggle" id="toggle-activity" aria-expanded={open}
+      aria-controls="run-activity-panel diagnostics-panel" onclick={ontoggle}>
+      {open ? 'Hide' : 'Show'}
     </button>
-  {/if}
   </div>
   {#if canCancel && activeRun.id !== run?.id}
     <p class="file-note">Active run: {activeRun.report_id} · {activeRun.month}{activeRun.asset_id ? ` · ${activeRun.asset_id}` : ''}</p>
   {/if}
-  {#if open}
-    {#if run}
-      <div id="run-detail">
+  <div id="run-activity-panel" class="activity-content" role="tabpanel" aria-labelledby="tab-run-activity"
+    hidden={!open || selectedTab !== 'run-activity'} tabindex="0">
+    {#if open && run}
+      <div id="run-detail" class="activity-content">
         <header class="run-detail-header">
           <strong>{run.report_id}</strong>
           {#if run.asset_id}<span>Asset: {run.asset_id}</span>{/if}
@@ -44,16 +82,16 @@
           {#if run.duration !== undefined}<span>{run.duration}s</span>{/if}
         </header>
         {#if run.error}<p class="run-error">{run.error}</p>{/if}
-        {#if run.engine_warning}<p class="run-error">{run.engine_warning} Showing the last known run information.</p>{/if}
-        <pre class="run-logs" id="run-logs" bind:this={logElement}>{lines || run.console || 'Starting report engine…'}</pre>
-        {#if run.console && lines}
-          <details><summary>Process output and diagnostics</summary><pre class="run-logs">{run.console}</pre></details>
-        {/if}
+        <pre class="run-logs" id="run-logs" bind:this={logElement}>{lines || (awaitingLogs ? 'Starting report engine…' : 'No structured logs for this run.')}</pre>
         {#if files.length}
-            <p class="file-note">Published files · Reruns can replace files at the same path.</p>
+          <p class="file-note">Published files · Reruns can replace files at the same path.</p>
           <div class="download-list">
             {#each files as file (file.path)}
-                {#if file.available !== false}<a href={file.url} download title={file.path}><Icon name="download" size={14} />{file.name}</a>{:else}<span class="file-note">{file.name} · File unavailable</span>{/if}
+              {#if file.available !== false}
+                <a href={file.url} download title={file.path}><Icon name="download" size={14} />{file.name}</a>
+              {:else}
+                <span class="file-note">{file.name} · File unavailable</span>
+              {/if}
             {/each}
           </div>
         {/if}
@@ -67,13 +105,35 @@
         </div>
       </div>
     {/if}
-  {/if}
+  </div>
+  <div id="diagnostics-panel" class="activity-content" role="tabpanel" aria-labelledby="tab-diagnostics"
+    hidden={!open || selectedTab !== 'diagnostics'} tabindex="0">
+    {#if run?.engine_warning}<p class="run-error">{run.engine_warning} Showing the last known run information.</p>{/if}
+    {#if run?.console}
+      <pre class="run-logs">{run.console}</pre>
+    {:else if !run?.engine_warning}
+      <div class="activity-empty">
+        <Icon name="terminal" size={22} />
+        <div>
+          <strong>No diagnostics available</strong>
+          <p>Process output and engine warnings will appear here when available.</p>
+        </div>
+      </div>
+    {/if}
+  </div>
 </section>
 
 <style>
   .file-note { margin: 8px 16px; color: var(--muted); font-size: 12px; line-height: 1.5; }
-  .activity-controls { display: flex; flex-wrap: wrap; align-items: center; padding-right: 12px; gap: 8px; }
-  .activity-controls .activity-heading { flex: 1; min-width: 0; }
+  .activity-controls {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    padding: 6px 12px;
+    gap: 6px 10px;
+    border-bottom: 1px solid var(--border);
+  }
   .activity-controls > #cancel-run { flex-shrink: 0; }
   .activity-panel {
     display: flex;
@@ -85,30 +145,31 @@
     overflow: hidden;
   }
 
-  .activity-heading {
-    flex-shrink: 0;
+  .activity-tabs {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    width: 100%;
-    padding: 15px 18px;
+    min-width: 0;
+    gap: 4px;
+    margin-right: auto;
+  }
+
+  .activity-tabs button, .activity-toggle {
+    padding: 7px 9px;
     border: 0;
+    border-radius: 5px;
     background: none;
     color: var(--muted);
-    text-align: left;
-    font-size: 12px;
+    font-size: 13px;
   }
 
-  .activity-heading > span:first-child {
-    display: flex;
-    align-items: center;
-    gap: 10px;
+  .activity-tabs button[aria-selected="true"] {
+    color: var(--accent);
+    background: var(--accent-soft);
+    font-weight: 600;
   }
 
-  .activity-heading strong {
-    font-size: 14px;
+  .activity-tabs button:hover, .activity-toggle:hover {
     color: var(--text);
-    font-weight: 550;
+    background: var(--surface-raised);
   }
 
   .activity-empty {
@@ -118,7 +179,6 @@
     align-items: center;
     gap: 16px;
     padding: 23px;
-    border-top: 1px solid var(--border);
     color: var(--muted);
   }
 
@@ -140,7 +200,6 @@
     align-items: center;
     gap: 14px;
     padding: 14px 18px;
-    border-top: 1px solid var(--border);
     font-size: 12px;
     color: var(--muted);
   }
@@ -174,7 +233,7 @@
     flex-shrink: 0;
   }
 
-  #run-detail {
+  .activity-content {
     display: flex;
     flex-direction: column;
     flex: 1;
@@ -182,15 +241,7 @@
     overflow: auto;
   }
 
-  details { flex-shrink: 0; }
-  details .run-logs { max-height: 200px; }
-
-  summary {
-    padding: 12px 18px;
-    color: var(--muted);
-    font-size: 12px;
-    cursor: pointer;
-  }
+  .activity-content[hidden] { display: none; }
 
   .download-list {
     flex-shrink: 0;

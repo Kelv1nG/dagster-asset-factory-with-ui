@@ -1,23 +1,29 @@
 <script>
   import { clampSize } from '../lib/panels.js';
 
-  let { orientation, label, value, min, max, reverse = false, onresize, onreset } = $props();
+  let { orientation, label, value, min, max = Infinity, reverse = false, onresize, onreset } = $props();
   let drag = $state(null);
+  const accessibleMax = $derived(Number.isFinite(max) ? max : value + 1000);
 
   function position(event) {
     return orientation === 'vertical' ? event.clientX : event.clientY;
   }
 
+  function pageScroll() {
+    return orientation === 'vertical' ? window.scrollX : window.scrollY;
+  }
+
   function start(event) {
     if (event.button !== 0) return;
     event.preventDefault();
-    drag = { position: position(event), value };
+    drag = { position: position(event), scroll: pageScroll(), value };
     event.currentTarget.setPointerCapture?.(event.pointerId);
   }
 
   function move(event) {
     if (!drag) return;
-    const delta = (position(event) - drag.position) * (reverse ? -1 : 1);
+    const delta = (position(event) - drag.position + pageScroll() - drag.scroll)
+      * (reverse ? -1 : 1);
     onresize(clampSize(drag.value + delta, min, max));
   }
 
@@ -28,7 +34,7 @@
     if (event.key === decrease) next = value + (reverse ? 16 : -16);
     else if (event.key === increase) next = value + (reverse ? -16 : 16);
     else if (event.key === 'Home') next = min;
-    else if (event.key === 'End') next = max;
+    else if (event.key === 'End') next = accessibleMax;
     else if (event.key === 'Escape') { drag = null; return; }
     else return;
     event.preventDefault();
@@ -38,7 +44,7 @@
 
 <svelte:window
   onpointermove={move}
-  onpointerup={() => { drag = null; }}
+  onpointerup={(event) => { move(event); drag = null; }}
   onpointercancel={() => { drag = null; }}
   onblur={() => { drag = null; }}
 />
@@ -54,7 +60,7 @@
   aria-orientation={orientation}
   aria-valuenow={value}
   aria-valuemin={min}
-  aria-valuemax={max}
+  aria-valuemax={accessibleMax}
   aria-valuetext={`${value} pixels`}
   title="Drag to resize · arrow keys to adjust · double-click to reset"
   onpointerdown={start}

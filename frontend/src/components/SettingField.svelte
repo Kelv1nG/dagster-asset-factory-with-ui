@@ -36,8 +36,8 @@
       oninput={(event) => onchange(field.key, event.currentTarget.value)}
     />
   {/if}
-  {#if field.key === 'path'}
-    <small>A local file or a network path accessible from your computer.</small>
+  {#if field.key === 'path' || field.key === 'source_path'}
+    <small>A local file or network path accessible from your computer. Dates use the same rules as column headers: {'{{ reporting_period.calendar_end:MMDD }}'}, {'{{ reporting_period.business_end:MMDDYYYY }}'}, or {'{{ (reporting_period - 1M).calendar_end:MMDDYYYY }}'}.</small>
   {:else if field.key === 'columns'}
     <small>Use the column names from Excel. Dates can use {'{{ reporting_period.business_end:MMDDYYYY }}'} or {'{{ (reporting_period - 1M).calendar_end:MMDDYYYY }}'}.</small>
   {:else if field.key === 'column_types'}

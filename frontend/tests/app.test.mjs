@@ -67,6 +67,10 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
   }
   if (options.emptyReports) reports.clear();
   let report = reports.get('local/monthly_sales');
+  if (options.directSourcePath) {
+    report.configuration.steps.raw.source_path = options.directSourcePath;
+    delete report.configuration.steps.raw.source;
+  }
   const failInitialReport = options.failInitialReport;
   const failSharedSave = options.conflictOnSave;
   const blockUpstream = options.upstreamError;
@@ -460,6 +464,98 @@ test('a workbook can publish a chosen filename independently of its asset name',
     await app.click('#tab-assets');
     const row = app.document.querySelector('#assets-view tbody tr');
     assert.equal(row.querySelector('a')?.textContent, 'review-copy.xlsx');
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('Workbook path guidance uses the existing reporting-period date rules', async () => {
+  const app = await openApp();
+  const path = String.raw`\\server\share\{{ reporting_period.calendar_end:MMDD }}\sales.xlsx`;
+  try {
+    await app.click('[aria-label="Configure sales_pack"]');
+    const field = app.document.querySelector('[data-field="path"]');
+    assert.match(field.closest('label').textContent, /\{\{ reporting_period\.calendar_end:MMDD \}\}/);
+    assert.match(field.closest('label').textContent, /business_end/);
+    assert.match(field.closest('label').textContent, /reporting_period - 1M/);
+    await editSetting(app, 'path', path, 'input');
+    await app.click('#save');
+    assert.equal(app.report.configuration.sources.sales_pack.path, path);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('direct Excel table workbook path shows the same date guidance', async () => {
+  const app = await openApp(undefined, undefined, undefined, { directSourcePath: 'source.xlsx' });
+  try {
+    await app.click('[aria-label="Configure raw"]');
+    const field = app.document.querySelector('[data-field="source_path"]');
+    assert.ok(field);
+    assert.match(field.closest('label').textContent, /\{\{ reporting_period\.calendar_end:MMDD \}\}/);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('Assets view finds a date-named original source copy by asset identity', async () => {
+  const outputFiles = [{
+    name: 'sales_1031.xlsx', stage: 'sources', asset_id: 'source:sales_pack',
+    path: '/sandbox/output/monthly_sales/2026-10/sources/sales_1031.xlsx',
+    url: '/api/output-files/date-source', available: true,
+  }];
+  const app = await openApp(undefined, undefined, undefined, { outputFiles });
+  try {
+    await app.click('[aria-label="Configure sales_pack"]');
+    await editSetting(app, 'path', 'sales_{{ reporting_period.calendar_end:MMDD }}.xlsx', 'input');
+    await editSetting(app, 'filename_mode', 'original');
+    await app.click('#save');
+    await app.click('#tab-assets');
+    const row = app.document.querySelector('#assets-view tbody tr');
+    assert.equal(row.querySelector('a')?.textContent, 'sales_1031.xlsx');
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('Assets view shows the most recently published date-named source copy', async () => {
+  const outputFiles = [
+    {
+      name: 'sales_1029.xlsx', stage: 'sources', asset_id: 'source:sales_pack',
+      path: '/sandbox/output/monthly_sales/2026-10/sources/sales_1029.xlsx',
+      url: '/api/output-files/older-date-source', available: true, published_at: 1,
+    },
+    {
+      name: 'sales_1031.xlsx', stage: 'sources', asset_id: 'source:sales_pack',
+      path: '/sandbox/output/monthly_sales/2026-10/sources/sales_1031.xlsx',
+      url: '/api/output-files/newer-date-source', available: true, published_at: 2,
+    },
+  ];
+  const app = await openApp(undefined, undefined, undefined, { outputFiles });
+  try {
+    await app.click('[aria-label="Configure sales_pack"]');
+    await editSetting(app, 'path', 'sales_{{ reporting_period.calendar_end:MMDD }}.xlsx', 'input');
+    await editSetting(app, 'filename_mode', 'original');
+    await app.click('#save');
+    await app.click('#tab-assets');
+    const row = app.document.querySelector('#assets-view tbody tr');
+    assert.equal(row.querySelector('a')?.textContent, 'sales_1031.xlsx');
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('Assets view does not use a stale filename when only the source folder has a date', async () => {
+  const outputFiles = [{
+    name: 'old.xlsx', stage: 'sources', asset_id: 'source:sales_pack',
+    path: '/sandbox/output/monthly_sales/2026-10/sources/old.xlsx',
+    url: '/api/output-files/old-source', available: true, published_at: 1,
+  }];
+  const app = await openApp(undefined, undefined, undefined, { outputFiles });
+  try {
+    await app.click('[aria-label="Configure sales_pack"]');
+    await editSetting(app, 'path', 'incoming/{{ reporting_period.calendar_end:MMDD }}/current.xlsx', 'input');
+    await editSetting(app, 'filename_mode', 'original');
+    await app.click('#save');
+    await app.click('#tab-assets');
+    const row = app.document.querySelector('#assets-view tbody tr');
+    assert.equal(row.querySelector('a'), null);
+    assert.match(row.textContent, /No file yet/);
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });
@@ -1160,7 +1256,7 @@ test('adding/removing nodes and dragging preserve layout; run progress and histo
   } finally { app.close(); }
 });
 
-test('the canvas leaves room below nodes and its workspace can grow with the page', async () => {
+test('the canvas drawing grows for nodes while the workspace follows page height', async () => {
   const app = await openApp();
   try {
     const node = app.document.querySelector('[data-node="raw"]');
@@ -1173,7 +1269,8 @@ test('the canvas leaves room below nodes and its workspace can grow with the pag
     assert.ok(height >= parseFloat(node.style.top) + 300, 'Leave space for another node below the lowest node');
     assert.equal(Number(app.document.querySelector('.edges').getAttribute('height')), height);
     assert.equal(app.window.getComputedStyle(app.byId('workbench-panels')).height, 'auto');
-    assert.equal(app.window.getComputedStyle(app.document.querySelector('.canvas-panel')).height, 'auto');
+    assert.notEqual(app.window.getComputedStyle(app.document.querySelector('.canvas-panel')).height, 'auto');
+    assert.equal(app.window.getComputedStyle(app.document.querySelector('.canvas-scroll')).minHeight, '0px');
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });
@@ -1203,6 +1300,40 @@ test('releasing a node after page scrolling applies its final position without a
     app.window.dispatchEvent(new app.window.MouseEvent('pointerup', { clientX: 100, clientY: 100 }));
     await tick();
     assert.equal(parseFloat(node.style.top), top + 350);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('dragging a node accounts for scrolling inside the canvas during the drag', async () => {
+  const app = await openApp();
+  try {
+    const node = app.document.querySelector('[data-node="raw"]');
+    const canvasScroll = app.document.querySelector('.canvas-scroll');
+    const left = parseFloat(node.style.left);
+    const top = parseFloat(node.style.top);
+    node.querySelector('.node-select').dispatchEvent(new app.window.MouseEvent('pointerdown', { bubbles: true, clientX: 100, clientY: 100, button: 0 }));
+    canvasScroll.scrollLeft = 35;
+    canvasScroll.scrollTop = 180;
+    app.window.dispatchEvent(new app.window.MouseEvent('pointerup', { clientX: 100, clientY: 100 }));
+    await tick();
+    assert.equal(parseFloat(node.style.left), left + 35);
+    assert.equal(parseFloat(node.style.top), top + 180);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('Add node menu remains usable when the canvas is short', async () => {
+  const app = await openApp();
+  try {
+    Object.defineProperty(app.window, 'innerHeight', { value: 190, configurable: true });
+    app.byId('add-step').getBoundingClientRect = () => ({ top: 50, bottom: 84, left: 200, right: 300 });
+    await app.click('#add-step');
+    const menu = app.document.querySelector('.add-menu .dropdown');
+    assert.ok(menu);
+    assert.equal(app.window.getComputedStyle(menu).position, 'fixed');
+    assert.equal(app.window.getComputedStyle(menu).overflowY, 'auto');
+    assert.equal(menu.style.maxHeight, '98px');
+    assert.equal(menu.querySelectorAll('button').length, 4);
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });
@@ -1241,7 +1372,7 @@ test('a poll started before Run cannot replace the newly queued execution', asyn
   } finally { app.close(); }
 });
 
-test('dragging workspace dividers resizes both axes and restores the saved sizes', async () => {
+test('canvas and activity dividers resize independently and restore the saved sizes', async () => {
   const app = await openApp();
   let preferences;
   try {
@@ -1253,15 +1384,30 @@ test('dragging workspace dividers resizes both axes and restores the saved sizes
     await tick();
     assert.equal(settings.getAttribute('aria-valuenow'), '390');
     assert.equal(app.byId('workbench-panels').style.getPropertyValue('--settings-width'), '390px');
+    const canvas = app.document.querySelector('[aria-label="Resize workflow canvas"]');
+    assert.ok(canvas, 'The canvas needs its own vertical resize handle');
+    canvas.dispatchEvent(new app.window.MouseEvent('pointerdown', { bubbles: true, button: 0, clientY: 500 }));
+    app.window.dispatchEvent(new app.window.MouseEvent('pointermove', { clientY: 1900 }));
+    app.window.dispatchEvent(new app.window.MouseEvent('pointerup', { clientY: 1900 }));
+    await tick();
+    assert.equal(canvas.getAttribute('aria-valuenow'), '1920');
+    assert.equal(app.byId('workbench-panels').style.getPropertyValue('--editor-height'), '1920px');
+    assert.equal(app.window.getComputedStyle(app.byId('workbench-panels')).height, 'auto');
+    assert.equal(app.byId('workbench-panels').style.getPropertyValue('--activity-height'), '260px');
     const activity = app.document.querySelector('[aria-label="Resize run activity"]');
-    activity.dispatchEvent(new app.window.MouseEvent('pointerdown', { bubbles: true, button: 0, clientY: 500 }));
-    app.window.dispatchEvent(new app.window.MouseEvent('pointermove', { clientY: 420 }));
-    app.window.dispatchEvent(new app.window.MouseEvent('pointerup', { clientY: 420 }));
+    activity.dispatchEvent(new app.window.MouseEvent('pointerdown', { bubbles: true, button: 0, clientY: 2000 }));
+    app.window.dispatchEvent(new app.window.MouseEvent('pointermove', { clientY: 2080 }));
+    app.window.dispatchEvent(new app.window.MouseEvent('pointerup', { clientY: 2080 }));
     await tick();
     assert.equal(activity.getAttribute('aria-valuenow'), '340');
     assert.equal(app.byId('workbench-panels').style.getPropertyValue('--activity-height'), '340px');
+    assert.equal(app.byId('workbench-panels').style.getPropertyValue('--editor-height'), '1920px');
     assert.match(app.window.getComputedStyle(app.byId('workbench-panels')).gridTemplateRows, /340px/);
+    assert.match(app.window.getComputedStyle(app.byId('workbench-panels')).gridTemplateRows, /max-content/);
     assert.match(app.window.getComputedStyle(app.document.querySelector('.editor-row')).gridTemplateColumns, /390px/);
+    assert.equal(app.window.getComputedStyle(app.document.querySelector('.settings-pane')).overflow, 'hidden');
+    assert.equal(app.window.getComputedStyle(app.document.querySelector('.inspector-content')).overflow, 'auto');
+    assert.equal(app.window.getComputedStyle(app.document.querySelector('.inspector-content')).minHeight, '0px');
     assert.equal(app.byId('draft-state').textContent, 'All changes saved');
     preferences = JSON.parse(app.window.localStorage.getItem('workbench-panels'));
     assert.deepEqual(app.errors, []);
@@ -1269,8 +1415,69 @@ test('dragging workspace dividers resizes both axes and restores the saved sizes
   const reopened = await openApp(undefined, preferences);
   try {
     assert.equal(reopened.document.querySelector('[aria-label="Resize asset settings"]').getAttribute('aria-valuenow'), '390');
+    assert.equal(reopened.document.querySelector('[aria-label="Resize workflow canvas"]').getAttribute('aria-valuenow'), '1920');
     assert.equal(reopened.document.querySelector('[aria-label="Resize run activity"]').getAttribute('aria-valuenow'), '340');
   } finally { reopened.close(); }
+});
+
+test('canvas resizing continues when the page scrolls during a drag', async () => {
+  const app = await openApp();
+  try {
+    const canvas = app.document.querySelector('[aria-label="Resize workflow canvas"]');
+    canvas.dispatchEvent(new app.window.MouseEvent('pointerdown', { bubbles: true, button: 0, clientY: 500 }));
+    Object.defineProperty(app.window, 'scrollY', { value: 900, configurable: true });
+    app.window.dispatchEvent(new app.window.MouseEvent('pointermove', { clientY: 500 }));
+    app.window.dispatchEvent(new app.window.MouseEvent('pointerup', { clientY: 500 }));
+    await tick();
+    assert.equal(canvas.getAttribute('aria-valuenow'), '1420');
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('Configuration remains bounded beside a canvas taller than the viewport', async () => {
+  const app = await openApp(undefined, { settingsWidth: 310, activityHeight: 260, canvasHeight: 2400 });
+  try {
+    const row = app.document.querySelector('.editor-row');
+    const settings = app.document.querySelector('.settings-pane');
+    assert.equal(app.window.getComputedStyle(row).overflow, 'visible');
+    assert.equal(app.window.getComputedStyle(settings).position, 'sticky');
+    assert.notEqual(app.window.getComputedStyle(settings).maxHeight, 'none');
+    assert.equal(app.window.getComputedStyle(app.document.querySelector('.inspector-content')).overflow, 'auto');
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('bottom tabs separate run activity from diagnostics and support keyboard navigation', async () => {
+  const files = [{ name: 'monthly_sales.xlsx', stage: 'reports', path: '/report.xlsx', url: '/api/output-files/report' }];
+  const app = await openApp(undefined, undefined, undefined, {
+    outputFiles: files, historyFiles: files,
+  });
+  try {
+    const tablist = app.document.querySelector('[role="tablist"][aria-label="Run details"]');
+    assert.ok(tablist);
+    assert.equal(app.byId('tab-run-activity').getAttribute('aria-selected'), 'true');
+    await app.click('#tab-diagnostics');
+    assert.equal(app.byId('tab-diagnostics').getAttribute('aria-selected'), 'true');
+    assert.match(app.byId('diagnostics-panel').textContent, /no diagnostics/i);
+    app.byId('tab-diagnostics').dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    await tick();
+    assert.equal(app.byId('tab-run-activity').getAttribute('aria-selected'), 'true');
+
+    await app.click('#run');
+    app.runs[0].status = 'SUCCESS';
+    app.runs[0].logs = [{ message: 'Structured progress', time: 1795850000 }];
+    app.runs[0].console = 'Raw process output';
+    await app.poll();
+    assert.match(app.byId('run-logs').textContent, /Structured progress/);
+    assert.doesNotMatch(app.byId('run-logs').textContent, /Raw process output/);
+    assert.ok(app.byId('run-detail').querySelector('a[href="/api/output-files/report"]'));
+    await app.click('#tab-diagnostics');
+    assert.match(app.byId('diagnostics-panel').textContent, /Raw process output/);
+    assert.doesNotMatch(app.byId('diagnostics-panel').textContent, /Structured progress/);
+    await app.click('#tab-run-activity');
+    assert.ok(app.byId('run-detail').querySelector('a[href="/api/output-files/report"]'));
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
 });
 
 test('panel dividers support keyboard bounds and reset; narrow screens stack the settings', async () => {
@@ -1294,12 +1501,25 @@ test('panel dividers support keyboard bounds and reset; narrow screens stack the
     activity.dispatchEvent(new app.window.MouseEvent('dblclick', { bubbles: true }));
     await tick();
     assert.equal(activity.getAttribute('aria-valuenow'), '260');
+    const canvas = app.document.querySelector('[aria-label="Resize workflow canvas"]');
+    canvas.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+    await tick();
+    assert.equal(canvas.getAttribute('aria-valuenow'), '180');
+    canvas.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    await tick();
+    assert.equal(canvas.getAttribute('aria-valuenow'), '1180');
+    canvas.dispatchEvent(new app.window.MouseEvent('dblclick', { bubbles: true }));
+    await tick();
+    assert.equal(canvas.getAttribute('aria-valuenow'), '520');
     await app.click('#toggle-activity');
     assert.equal(app.document.querySelector('[aria-label="Resize run activity"]'), null);
+    assert.ok(app.document.querySelector('[aria-label="Resize workflow canvas"]'));
+    assert.match(app.window.getComputedStyle(app.byId('workbench-panels')).gridTemplateRows, /max-content/);
     await app.click('#toggle-activity');
     assert.equal(app.document.querySelector('[aria-label="Resize run activity"]').getAttribute('aria-valuenow'), '260');
     await app.click('#tab-runs');
     assert.equal(app.document.querySelector('[aria-label="Resize asset settings"]'), null);
+    assert.ok(app.document.querySelector('[aria-label="Resize upper panel"]'));
     assert.ok(app.document.querySelector('[aria-label="Resize run activity"]'));
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
@@ -1308,6 +1528,7 @@ test('panel dividers support keyboard bounds and reset; narrow screens stack the
     assert.equal(narrow.document.querySelector('[aria-label="Resize asset settings"]'), null);
     assert.ok(narrow.byId('inspector'));
     assert.ok(narrow.document.querySelector('.canvas-panel'));
+    assert.match(narrow.window.getComputedStyle(narrow.document.querySelector('.editor-row')).gridTemplateRows, /520px/);
     assert.deepEqual(narrow.errors, []);
   } finally { narrow.close(); }
 });

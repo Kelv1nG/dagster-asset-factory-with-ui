@@ -66,6 +66,9 @@ template path and bindings. Replace the starter's `Column1` header with a name
 from your workbook. You supply the workbook and template; the starter
 does not include sample files. Paths can be absolute, or relative to the report
 folder shown in the header.
+Workbook paths can include the same reporting-period date expressions as Excel
+column headers, for example `\\server\share\{{ reporting_period.calendar_end:MMDD }}\sales.xlsx`.
+The selected run month determines the path.
 
 For a Workbook source node, **Saved copy filename** controls the workbook
 copied into the period's `sources` output folder. New nodes keep the original
@@ -216,23 +219,27 @@ must contain all required months; folder naming does not aggregate data.
 - Run saves a changed draft, then executes the entire report for that month
   through the private Dagster API. Select a node and choose Run this asset to
   materialize only that asset using existing upstream data. Cancel run remains
-  available in Run activity while execution is busy. One run is allowed at a
-  time per workspace. Progress, failures, and logs appear in the custom UI.
+  available above the lower panel tabs while execution is busy. One run is allowed
+  at a time per workspace. **Run Activity** shows progress, errors, and published
+  files; **Diagnostics** shows raw process output and engine warnings.
 - Assets shows the same nodes as produced files, with materialization status for
   the selected month. Runs shows persistent launch history and downloadable
   generated workbooks. A dependency link does not automatically select data or
   rewrite SQL.
 - Duplicate a report to experiment with a separate configuration bundle.
 - Drag the divider between the canvas and settings to change their widths. Drag
-  the divider above Run activity to change the height of the logs.
-  The workflow canvas extends downward with its nodes, leaving empty space below
-  them. Scroll the page to reach lower nodes; the canvas is not capped by the
-  browser's height. Horizontal scrolling stays inside the canvas.
+  the divider below the canvas to extend it downward; the page scrolls when it
+  extends past the window. Drag the divider below Run Activity to resize that
+  panel independently. The canvas drawing still extends to fit its nodes; scroll
+  inside a short canvas to reach nodes outside its visible area. The Configuration
+  panel stays beside the canvas while the page scrolls, and its fields scroll inside
+  when space is short. Run Activity and Diagnostics each scroll within the lower panel.
   Sizes are remembered in this browser and do not change report configuration.
-  Focus a divider and use the arrow keys for keyboard adjustment; Home/End select
-  its minimum/maximum size. Double-click resets that divider. On narrow screens,
-  canvas and settings stack vertically. Hiding Run activity frees the upper area;
-  showing it again restores the saved height.
+  Focus a divider and use the arrow keys for keyboard adjustment; Home selects
+  its minimum size and End selects its maximum, or extends the canvas by 1000 px.
+  Double-click resets that divider. On narrow screens, canvas and settings stack
+  vertically. Hiding Run Activity removes its height control; showing it again
+  restores the saved height.
 
 Closing the browser does not stop the application. Exiting the console stops its
 owned Dagster services and workers; reopening reconciles stopped native runs.
