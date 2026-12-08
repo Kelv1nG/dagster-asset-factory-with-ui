@@ -8,6 +8,7 @@
   let { node, config, sql, invalidValues, busy, bindingDraft, onbindings, onfield, onsql, ondependency, onrename, onremove, onrun } = $props();
   const type = $derived(node ? TYPES[node.type] : null);
   const upstream = $derived(node ? Object.keys(config.steps).filter((name) => name !== node.id) : []);
+  const fields = $derived(node ? fieldsFor(node) : []);
   const bodyGroupOpen = new WeakMap();
 
   function bodyDisclosure(element, settings) {
@@ -17,13 +18,22 @@
     return { destroy: () => element.removeEventListener('toggle', remember) };
   }
 
+  function revealInvalidDraft(element, invalid) {
+    if (invalid) element.open = true;
+    return {
+      update(nextInvalid) {
+        if (nextInvalid) element.open = true;
+      },
+    };
+  }
+
   function changeDependency(event, name) {
     const checked = event.currentTarget.checked;
     if (!ondependency(name, node.id, checked)) event.currentTarget.checked = !checked;
   }
 </script>
 
-<aside class="inspector" id="inspector" aria-label="Node settings">
+<aside class="inspector" class:excel-settings={node?.type === 'excel_table'} id="inspector" aria-label="Node settings">
   {#if node}
     <header>
       <span class="type-icon {type.color}"><Icon name={type.symbol} size={17} /></span>
@@ -31,13 +41,14 @@
     </header>
     <div class="inspector-content">
       <p class="section-label">CONFIGURATION</p>
-      {#each fieldsFor(node) as field (node.type === 'excel_table' && (field.key === 'columns' || field.key === 'table_name') ? 'excel_selector' : field.key)}
+      {#each fields as field (node.type === 'excel_table' && (field.key === 'columns' || field.key === 'table_name') ? 'excel_selector' : field.key)}
         {#if node.type === 'excel_table' && (field.key === 'columns' || field.key === 'table_name')}
           {@const selectionMode = excelSelectionMode(node.settings)}
           {@const stopMode = stopBodyMode(node.settings)}
+          {@const selectedHeaders = selectionMode === 'columns' && Array.isArray(field.value) ? field.value.length : null}
           {#key node.settings}
             <details class="settings-group" data-group="extraction" open>
-              <summary><span class="summary-line"><span>How to extract</span><small>{selectionMode === 'columns' ? 'Column headers' : 'Excel Table'}</small></span></summary>
+              <summary><span class="summary-line"><span>How to extract</span><small>{selectionMode === 'columns' ? 'Column headers' : 'Excel Table'}{#if selectedHeaders !== null} · {selectedHeaders} selected{/if}</small></span></summary>
               <div class="settings-group-content">
                 <label class="field">
                   <span>Extraction method</span>
@@ -147,7 +158,44 @@
               </details>
             {/if}
           {/key}
-        {:else}
+        {:else if node.type === 'excel_table' && field.key === 'source'}
+          <div class="excel-source-row">
+            <SettingField
+              {field}
+              nodeId={node.id}
+              sources={config.sources}
+              {invalidValues}
+              disabled={busy}
+              onchange={(key, text) => onfield(node, key, text)}
+            />
+            <SettingField
+              field={fields.find((item) => item.key === 'sheet')}
+              nodeId={node.id}
+              {invalidValues}
+              disabled={busy}
+              onchange={(key, text) => onfield(node, key, text)}
+            />
+          </div>
+        {:else if node.type === 'excel_table' && field.key === 'column_types'}
+          {@const overrides = node.settings.column_types}
+          {@const overrideCount = overrides && typeof overrides === 'object' && !Array.isArray(overrides) ? Object.keys(overrides).length : 0}
+          <details
+            class="settings-group"
+            data-group="excel-advanced"
+            use:revealInvalidDraft={Object.hasOwn(invalidValues, node.id + ':column_types')}
+          >
+            <summary><span class="summary-line"><span>Advanced settings</span><small>{typeof overrides === 'string' && overrides.trim() ? 'Dynamic overrides' : overrideCount === 0 ? 'No overrides' : overrideCount + ' override' + (overrideCount === 1 ? '' : 's')}</small></span></summary>
+            <div class="settings-group-content">
+              <SettingField
+                {field}
+                nodeId={node.id}
+                {invalidValues}
+                disabled={busy}
+                onchange={(key, text) => onfield(node, key, text)}
+              />
+            </div>
+          </details>
+        {:else if !(node.type === 'excel_table' && field.key === 'sheet' && fields[0]?.key === 'source')}
           <SettingField
             {field}
             nodeId={node.id}
@@ -275,7 +323,8 @@
     flex-direction: column;
     min-width: 0;
     min-height: 0;
-    max-height: 650px;
+    height: 100%;
+    max-height: none;
     border: 1px solid var(--border);
     border-radius: 9px;
     background: var(--surface);
@@ -342,7 +391,7 @@
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    width: calc(100% - 16px);
+    width: calc(100% - 28px);
     vertical-align: middle;
   }
 
@@ -367,6 +416,42 @@
     font-size: 12px;
     line-height: 1.5;
   }
+
+  .excel-settings .inspector-content {
+    display: flex;
+    flex-direction: column;
+    padding: 14px;
+    scrollbar-gutter: stable;
+  }
+
+  .excel-settings .inspector-content > :global(.field) {
+    margin-bottom: 12px;
+  }
+
+  .excel-source-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 126px), 1fr));
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+
+  .excel-source-row :global(.field) {
+    min-width: 0;
+    margin-bottom: 0;
+  }
+
+  .excel-settings .settings-group {
+    margin: 6px 0 10px;
+  }
+
+  .excel-settings .settings-group-content > :global(.field) {
+    margin-bottom: 10px;
+  }
+
+  .excel-settings .settings-group-content > :global(.field:last-child) {
+    margin-bottom: 0;
+  }
+
 
   hr {
     border: 0;

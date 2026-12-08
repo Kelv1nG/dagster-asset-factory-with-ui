@@ -177,9 +177,14 @@ must contain all required months; folder naming does not aggregate data.
 - Select a node to edit its settings. **Transform with SQL** nodes include a
   model editor. Workbook paths may point to local files or mounted shares
   accessible to the analyst.
-- In an **Import workbook data** node, open **How to extract** to choose
-  **Excel Table** or **Column headers**. New reports start with Column headers.
-  In that mode, open **Body rules** to set **After blank rows** and its count
+- In an **Import workbook data** node, Workbook source and Worksheet share a
+  row when there is room; a direct Workbook path stays full width. Open **How
+  to extract** to choose **Excel Table** or **Column headers**. New reports start
+  with Column headers. The group remains collapsible, and its summary shows
+  the selected header count. When open, the header editor grows to show its
+  configured list and uses available Configuration height. Optional **Column
+  type overrides** are under **Advanced settings**. In header mode, open
+  **Body rules** to set **After blank rows** and its count
   (two by default). **Stop before marker** excludes the marker row;
   **Stop at marker** imports it. Enter the
   marker text and select an `@header` under **Search in selected column**. The
@@ -231,9 +236,11 @@ must contain all required months; folder naming does not aggregate data.
   the divider below the canvas to extend it downward; the page scrolls when it
   extends past the window. Drag the divider below Run Activity to resize that
   panel independently. The canvas drawing still extends to fit its nodes; scroll
-  inside a short canvas to reach nodes outside its visible area. The Configuration
-  panel stays beside the canvas while the page scrolls, and its fields scroll inside
-  when space is short. Run Activity and Diagnostics each scroll within the lower panel.
+  inside a short canvas to reach nodes outside its visible area. Configuration
+  grows with a taller canvas instead of stopping at 650 px; its fields scroll
+  inside when the canvas is short. On narrow screens, Configuration uses page
+  height below the canvas. Run Activity and Diagnostics each scroll within the
+  lower panel.
   Sizes are remembered in this browser and do not change report configuration.
   Focus a divider and use the arrow keys for keyboard adjustment; Home selects
   its minimum size and End selects its maximum, or extends the canvas by 1000 px.

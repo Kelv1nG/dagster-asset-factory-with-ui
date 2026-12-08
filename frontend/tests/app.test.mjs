@@ -71,6 +71,7 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
     report.configuration.steps.raw.source_path = options.directSourcePath;
     delete report.configuration.steps.raw.source;
   }
+  if (options.templatedColumnTypes) report.configuration.steps.raw.column_types = options.templatedColumnTypes;
   const failInitialReport = options.failInitialReport;
   const failSharedSave = options.conflictOnSave;
   const blockUpstream = options.upstreamError;
@@ -1024,6 +1025,100 @@ test('Excel extraction and body controls occupy separate disclosures', async () 
   } finally { app.close(); }
 });
 
+test('Excel named workbook source and worksheet share a layout row', async () => {
+  const app = await openApp();
+  try {
+    const row = app.document.querySelector('.excel-source-row');
+    assert.ok(row);
+    assert.deepEqual([...row.querySelectorAll('[data-field]')].map((field) => field.dataset.field), ['source', 'sheet']);
+    assert.equal(app.window.getComputedStyle(row).display, 'grid');
+    const destination = app.document.querySelector('[data-field="target_table"]');
+    assert.ok(destination);
+    assert.equal(row.contains(destination), false);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('Excel direct workbook path stays full width', async () => {
+  const app = await openApp(undefined, undefined, undefined, { directSourcePath: 'source.xlsx' });
+  try {
+    const path = app.document.querySelector('[data-field="source_path"]');
+    assert.ok(path);
+    assert.equal(app.document.querySelector('[data-field="source"]'), null);
+    assert.equal(path.closest('.excel-source-row'), null);
+    assert.equal(app.window.getComputedStyle(path).width, '100%');
+    assert.ok(app.document.querySelector('[data-field="sheet"]'));
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('Excel extraction summary tracks the method and selected header count', async () => {
+  const app = await openApp();
+  try {
+    const summary = () => app.document.querySelector('[data-group="extraction"] summary').textContent;
+    assert.match(summary(), /How to extract.*Column headers.*\b2\b/);
+    await editSetting(app, 'columns', '["region", "sales", "profit"]');
+    assert.match(summary(), /How to extract.*Column headers.*\b3\b/);
+    await editSetting(app, 'extraction_mode', 'table_name');
+    assert.match(summary(), /How to extract.*Excel Table/);
+    assert.doesNotMatch(summary(), /\b3\b/);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('Excel column headers editor grows with content and extraction can be collapsed manually', async () => {
+  const app = await openApp();
+  try {
+    const columns = app.document.querySelector('[data-field="columns"]');
+    assert.ok(columns);
+    Object.defineProperty(columns, 'scrollHeight', { configurable: true, value: 260 });
+    columns.value = JSON.stringify(Array.from({ length: 12 }, (_, index) => `column_${index}`));
+    columns.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    await waitFor(() => parseFloat(columns.style.height) >= 260);
+    const extraction = app.document.querySelector('[data-group="extraction"]');
+    await app.click('[data-group="extraction"] summary');
+    assert.equal(extraction.open, false);
+    await app.poll();
+    assert.equal(app.document.querySelector('[data-group="extraction"]').open, false);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('Excel column type overrides live in Advanced settings and reveal invalid drafts', async () => {
+  const app = await openApp();
+  try {
+    const advanced = app.document.querySelector('[data-group="excel-advanced"]');
+    assert.ok(advanced);
+    assert.equal(advanced.open, false);
+    assert.match(advanced.querySelector('summary').textContent, /Advanced settings.*No overrides/i);
+    assert.ok(advanced.querySelector('[data-field="column_types"]'));
+    const destination = app.document.querySelector('[data-field="target_table"]');
+    assert.ok(destination);
+    assert.equal(advanced.contains(destination), false);
+
+    await app.click('[data-group="excel-advanced"] summary');
+    await editSetting(app, 'column_types', '{"sales":"DOUBLE"}');
+    assert.match(advanced.querySelector('summary').textContent, /1 override/i);
+    await editSetting(app, 'column_types', 'invalid json');
+    assert.equal(advanced.querySelector('[data-field="column_types"]').getAttribute('aria-invalid'), 'true');
+    await app.click('[data-group="excel-advanced"] summary');
+    await app.click('[aria-label="Configure products"]');
+    await app.click('[aria-label="Configure raw"]');
+    const restored = app.document.querySelector('[data-group="excel-advanced"]');
+    assert.equal(restored.open, true);
+    assert.equal(restored.querySelector('[data-field="column_types"]').value, 'invalid json');
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('Advanced settings identifies templated column type overrides', async () => {
+  const app = await openApp(undefined, undefined, undefined, { templatedColumnTypes: '{{ overrides }}' });
+  try {
+    const advanced = app.document.querySelector('[data-group="excel-advanced"]');
+    assert.match(advanced.querySelector('summary').textContent, /Dynamic overrides/i);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
 test('blank row count is editable, validated, and saved for column header extraction', async () => {
   const app = await openApp();
   try {
@@ -1434,15 +1529,39 @@ test('canvas resizing continues when the page scrolls during a drag', async () =
   } finally { app.close(); }
 });
 
-test('Configuration remains bounded beside a canvas taller than the viewport', async () => {
+test('Configuration grows with a canvas taller than the viewport', async () => {
   const app = await openApp(undefined, { settingsWidth: 310, activityHeight: 260, canvasHeight: 2400 });
   try {
+    const panels = app.byId('workbench-panels');
     const row = app.document.querySelector('.editor-row');
     const settings = app.document.querySelector('.settings-pane');
+    const inspector = app.byId('inspector');
+    assert.equal(panels.style.getPropertyValue('--editor-height'), '2400px');
     assert.equal(app.window.getComputedStyle(row).overflow, 'visible');
+    assert.match(app.window.getComputedStyle(row).height, /^(?:2400px|var\(--editor-height\))$/);
     assert.equal(app.window.getComputedStyle(settings).position, 'sticky');
-    assert.notEqual(app.window.getComputedStyle(settings).maxHeight, 'none');
+    assert.match(app.window.getComputedStyle(settings).height, /^(?:2400px|var\(--editor-height\))$/);
+    assert.equal(app.window.getComputedStyle(settings).maxHeight, 'none');
+    assert.equal(app.window.getComputedStyle(inspector).height, '100%');
+    assert.equal(app.window.getComputedStyle(inspector).maxHeight, 'none');
     assert.equal(app.window.getComputedStyle(app.document.querySelector('.inspector-content')).overflow, 'auto');
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('Configuration remains reachable in the page flow on narrow stacked layouts', async () => {
+  const app = await openApp(undefined, { canvasHeight: 2400 }, { width: 500, height: 700 });
+  try {
+    const panels = app.byId('workbench-panels');
+    const row = app.document.querySelector('.editor-row');
+    const settings = app.document.querySelector('.settings-pane');
+    assert.equal(panels.classList.contains('stacked'), true);
+    assert.equal(row.classList.contains('stacked-settings'), true);
+    assert.equal(app.window.getComputedStyle(row).height, 'auto');
+    assert.match(app.window.getComputedStyle(row).gridTemplateRows, /(?:auto|max-content)\s*$/);
+    assert.equal(app.window.getComputedStyle(settings).position, 'static');
+    assert.equal(app.window.getComputedStyle(settings).height, 'auto');
+    assert.equal(app.window.getComputedStyle(settings).maxHeight, 'none');
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });

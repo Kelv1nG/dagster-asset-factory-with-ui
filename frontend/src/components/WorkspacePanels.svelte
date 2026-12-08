@@ -125,7 +125,6 @@
     top: 16px;
     align-self: start;
     height: var(--editor-height);
-    max-height: min(650px, max(180px, calc(100dvh - 32px)));
   }
 
   .editor-pane :global(.canvas-panel) {
@@ -163,7 +162,7 @@
 
   .stacked .editor-row.stacked-settings {
     height: auto;
-    grid-template-rows: var(--editor-height) minmax(180px, 320px);
+    grid-template-rows: var(--editor-height) max-content;
     gap: 12px;
   }
 
@@ -171,6 +170,9 @@
     position: static;
     align-self: stretch;
     height: auto;
-    max-height: none;
+  }
+
+  .stacked .settings-pane :global(.inspector) {
+    height: auto;
   }
 </style>

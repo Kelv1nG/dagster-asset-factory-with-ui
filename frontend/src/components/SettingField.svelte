@@ -5,9 +5,58 @@
   const value = $derived(
     invalid ? invalidValues[draftKey] : field.kind === 'json' ? JSON.stringify(field.value, null, 2) : field.value,
   );
+
+  function fitColumns(element) {
+    if (field.key !== 'columns') return;
+    const view = element.ownerDocument.defaultView;
+    const content = element.closest('.inspector-content');
+    const extraction = element.closest('details');
+    const resize = () => {
+      if (extraction && !extraction.open) return;
+      const style = view.getComputedStyle(element);
+      const borders = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
+      element.style.height = 'auto';
+      const naturalHeight = element.scrollHeight + (borders || 0);
+      element.style.height = String(naturalHeight) + 'px';
+
+      // Measure the other settings with the full list already in place.
+      const lastChild = content?.lastElementChild;
+      if (!lastChild) return;
+      const padding = parseFloat(view.getComputedStyle(content).paddingBottom) || 0;
+      const margin = parseFloat(view.getComputedStyle(lastChild).marginBottom) || 0;
+      const usedHeight = lastChild.getBoundingClientRect().bottom - content.getBoundingClientRect().top
+        + content.scrollTop + padding + margin;
+      const spareHeight = Math.max(0, Math.floor(content.clientHeight - usedHeight));
+      if (spareHeight) element.style.height = String(naturalHeight + spareHeight) + 'px';
+    };
+    const schedule = () => queueMicrotask(resize);
+    let observedSize;
+    const observer = typeof view?.ResizeObserver === 'function'
+      ? new view.ResizeObserver(([entry]) => {
+        const size = entry.contentRect.width + ':' + entry.contentRect.height;
+        if (size === observedSize) return;
+        observedSize = size;
+        schedule();
+      })
+      : null;
+    observer?.observe(content ?? element.parentElement);
+    element.addEventListener('input', resize);
+    content?.addEventListener('toggle', schedule, true);
+    view?.addEventListener('resize', schedule);
+    schedule();
+    return {
+      update: schedule,
+      destroy() {
+        observer?.disconnect();
+        element.removeEventListener('input', resize);
+        content?.removeEventListener('toggle', schedule, true);
+        view?.removeEventListener('resize', schedule);
+      },
+    };
+  }
 </script>
 
-<label class="field">
+<label class={field.key === 'columns' ? 'field column-headers-field' : 'field'}>
   <span>{field.label}</span>
   {#if field.kind === 'source'}
     <select data-field={field.key} {disabled} value={value} onchange={(event) => onchange(field.key, event.currentTarget.value)}>
@@ -22,6 +71,7 @@
       {disabled}
       {value}
       rows={field.key.includes('bindings') ? 4 : 3}
+      use:fitColumns={value}
       spellcheck="false"
       aria-invalid={invalid}
       onchange={(event) => onchange(field.key, event.currentTarget.value)}
@@ -46,3 +96,10 @@
     <small>The marker row is included in the imported table.</small>
   {/if}
 </label>
+
+<style>
+  .column-headers-field textarea {
+    overflow-y: hidden;
+    resize: none;
+  }
+</style>
