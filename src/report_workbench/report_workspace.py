@@ -181,9 +181,9 @@ class ReportWorkspace:
 
     def record_publications(
         self, metadata: dict, asset_key: dg.AssetKey, launch_id: str
-    ) -> None:
+    ) -> list[dict]:
         if self.output_policy is None or self.sandbox_path is None:
-            return
+            return []
         from report_workbench.output_artifacts import ArtifactStore
 
         asset_id = (
@@ -207,7 +207,7 @@ class ReportWorkspace:
             ):
                 if path.parent == directory:
                     files.append((stage, path))
-        ArtifactStore(self.sandbox_path).publish(
+        return ArtifactStore(self.sandbox_path).publish(
             self.output_policy,
             self.report_name,
             self.partition_start.strftime("%Y-%m"),
@@ -215,6 +215,9 @@ class ReportWorkspace:
             asset_id,
             launch_id,
             files,
+            report_fingerprint=str(metadata["report_fingerprint"])
+            if metadata.get("report_fingerprint")
+            else None,
         )
 
     def create(self) -> None:
@@ -313,6 +316,7 @@ def component_definitions(
     *,
     storage_path: Path | None = None,
     validate_paths: Callable[[ReportWorkspace], None] | None = None,
+    deliver: bool = False,
 ) -> dg.Definitions:
     """Give each component the same partition, workspace, and failure context."""
     identifier(report_name)
@@ -336,9 +340,31 @@ def component_definitions(
             workspace.create()
             metadata = run(workspace)
             if workspace.output_policy is not None:
-                workspace.record_publications(
-                    metadata, asset_key, context.run.tags["analyst_launch"]
-                )
+                launch_id = context.run.tags["analyst_launch"]
+                receipts = workspace.record_publications(metadata, asset_key, launch_id)
+                if deliver and receipts and workspace.sandbox_path is not None:
+                    from report_workbench.report_delivery import DeliveryStore
+
+                    try:
+                        journal = (
+                            workspace.sandbox_path / "runs" / (launch_id + ".json")
+                        )
+                        plans = json.loads(journal.read_text(encoding="utf-8")).get(
+                            "delivery_plans", {}
+                        )
+                        plan = plans.get(asset_key.path[-1])
+                        if plan:
+                            result = DeliveryStore(workspace.sandbox_path).deliver(
+                                receipts[0],
+                                Path(plan["path"]),
+                                create_period=plan["create_period"],
+                            )
+                            if result["status"] == "failed":
+                                context.log.warning(
+                                    f"Delivery failed: {result['error']}"
+                                )
+                    except (OSError, ValueError) as error:
+                        context.log.warning(f"Delivery failed: {error}")
             return dg.MaterializeResult(metadata=metadata)
         except Exception as error:
             raise dg.Failure(

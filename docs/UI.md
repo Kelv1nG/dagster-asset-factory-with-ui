@@ -130,6 +130,21 @@ the folder blank for `<sandbox>/output`. The default layout is
 directory segment. For example, `{period}/{report}/{stage}` groups reports by
 period instead. Literal segments such as `exports/` are allowed. The preview is
 validated by the same resolver as execution; it does not create directories.
+
+On an open report, **Output settings** overrides the output folder, folder
+layout, or both for that report. Leave a field blank to inherit the app setting.
+The preview lists the four generated folders for the selected month. Apply the
+changes to the draft, then save the report. Overrides on shared reports apply
+to everyone running that definition, so use a path accessible to each runner.
+Earlier runs keep their registered file paths.
+
+On an **Excel Report** node, **Delivery folder** optionally copies the finished
+workbook after the app generates it. Enter a local folder or a network path,
+for example `\\server\Finance\Sales\{period}`. The `Sales` folder must exist, and
+the app creates the month folder if needed. The copy uses the node's **Output
+filename**. If delivery fails, find the generated workbook and **Retry delivery**
+in **Run Activity**. An older run can only be retried while its saved workbook
+still matches the original.
 Windows-invalid names, traversal, redirects, and protected-path overlaps are
 rejected. Settings apply to all reports in this sandbox and cannot change while
 a run is preparing, active, or awaiting confirmation.

@@ -186,6 +186,9 @@ class Workspace:
             data = json.loads(json.dumps(data))
             data["configuration"]["report_id"] = report_id
             data["configuration"]["storage_path"] = None
+            for step in data["configuration"]["steps"].values():
+                if step["type"] == "excel_report":
+                    step.pop("delivery_folder", None)
             self.validate(data["configuration"])
             try:
                 copy_bundle(source, destination, data)
@@ -219,6 +222,16 @@ class Workspace:
             if historical:
                 return historical[0]
         return self.execution.cancel(launch_id)
+
+    def retry_delivery(self, launch_id: str, asset_id: str) -> dict:
+        from report_workbench.report_delivery import DeliveryStore
+
+        with self.lock, self.execution.refresh_lock, self.execution.lock:
+            if self.busy():
+                raise ValueError(
+                    "Wait for the active run to finish before retrying delivery"
+                )
+            return DeliveryStore(self.root).retry(launch_id, asset_id)
 
     def wait_for_run(self, launch_id: str, timeout: float = 180) -> dict:
         return self.execution.wait(launch_id, timeout)

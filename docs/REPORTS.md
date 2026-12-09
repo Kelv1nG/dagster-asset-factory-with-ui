@@ -140,6 +140,27 @@ The template's built-in `report_name` receives the report ID, preserving the
 existing template API. The built-in `partition` and SQL `$partition_start` /
 `$partition_end` parameters retain their existing meanings.
 
+## Workbench storage and delivery
+
+Set `attributes.output_storage.root` to override the app output folder, or
+`attributes.output_storage.layout` to override the folder layout. Each omitted
+field inherits its app setting. The layout still includes `{report}`,
+`{period}`, and `{stage}`. The effective storage policy is pinned when a run
+starts.
+
+Set `delivery_folder` on an `excel_report` step to copy its completed workbook
+using the step's `output_filename`. For example:
+
+```yaml
+delivery_folder: '\\server\Finance\Sales\{period}'
+```
+
+The final `{period}` folder is optional and resolves to the selected reporting
+month, including on backfills. The processor needs write access to the parent
+folder. The generated workbook and delivery outcome appear separately in the
+run. A rerun can replace its own previously delivered workbook for the same
+period when the destination file still matches the previous copy.
+
 ## Step types and dependencies
 
 - `excel_table` selects a table by its `columns` headers or native `table_name`,

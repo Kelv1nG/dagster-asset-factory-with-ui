@@ -8,9 +8,65 @@ from pathlib import Path
 from openpyxl import load_workbook
 
 from tests.report_helpers import SeededWorkspace as Workspace
+from tests.test_ui import http
 
 
 class OutputNativeTest(unittest.TestCase):
+    def test_report_override_and_failed_delivery_keep_the_registered_workbook(self):
+        with tempfile.TemporaryDirectory(prefix="report delivery ") as directory:
+            root = Path(directory)
+            app = Workspace(root / "sandbox")
+            self.addCleanup(app.close)
+            try:
+                exports = root / "managed"
+                share = root / "delivery"
+                draft = app.report("monthly_sales")
+                draft["configuration"]["output_storage"] = {"root": str(exports)}
+                draft["configuration"]["steps"]["report"]["delivery_folder"] = str(
+                    share / "{period}"
+                )
+                app.save("monthly_sales", draft)
+                run = app.launch("monthly_sales", "2026-10")
+                result = app.wait_for_run(run["id"])
+                self.assertEqual(result["status"], "SUCCESS", result.get("console"))
+                self.assertEqual(
+                    [item["status"] for item in result.get("deliveries", [])],
+                    ["failed"],
+                )
+                output = exports / "monthly_sales/2026-10/reports/monthly_sales.xlsx"
+                files = app.outputs("monthly_sales", "2026-10", run_id=run["id"])
+                (report,) = [file for file in files if file["stage"] == "reports"]
+                self.assertEqual(Path(report["path"]), output)
+
+                share.mkdir()
+                status, body = http(
+                    app, f"/api/runs/{run['id']}/deliveries/report/retry", "POST"
+                )
+                self.assertEqual(status, 200, body)
+                self.assertEqual(json.loads(body)["status"], "delivered")
+                self.assertEqual(
+                    (share / "2026-10/monthly_sales.xlsx").read_bytes(),
+                    output.read_bytes(),
+                )
+                self.assertEqual(
+                    sorted(p.name for p in share.rglob("*.xlsx")),
+                    ["monthly_sales.xlsx"],
+                )
+                rerun = app.launch("monthly_sales", "2026-10", asset_id="report")
+                completed = app.wait_for_run(rerun["id"])
+                self.assertEqual(
+                    completed["status"], "SUCCESS", completed.get("console")
+                )
+                self.assertEqual(
+                    [item["status"] for item in completed["deliveries"]], ["delivered"]
+                )
+                self.assertEqual(
+                    (share / "2026-10/monthly_sales.xlsx").read_bytes(),
+                    output.read_bytes(),
+                )
+            finally:
+                app.close()
+
     def test_custom_source_copy_is_published_and_used_by_an_extraction_only_run(self):
         with tempfile.TemporaryDirectory(prefix="named source ") as directory:
             app = Workspace(Path(directory) / "sandbox")

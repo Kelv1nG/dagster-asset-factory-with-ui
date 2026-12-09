@@ -8,7 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from report_workbench.dagster_backend.models import PreparedReport
-from report_workbench.output_layout import OutputPolicy
+from report_workbench.output_layout import OutputPolicy, effective_output_policy
 from report_workbench.report_library import (
     ReportConflict,
     ReportLibrary,
@@ -41,9 +41,12 @@ class SnapshotCatalog:
                     "The report changed before the run started. Reload and try again."
                 )
             source = self.library.folder(report_id, location).resolve()
+            config = data["configuration"]
             policy = (
                 output_policy
-                or OutputPolicy.from_settings(self.root, self.library.settings)
+                or effective_output_policy(
+                    self.root, self.library.settings, config.get("output_storage")
+                )
             ).as_dict()
             identity = json.dumps(
                 [report_id, location, str(source), revision, policy], sort_keys=True
@@ -54,7 +57,6 @@ class SnapshotCatalog:
             # Keep dbt/model paths below Windows' common path-length limits;
             # retain and verify the complete digest in the descriptor.
             destination = cache / snapshot_id[:24]
-            config = data["configuration"]
             keys = tuple(
                 [
                     (report_id, "sources", name)
@@ -81,6 +83,8 @@ class SnapshotCatalog:
             staging = cache / (".s-" + uuid4().hex[:12])
             try:
                 copied = copy_bundle(source, staging / "report", data, revision)
+                if copied.get("output_storage") is not None:
+                    copied["storage_path"] = None
                 # Definitions and templates are immutable; source workbooks are
                 # read afresh on a rerun, including sources inside the bundle.
                 for name, settings in config.get("sources", {}).items():

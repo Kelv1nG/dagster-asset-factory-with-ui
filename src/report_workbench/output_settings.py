@@ -3,10 +3,17 @@
 import json
 import os
 from datetime import date
+from itertools import combinations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from report_workbench.output_layout import STAGES, OutputPolicy
+from report_workbench.output_layout import (
+    STAGES,
+    OutputPolicy,
+    effective_output_policy,
+    validate_identity,
+    validate_workbook_filename,
+)
 from report_workbench.output_ownership import check_directory
 from report_workbench.period_headers import resolve_raw_period_path
 from report_workbench.report_sources import ReportSource
@@ -16,12 +23,22 @@ if TYPE_CHECKING:
 
 
 def validate_policy(
-    library: "ReportLibrary", settings: dict, periods: tuple[str, ...] = ("2026-12",)
+    library: "ReportLibrary",
+    settings: dict,
+    periods: tuple[str, ...] = ("2026-12",),
+    *,
+    focus: tuple[str, str] | None = None,
+    draft: dict | None = None,
 ) -> OutputPolicy:
     from report_workbench.output_artifacts import ArtifactStore
     from report_workbench.report_library import read_configuration, reference_path
 
-    policy = OutputPolicy.from_settings(library.workspace, settings)
+    selected = effective_output_policy(
+        library.workspace,
+        settings,
+        (draft or {}).get("output_storage"),
+        check_filesystem=focus is None or draft is not None,
+    )
     protected = [
         library.workspace / name
         for name in ("reports", "resources", "workspaces", "state", "runs", "execution")
@@ -32,16 +49,42 @@ def validate_policy(
         roots.append(("shared", shared))
         protected.append(shared)
     protected = [path.resolve() for path in protected]
-    if any(policy.root.is_relative_to(path) for path in protected):
-        raise ValueError(
-            "Output folder overlaps a protected report or runtime directory"
-        )
     reports = []
     originals: list[tuple[Path, str, bool]] = []
     for location, root in roots:
         for definition in sorted(root.glob("*/defs.yaml")):
-            config = read_configuration(definition.parent)
-            reports.append((definition.parent.name, location, config))
+            identity = (definition.parent.name, location)
+            config = (
+                draft
+                if identity == focus and draft is not None
+                else read_configuration(definition.parent)
+            )
+            storage = config.get("output_storage")
+            policy = effective_output_policy(
+                library.workspace, settings, storage, check_filesystem=False
+            )
+            active = identity == focus
+            if focus is None:
+                previous = effective_output_policy(
+                    library.workspace, library.settings, storage, check_filesystem=False
+                )
+                active = (
+                    not any(
+                        ((storage or {}).get(key) or "").strip()
+                        for key in ("root", "layout")
+                    )
+                    or policy != previous
+                    or (
+                        location == "shared"
+                        and settings.get("shared_reports_path")
+                        != library.settings.get("shared_reports_path")
+                    )
+                )
+            if active:
+                policy = OutputPolicy.from_dict(policy.as_dict())
+            if identity == focus:
+                selected = policy
+            reports.append((*identity, config, policy, active))
             originals.extend(
                 (definition.parent, source["path"], True)
                 for source in config.get("sources", {}).values()
@@ -53,6 +96,21 @@ def validate_policy(
                             (definition.parent, step[key], key == "source_path")
                         )
     destinations = {}
+    for policy in {
+        selected,
+        *(policy for _, _, _, policy, active in reports if active),
+    }:
+        if any(policy.root.is_relative_to(path) for path in protected):
+            raise ValueError(
+                "Output folder overlaps a protected report or runtime directory"
+            )
+        parent = policy.root
+        while not parent.exists() and parent != parent.parent:
+            parent = parent.parent
+        if not parent.is_dir() or not os.access(parent, os.W_OK):
+            raise ValueError(
+                "Output folder is unavailable or not writable from this computer"
+            )
     registered = ArtifactStore(library.workspace).entries()
     known_paths = {Path(item["path"]) for item in registered}
     periods = tuple(sorted(set(periods) | {item["period"] for item in registered}))
@@ -69,23 +127,32 @@ def validate_policy(
             )
             for folder, value, workbook in originals
         ]
-        for report, location, config in reports:
+        for report, location, config, policy, active in reports:
             for stage in STAGES:
-                path = policy.directory(report, period, stage, location)
-                if any(
+                path = policy.directory(
+                    report, period, stage, location, check_filesystem=active
+                )
+                if active and any(
                     path.is_relative_to(item) or item.is_relative_to(path)
                     for item in protected
                 ):
                     raise ValueError(
                         "Output layout overlaps a protected report or runtime directory"
                     )
-                if any(item.is_relative_to(path) for item in resolved_originals):
+                if active and any(
+                    item.is_relative_to(path) for item in resolved_originals
+                ):
                     raise ValueError(
                         "Output layout overlaps an original source workbook or template"
                     )
                 key = os.path.normcase(str(path))
                 identity = (report, location, period, stage)
-                check_directory(library.workspace, path, identity, known_paths)
+                destinations[key, identity] = active
+                if not active:
+                    continue
+                check_directory(
+                    library.workspace, path, identity, known_paths, create_owner=False
+                )
                 for record in registered:
                     owner = (
                         record["report_id"],
@@ -101,15 +168,8 @@ def validate_policy(
                         raise ValueError(
                             "Output layout collides with previously published report files"
                         )
-                for existing, owner in destinations.items():
-                    if owner != identity and (
-                        Path(key).is_relative_to(existing)
-                        or Path(existing).is_relative_to(key)
-                    ):
-                        raise ValueError(
-                            "Output layout causes a collision between report directories"
-                        )
-                destinations[key] = identity
+            if not active:
+                continue
             filenames = [
                 (
                     "sources",
@@ -135,14 +195,20 @@ def validate_policy(
                         filenames.append(("sources", name + "_source.xlsx"))
             for stage, filename in filenames:
                 policy.file_path(report, period, stage, filename, location)
-    parent = policy.root
-    while not parent.exists() and parent != parent.parent:
-        parent = parent.parent
-    if not parent.is_dir() or not os.access(parent, os.W_OK):
-        raise ValueError(
-            "Output folder is unavailable or not writable from this computer"
-        )
-    return policy
+    for ((first, owner), active), ((second, other), other_active) in combinations(
+        destinations.items(), 2
+    ):
+        if (
+            (active or other_active)
+            and owner != other
+            and (
+                Path(first).is_relative_to(second) or Path(second).is_relative_to(first)
+            )
+        ):
+            raise ValueError(
+                "Output layout causes a collision between report directories"
+            )
+    return selected
 
 
 def preview(
@@ -152,11 +218,50 @@ def preview(
     period: str,
     location: str,
     filename: str,
+    report_storage: dict | None = None,
 ) -> dict:
+    validate_identity(report, period, location)
     merged = {**library.settings, **settings}
-    policy = validate_policy(library, merged, (period,))
+    if settings:
+        validate_policy(library, merged, (period,))
+    from report_workbench.report_library import read_configuration
+
+    base = (
+        library.local
+        if location == "local"
+        else Path(merged["shared_reports_path"])
+        if merged.get("shared_reports_path")
+        else None
+    )
+    config = None
+    if base is not None and (base / report / "defs.yaml").is_file():
+        config = read_configuration(base / report)
+    if report_storage is not None and config is not None:
+        config["output_storage"] = report_storage
+    if config and config.get("storage_path") and config.get("output_storage") is None:
+        from report_workbench.report_workspace import project_path
+
+        root = project_path(config["storage_path"])
+        directories = {stage: str(root / stage / period) for stage in STAGES}
+        return {
+            "root": str(root),
+            "template": "{stage}/{period}",
+            "sources": {"root": "legacy", "layout": "legacy"},
+            "directories": directories,
+            "report_path": str(
+                Path(directories["reports"]) / validate_workbook_filename(filename)
+            ),
+        }
+    storage = (config or {}).get("output_storage") or {}
+    policy = validate_policy(
+        library, merged, (period,), focus=(report, location), draft=config
+    )
     return {
         **policy.as_dict(),
+        "sources": {
+            key: "report" if (storage.get(key) or "").strip() else "app"
+            for key in ("root", "layout")
+        },
         "directories": {
             stage: str(policy.directory(report, period, stage, location))
             for stage in STAGES

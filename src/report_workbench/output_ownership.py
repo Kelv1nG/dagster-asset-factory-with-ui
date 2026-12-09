@@ -33,8 +33,13 @@ def check_directory(
     directory: Path,
     identity: tuple[str, str, str, str],
     known_paths: set[Path],
+    *,
+    create_owner: bool = True,
 ) -> dict:
-    expected = {"owner": sandbox_owner(sandbox), "identity": list(identity)}
+    owner = None
+    if create_owner or exact_path(sandbox / "state/output-owner.json").exists():
+        owner = sandbox_owner(sandbox)
+    expected = {"owner": owner, "identity": list(identity)}
     marker = exact_path(directory / MARKER)
     if marker.exists():
         try:

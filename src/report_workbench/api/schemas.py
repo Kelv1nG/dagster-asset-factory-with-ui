@@ -19,6 +19,8 @@ class OutputPreview(FolderSettings):
     month: str = Field(pattern=r"^\d{4}-\d{2}$", default="2026-12")
     location: Location = "local"
     output_filename: str = "report.xlsx"
+    report_storage: dict[str, str | None] | None = None
+    delivery_folder: str | None = None
 
 
 class ReportDraft(BaseModel):

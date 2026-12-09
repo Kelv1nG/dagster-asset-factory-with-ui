@@ -71,6 +71,69 @@ class OutputSettingsTest(unittest.TestCase):
             )
         self.assertEqual(self.app.library.describe(), before)
 
+    def test_report_storage_preview_inherits_fields_independently(self):
+        self.app.configure_reports({"output_template": "{period}/{report}/{stage}"})
+        owner = self.app.root / "state/output-owner.json"
+        original_owner = owner.stat().st_mtime_ns
+        exports = self.root / "sales exports"
+        request = {
+            "report_id": "monthly_sales",
+            "month": "2026-10",
+            "report_storage": {"root": str(exports)},
+        }
+        status, body = http(self.app, "/api/output-preview", "POST", request)
+        self.assertEqual(status, 200, body)
+        result = json.loads(body)
+        self.assertEqual(
+            result["report_path"],
+            str(exports / "2026-10/monthly_sales/reports/report.xlsx"),
+        )
+        self.assertEqual(result["sources"], {"root": "report", "layout": "app"})
+        self.assertFalse(exports.exists())
+        self.assertEqual(owner.stat().st_mtime_ns, original_owner)
+
+    def test_saved_report_storage_does_not_change_other_reports(self):
+        exports = self.root / "sales only"
+        draft = self.app.report("monthly_sales")
+        draft["configuration"]["output_storage"] = {"root": str(exports)}
+        self.app.save("monthly_sales", draft)
+        for report, expected in (
+            ("monthly_sales", exports),
+            ("single_row_report", self.app.root / "output"),
+        ):
+            status, body = http(
+                self.app, "/api/output-preview", "POST", {"report_id": report}
+            )
+            self.assertEqual(status, 200, body)
+            self.assertEqual(json.loads(body)["root"], str(expected))
+        status, body = http(
+            self.app,
+            "/api/output-preview",
+            "POST",
+            {
+                "report_id": "monthly_sales",
+                "report_storage": {},
+            },
+        )
+        self.assertEqual(status, 200, body)
+        self.assertEqual(json.loads(body)["root"], str(self.app.root / "output"))
+
+    def test_unavailable_override_does_not_block_an_unrelated_report(self):
+        occupied = self.root / "not a directory"
+        occupied.write_text("Unavailable report storage", encoding="utf-8")
+        config = self.app.report("single_row_report")["configuration"]
+        config["output_storage"] = {"root": str(occupied)}
+        write_configuration(self.app.root / "reports/single_row_report", config)
+
+        status, body = http(
+            self.app, "/api/output-preview", "POST", {"report_id": "monthly_sales"}
+        )
+        self.assertEqual(status, 200, body)
+        self.assertEqual(json.loads(body)["root"], str(self.app.root / "output"))
+        new_default = self.root / "new default"
+        self.app.configure_reports({"output_root": str(new_default)})
+        self.assertEqual(self.app.library.describe()["output_root"], str(new_default))
+
     def test_reserved_generated_source_names_are_rejected_before_launch(self):
         config = self.app.report("monthly_sales")["configuration"]
         config["sources"]["CON"] = config["sources"].pop("sales_pack")

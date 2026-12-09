@@ -20,6 +20,7 @@ from report_workbench.dagster_backend.runtime import DagsterRuntime
 from report_workbench.dagster_backend.snapshots import SnapshotCatalog
 from report_workbench.output_artifacts import ArtifactStore
 from report_workbench.output_settings import validate_policy
+from report_workbench.report_delivery import DeliveryStore, delivery_destinations
 from report_workbench.report_library import ReportConflict, ReportLibrary, atomic_text
 from report_workbench.report_workspace import REPORT_PARTITIONS
 
@@ -143,9 +144,12 @@ class ExecutionService:
                 "The report changed before the run started. Reload and try again."
             )
         config = report["configuration"]
-        if config.get("storage_path") is not None:
+        if (
+            config.get("storage_path") is not None
+            and config.get("output_storage") is None
+        ):
             raise ValueError(
-                "Configure the output folder in Folder settings rather than the report's storage_path"
+                "Use report Output settings to replace the legacy storage_path before running in Workbench"
             )
         available = {name: (report_id, name) for name in config["steps"]}
         available.update(
@@ -199,7 +203,14 @@ class ExecutionService:
     ) -> dict:
         entry = None
         try:
-            policy = validate_policy(self.library, self.library.settings, (month,))
+            deliveries = delivery_destinations(config, month, asset_id)
+            policy = validate_policy(
+                self.library,
+                self.library.settings,
+                (month,),
+                focus=(report_id, location),
+                draft=config,
+            )
             prepared = self.catalog.prepare(
                 report_id, location, report["revision"], output_policy=policy
             )
@@ -228,6 +239,8 @@ class ExecutionService:
                 "logs": [],
                 "console": "",
             }
+            if deliveries:
+                entry["delivery_plans"] = deliveries
             self.write(entry)
             api = self.start()
             if self.loaded_snapshot != prepared.snapshot_id:
@@ -277,7 +290,17 @@ class ExecutionService:
             self.write(entry)
 
     def public(self, entry: dict) -> dict:
-        result = {key: value for key, value in entry.items() if key != "configuration"}
+        result = {
+            key: value
+            for key, value in entry.items()
+            if key not in {"configuration", "delivery_plans"}
+        }
+        if entry.get("delivery_plans"):
+            result["deliveries"] = DeliveryStore(self.root).statuses(
+                entry["id"],
+                entry["delivery_plans"],
+                terminal=entry["status"] in TERMINAL,
+            )
         if entry.get("cancel_error"):
             result["engine_warning"] = entry["cancel_error"]
         result["asset_nodes"] = self.projection.nodes(entry) or entry.get("nodes", {})

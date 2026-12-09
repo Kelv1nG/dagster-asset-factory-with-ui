@@ -78,6 +78,7 @@ class ArtifactStore:
         files: list[tuple[str, Path]],
         *,
         published_at: int | None = None,
+        report_fingerprint: str | None = None,
     ) -> list[dict]:
         validate_identity(report, period, location)
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", launch_id):
@@ -105,6 +106,11 @@ class ArtifactStore:
                     "name": path.name,
                     "path": str(path),
                     "published_at": when,
+                    **(
+                        {"fingerprint": report_fingerprint}
+                        if stage == "reports" and report_fingerprint
+                        else {}
+                    ),
                 }
             )
         exact_path(self.folder)

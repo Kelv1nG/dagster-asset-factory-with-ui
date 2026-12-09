@@ -2,14 +2,37 @@
   import ReportBindings from './ReportBindings.svelte';
   import Icon from './Icon.svelte';
   import SettingField from './SettingField.svelte';
+  import { api } from '../lib/api.js';
   import { TYPES } from '../lib/graph.mjs';
   import { FIELD_LABELS, excelSelectionMode, fieldsFor, sourceFilename, stopBodyMode } from '../lib/settings.js';
 
-  let { node, config, sql, invalidValues, busy, bindingDraft, onbindings, onfield, onsql, ondependency, onrename, onremove, onrun } = $props();
+  let { node, config, sql, invalidValues, busy, bindingDraft, month, location, onbindings, onfield, onsql, ondependency, onrename, onremove, onrun } = $props();
   const type = $derived(node ? TYPES[node.type] : null);
   const upstream = $derived(node ? Object.keys(config.steps).filter((name) => name !== node.id) : []);
   const fields = $derived(node ? fieldsFor(node) : []);
   const bodyGroupOpen = new WeakMap();
+  let deliveryPreview = $state(null);
+  let deliveryError = $state('');
+
+  $effect(() => {
+    deliveryPreview = null;
+    deliveryError = '';
+    if (node?.type !== 'excel_report' || !node.settings.delivery_folder?.trim()) return;
+    const request = {
+      report_id: config.report_id, month, location, output_filename: node.settings.output_filename,
+      report_storage: config.output_storage || {}, delivery_folder: node.settings.delivery_folder,
+    };
+    let current = true;
+    const timer = setTimeout(async () => {
+      try {
+        const preview = await api('/api/output-preview', 'POST', request);
+        if (current) deliveryPreview = preview;
+      } catch (error) {
+        if (current) deliveryError = error.message;
+      }
+    }, 150);
+    return () => { current = false; clearTimeout(timer); };
+  });
 
   function bodyDisclosure(element, settings) {
     element.open = bodyGroupOpen.get(settings) ?? stopBodyMode(settings) !== 'default';
@@ -204,6 +227,13 @@
             disabled={busy}
             onchange={(key, text) => onfield(node, key, text)}
           />
+        {/if}
+        {#if field.key === 'delivery_folder'}
+          <p class="group-note">Copy the finished workbook to a local or network folder. Add {'{period}'} as the final folder to keep months separate.</p>
+          {#if deliveryError}<p class="group-note" role="status">{deliveryError}</p>{/if}
+          {#if deliveryPreview?.delivery_path}
+            <p class="group-note" data-delivery-preview>Generated: {deliveryPreview.report_path}<br />Delivered: {deliveryPreview.delivery_path}</p>
+          {/if}
         {/if}
       {/each}
       {#if node.type === 'excel_report'}

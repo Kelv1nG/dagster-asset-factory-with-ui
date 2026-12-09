@@ -69,6 +69,11 @@ def _resolve_steps(
     }
 
 
+class ReportOutputStorage(dg.Model, dg.Resolvable):
+    root: str | None = None
+    layout: str | None = None
+
+
 class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
     """Own the shared identity and dependency graph of one report.
 
@@ -84,6 +89,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
 
     report_id: str
     storage_path: Annotated[str, Field(min_length=1)] | None = None
+    output_storage: ReportOutputStorage | None = None
     sources: dict[str, ReportSource] = Field(default_factory=dict)
     steps: Annotated[
         dict[str, ReportStep],
@@ -289,6 +295,8 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                     partial(step.run, **run_kwargs),
                     storage_path=storage,
                     validate_paths=validate_paths,
+                    deliver=isinstance(step, ExcelReportStep)
+                    and bool(step.delivery_folder),
                 )
             )
         return dg.Definitions.merge(*definitions)

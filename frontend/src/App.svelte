@@ -13,6 +13,7 @@
   import NameDialog from './components/NameDialog.svelte';
   import WorkspacePanels from './components/WorkspacePanels.svelte';
   import ReportFolders from './components/ReportFolders.svelte';
+  import ReportOutputSettings from './components/ReportOutputSettings.svelte';
   import { createWorkbench } from './lib/workbench.svelte.js';
   import { createBatchRuns } from './lib/batch-runs.svelte.js';
   import { loadTheme, setTheme, toggleTheme } from './lib/theme.js';
@@ -34,6 +35,7 @@
       && typeof node.settings.dbt_model === 'string')
     .map((node) => node.settings.dbt_model));
   const latest = $derived(workbench.currentRun);
+  let reportOutputOpen = $state(false);
 
   onMount(() => {
     setTheme(theme);
@@ -176,6 +178,9 @@
       <p class="description">From source workbook to finished report, one step at a time.</p>
     </div>
     <div class="heading-actions">
+      <button id="report-output-settings" class="button secondary" disabled={!model.config || workbench.busy} onclick={() => { reportOutputOpen = true; }}>
+        <Icon name="folder" size={16} />Output settings
+      </button>
       <button id="duplicate" class="button secondary" disabled={!model.config || workbench.busy} onclick={duplicate}>
         <Icon name="copy" size={16} />{model.reportLocation === 'shared' ? 'Save local copy' : 'Save a copy'}
       </button>
@@ -280,6 +285,8 @@
           sql={model.sql}
           invalidValues={model.invalidValues}
           busy={workbench.busy}
+          month={model.month}
+          location={model.reportLocation}
           bindingDraft={workbench.bindingDrafts.get(selectedNode?.settings)}
           onbindings={workbench.updateBindings}
           onfield={workbench.updateField}
@@ -314,7 +321,7 @@
   {/if}
   {/if}
 
-  <footer class="page-footer"><span>Output: {model.workspace?.report_settings?.output_root || model.workspace?.report_settings?.default_output_root || 'Inside your sandbox: output'}</span><span>No schedules · Run when you’re ready</span></footer>
+  <footer class="page-footer"><span>Output: {model.config?.output_storage?.root || (!model.config?.output_storage && model.config?.storage_path) || model.workspace?.report_settings?.output_root || model.workspace?.report_settings?.default_output_root || 'Inside your sandbox: output'}</span><span>No schedules · Run when you’re ready</span></footer>
 </main>
 
 {#if model.toast}<div class="toast" role="status" aria-live="polite">{model.toast}</div>{/if}
@@ -342,6 +349,27 @@
     onsubmit={workbench.configureFolders}
     oncancel={() => { model.foldersOpen = false; }}
   />
+{/if}
+{#if reportOutputOpen && model.config}
+  {#key model.config}
+    <ReportOutputSettings
+      storage={model.config.output_storage}
+      defaults={model.workspace?.report_settings}
+      reportId={model.reportId}
+      month={model.month}
+      location={model.reportLocation}
+      filename={Object.values(model.config.steps).find((step) => step.type === 'excel_report')?.output_filename}
+      writable={model.reportWritable}
+      legacyPath={model.config.storage_path}
+      onapply={(storage) => {
+        if (Object.keys(storage).length || model.config.storage_path) model.config.output_storage = storage;
+        else delete model.config.output_storage;
+        reportOutputOpen = false;
+        workbench.changed();
+      }}
+      oncancel={() => { reportOutputOpen = false; }}
+    />
+  {/key}
 {/if}
 
 <style>

@@ -31,6 +31,13 @@ def cancel_run(launch_id: str, workspace: WorkspaceDependency) -> dict[str, Any]
     return workspace.cancel(launch_id)
 
 
+@router.post("/api/runs/{launch_id}/deliveries/{asset_id}/retry")
+def retry_delivery(
+    launch_id: str, asset_id: str, workspace: WorkspaceDependency
+) -> dict[str, Any]:
+    return workspace.retry_delivery(launch_id, asset_id)
+
+
 @router.get("/api/runs", summary="Read recent runs, step statuses, and logs")
 def read_runs(workspace: WorkspaceDependency) -> list[dict[str, Any]]:
     return workspace.runs()

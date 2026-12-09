@@ -1,0 +1,431 @@
+"""Copy a registered Excel report and track delivery separately from rendering."""
+
+import hashlib
+import json
+import os
+import re
+import tempfile
+from datetime import date
+from pathlib import Path
+from uuid import uuid4
+
+import yaml
+
+from report_workbench.output_artifacts import ArtifactStore
+from report_workbench.output_layout import (
+    STAGES,
+    OutputPolicy,
+    effective_output_policy,
+    exact_path,
+    validate_segment,
+    validate_workbook_filename,
+)
+from report_workbench.output_ownership import MARKER
+from report_workbench.period_headers import resolve_raw_period_path
+from report_workbench.report_library import (
+    ReportLibrary,
+    atomic_text,
+    read_configuration,
+    reference_path,
+)
+
+
+def resolve_delivery_path(folder: str, period: str, filename: str) -> Path:
+    validate_workbook_filename(filename)
+    if not re.fullmatch(r"\d{4}-\d{2}", period):
+        raise ValueError("Delivery period must use YYYY-MM")
+    date.fromisoformat(period + "-01")
+    path = Path(folder.strip())
+    if not path.is_absolute() or path.drive.startswith(("\\\\?\\", "\\\\.\\")):
+        raise ValueError("Delivery folder must be an absolute local or network path")
+    if path.drive.startswith("\\\\"):
+        for segment in path.drive[2:].split("\\"):
+            validate_segment(segment, template=True)
+    tokens = path.parts[1:]
+    for index, segment in enumerate(tokens):
+        if segment == "{period}" and index == len(tokens) - 1:
+            continue
+        validate_segment(segment, template=True)
+    result = path.with_name(period) if path.name == "{period}" else path
+    if len(str(result / filename)) >= 260:
+        raise ValueError("Delivery path is too long for the Windows runtime")
+    return result / filename
+
+
+def delivery_destinations(config: dict, period: str, asset_id: str | None) -> dict:
+    paths = {}
+    for name, step in config["steps"].items():
+        if asset_id is not None and name != asset_id:
+            continue
+        folder = step.get("delivery_folder")
+        if step["type"] != "excel_report" or not folder or not folder.strip():
+            continue
+        if (
+            config.get("storage_path") is not None
+            and config.get("output_storage") is None
+        ):
+            raise ValueError(
+                "Set report output storage before enabling delivery for a legacy report"
+            )
+        path = resolve_delivery_path(folder, period, step["output_filename"])
+        paths[name] = {
+            "path": str(path),
+            "create_period": Path(folder.strip()).name == "{period}",
+        }
+    return paths
+
+
+def _fingerprint(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _is_under(path: Path, directory: Path) -> bool:
+    return Path(str(path).casefold()).is_relative_to(Path(str(directory).casefold()))
+
+
+def _is_managed_stage(
+    path: Path, policy: OutputPolicy, report: str, location: str
+) -> bool:
+    scope = policy.root / "shared" if location == "shared" else policy.root
+    if not _is_under(path, scope):
+        return False
+    relative = Path(str(path).casefold()).relative_to(Path(str(scope).casefold()))
+    layout = policy.template.casefold().split("/")
+    if len(relative.parts) < len(layout):
+        return False
+    for token, segment in zip(layout, relative.parts):
+        if token == "{period}":
+            if not re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", segment):
+                return False
+        elif token == "{stage}":
+            if segment not in STAGES:
+                return False
+        elif segment != (report.casefold() if token == "{report}" else token):
+            return False
+    return True
+
+
+def _move_to_new_path(source: Path, destination: Path) -> None:
+    if os.name == "nt":
+        source.rename(destination)  # Windows rename fails if the destination exists.
+    else:
+        os.link(source, destination)
+        source.unlink()
+
+
+class DeliveryStore:
+    def __init__(self, sandbox: Path):
+        self.sandbox = sandbox
+        self.folder = sandbox / "state" / "report-deliveries"
+
+    def _receipt_path(self, launch_id: str, asset_id: str) -> Path:
+        if not re.fullmatch(r"[a-f0-9]{32}", launch_id) or not re.fullmatch(
+            r"[A-Za-z_][A-Za-z0-9_]*", asset_id
+        ):
+            raise ValueError("Invalid report delivery identifier")
+        return exact_path(self.folder / launch_id / (asset_id + ".json"))
+
+    def _read(self, launch_id: str, asset_id: str) -> dict | None:
+        try:
+            return json.loads(
+                self._receipt_path(launch_id, asset_id).read_text(encoding="utf-8")
+            )
+        except FileNotFoundError:
+            return None
+
+    def _write(self, receipt: dict) -> None:
+        atomic_text(
+            self._receipt_path(receipt["run_id"], receipt["asset_id"]),
+            json.dumps(receipt),
+        )
+
+    def statuses(self, launch_id: str, plans: dict, *, terminal: bool) -> list[dict]:
+        results = []
+        published = None
+        for name, plan in plans.items():
+            receipt = self._read(launch_id, name)
+            if receipt is None:
+                if not terminal:
+                    results.append(
+                        {"asset_id": name, "path": plan["path"], "status": "pending"}
+                    )
+                    continue
+                if published is None:
+                    published = self._published_reports(launch_id)
+                if name not in published:
+                    continue  # No rendered workbook reached the delivery step.
+                receipt = self._registered_delivery(published[name], plan)
+            status = receipt["status"]
+            if terminal and status == "copying":
+                status = "interrupted"
+            results.append(
+                {
+                    "asset_id": name,
+                    "path": receipt["path"],
+                    "status": status,
+                    "error": receipt.get("error"),
+                }
+            )
+        return results
+
+    def _published_reports(self, launch_id: str) -> dict:
+        return {
+            record["asset_id"]: record
+            for record in ArtifactStore(self.sandbox).entries()
+            if record["run_id"] == launch_id and record["stage"] == "reports"
+        }
+
+    def _delivered(self, destination: Path) -> list[dict]:
+        entries = []
+        for file in exact_path(self.folder).glob("*/*.json"):
+            try:
+                record = self._read(file.parent.name, file.stem)
+            except (OSError, ValueError):
+                continue
+            if (
+                record
+                and record["status"] == "delivered"
+                and record["path"].casefold() == str(destination).casefold()
+            ):
+                entries.append(record)
+        return entries
+
+    def _check_destination(self, destination: Path, period: str) -> None:
+        library = ReportLibrary(self.sandbox)
+        protected = [
+            self.sandbox / part
+            for part in (
+                "reports",
+                "resources",
+                "workspaces",
+                "state",
+                "runs",
+                "execution",
+            )
+        ]
+        roots = [("local", library.local)]
+        if library.settings.get("shared_reports_path"):
+            shared = Path(library.settings["shared_reports_path"])
+            roots.append(("shared", shared))
+            protected.append(shared)
+        if any(_is_under(destination, path.resolve()) for path in protected):
+            raise ValueError(
+                "Delivery destination overlaps a report definition or app runtime folder"
+            )
+        if any((parent / MARKER).exists() for parent in destination.parents):
+            raise ValueError("Choose a destination outside the managed output folders")
+        for artifact in ArtifactStore(self.sandbox).entries():
+            if _is_under(destination, Path(artifact["path"]).parent):
+                raise ValueError(
+                    "Choose a destination outside the managed output folders"
+                )
+        reporting_period = date.fromisoformat(period + "-01")
+        for location, root in roots:
+            for definition in root.glob("*/defs.yaml"):
+                config = read_configuration(definition.parent)
+                policy = effective_output_policy(
+                    self.sandbox,
+                    library.settings,
+                    config.get("output_storage"),
+                    check_filesystem=False,
+                )
+                if _is_managed_stage(
+                    destination, policy, config["report_id"], location
+                ):
+                    raise ValueError(
+                        "Choose a destination outside the managed output folders"
+                    )
+                originals = [
+                    resolve_raw_period_path(source["path"], reporting_period)
+                    for source in config.get("sources", {}).values()
+                ]
+                for step in config["steps"].values():
+                    if step.get("source_path"):
+                        originals.append(
+                            resolve_raw_period_path(
+                                step["source_path"], reporting_period
+                            )
+                        )
+                    if step.get("template_path"):
+                        originals.append(step["template_path"])
+                if any(
+                    str(reference_path(definition.parent, value)).casefold()
+                    == str(destination).casefold()
+                    for value in originals
+                ):
+                    raise ValueError(
+                        "Delivery destination overlaps an original workbook or template"
+                    )
+
+    def deliver(
+        self, artifact: dict, destination: Path, *, create_period: bool = False
+    ) -> dict:
+        if artifact["stage"] != "reports":
+            raise ValueError("Only a completed Excel report can be delivered")
+        return self._attempt(
+            self._registered_delivery(
+                artifact, {"path": str(destination), "create_period": create_period}
+            )
+        )
+
+    @staticmethod
+    def _registered_delivery(artifact: dict, plan: dict) -> dict:
+        return {
+            **{
+                key: artifact[key]
+                for key in ("run_id", "asset_id", "report_id", "location", "period")
+            },
+            "artifact_id": artifact["id"],
+            "path": plan["path"],
+            "create_period": plan["create_period"],
+            "fingerprint": artifact.get("fingerprint"),
+            "created_at": artifact["published_at"],
+            "status": "copying",
+        }
+
+    def retry(self, launch_id: str, asset_id: str) -> dict:
+        receipt = self._read(launch_id, asset_id)
+        if receipt is None:
+            journal = self.sandbox / "runs" / (launch_id + ".json")
+            entry = json.loads(exact_path(journal).read_text(encoding="utf-8"))
+            plan = entry.get("delivery_plans", {}).get(asset_id)
+            artifact = self._published_reports(launch_id).get(asset_id)
+            if plan and artifact:
+                receipt = self._registered_delivery(artifact, plan)
+        if not receipt or receipt["status"] not in {"failed", "copying"}:
+            raise ValueError("There is no failed or interrupted delivery to retry")
+        if receipt["fingerprint"] is None:
+            raise ValueError(
+                "The original workbook could not be verified. Run the report again to deliver it."
+            )
+        source = ArtifactStore(self.sandbox).download(receipt["artifact_id"])
+        if _fingerprint(source) != receipt["fingerprint"]:
+            raise ValueError("The workbook from this run has been replaced")
+        if any(
+            item["created_at"] > receipt["created_at"]
+            for item in self._delivered(Path(receipt["path"]))
+        ):
+            raise ValueError("A newer delivery already uses this destination")
+        return self._attempt(receipt)
+
+    def _attempt(self, receipt: dict) -> dict:
+        receipt = {**receipt, "status": "copying", "error": None}
+        self._write(receipt)
+        try:
+            source = ArtifactStore(self.sandbox).download(receipt["artifact_id"])
+            if receipt["fingerprint"] is None:
+                receipt["fingerprint"] = _fingerprint(source)
+                self._write(receipt)
+            self._copy(receipt, source)
+        except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as error:
+            receipt.update(status="failed", error=str(error))
+        else:
+            receipt["status"] = "delivered"
+        self._write(receipt)
+        return receipt
+
+    def _copy(self, receipt: dict, source: Path) -> None:
+        destination = exact_path(Path(receipt["path"]))
+        folder = destination.parent
+        self._check_destination(destination, receipt["period"])
+        if receipt["create_period"] and folder.parent.is_dir():
+            folder.mkdir(exist_ok=True)
+        if not folder.is_dir():
+            raise ValueError(f"Delivery folder is unavailable: {folder}")
+        if receipt.get("backup_name") and self._recover_replacement(
+            receipt, destination
+        ):
+            return
+        previous = max(
+            self._delivered(destination),
+            key=lambda item: item["created_at"],
+            default=None,
+        )
+        owns_file = previous is not None and all(
+            previous[key] == receipt[key]
+            for key in ("report_id", "location", "asset_id", "period")
+        )
+        with tempfile.NamedTemporaryFile(
+            dir=folder, prefix=".delivery-", suffix=".tmp", delete=False
+        ) as stream:
+            temporary = Path(stream.name)
+            try:
+                with source.open("rb") as workbook:
+                    digest = hashlib.sha256()
+                    for chunk in iter(lambda: workbook.read(1024 * 1024), b""):
+                        stream.write(chunk)
+                        digest.update(chunk)
+            except BaseException:
+                stream.close()
+                temporary.unlink(missing_ok=True)
+                raise
+        try:
+            if digest.hexdigest() != receipt["fingerprint"]:
+                raise ValueError(
+                    "The workbook was replaced while delivery was starting"
+                )
+            exact_path(destination)
+            if destination.exists():
+                if (
+                    not owns_file
+                    or _fingerprint(destination) != previous["fingerprint"]
+                ):
+                    raise ValueError(
+                        f"Delivery would overwrite an existing workbook: {destination}"
+                    )
+                self._replace(receipt, temporary, destination, previous["fingerprint"])
+            else:
+                _move_to_new_path(temporary, destination)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+    def _replace(
+        self,
+        receipt: dict,
+        temporary: Path,
+        destination: Path,
+        previous_fingerprint: str,
+    ) -> None:
+        # Verify the actual file moved aside, then install without overwriting
+        # anything that arrived at the destination in the meantime.
+        backup = destination.with_name(f".delivery-{uuid4().hex}.bak")
+        receipt.update(backup_name=backup.name, backup_fingerprint=previous_fingerprint)
+        self._write(receipt)
+        destination.rename(backup)
+        try:
+            if _fingerprint(backup) != previous_fingerprint:
+                raise ValueError(
+                    f"The delivery workbook changed while it was being replaced: {destination}"
+                )
+            _move_to_new_path(temporary, destination)
+        except (OSError, ValueError):
+            self._restore_replacement(backup, destination)
+            raise
+        backup.unlink()
+
+    @staticmethod
+    def _restore_replacement(backup: Path, destination: Path) -> None:
+        try:
+            _move_to_new_path(backup, destination)
+        except OSError as error:
+            raise ValueError(
+                f"Could not restore the previous workbook. It is saved at {backup}"
+            ) from error
+
+    def _recover_replacement(self, receipt: dict, destination: Path) -> bool:
+        backup_name = receipt["backup_name"]
+        if not re.fullmatch(r"\.delivery-[a-f0-9]{32}\.bak", backup_name):
+            raise ValueError("Invalid saved delivery backup")
+        backup = exact_path(destination.with_name(backup_name))
+        if destination.exists() and _fingerprint(destination) == receipt["fingerprint"]:
+            if backup.exists():
+                if _fingerprint(backup) != receipt["backup_fingerprint"]:
+                    raise ValueError(
+                        f"The previous workbook changed during delivery. It is saved at {backup}"
+                    )
+                backup.unlink()
+            return True
+        if backup.exists():
+            self._restore_replacement(backup, destination)
+        return False

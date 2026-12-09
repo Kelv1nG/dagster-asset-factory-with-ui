@@ -2,7 +2,7 @@
 
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import InitVar, dataclass
 from datetime import date
 from pathlib import Path
 
@@ -60,16 +60,18 @@ def exact_path(path: Path) -> Path:
 class OutputPolicy:
     root: Path
     template: str = DEFAULT_TEMPLATE
+    check_filesystem: InitVar[bool] = True
 
-    def __post_init__(self):
+    def __post_init__(self, check_filesystem: bool):
         root = Path(self.root).expanduser()
         if not root.is_absolute():
             raise ValueError("Output folder must be an absolute path")
         root = Path(os.path.abspath(root))
-        exact_path(root)
+        if check_filesystem:
+            exact_path(root)
         for segment in root.parts[1:]:
             validate_segment(segment)
-        if root.exists() and not root.is_dir():
+        if check_filesystem and root.exists() and not root.is_dir():
             raise ValueError("Output folder must be a directory")
         template = self.template.replace("\\", "/")
         parts = template.split("/")
@@ -101,7 +103,13 @@ class OutputPolicy:
         return {"root": str(self.root), "template": self.template}
 
     def directory(
-        self, report: str, period: str, stage: str, location: str = "local"
+        self,
+        report: str,
+        period: str,
+        stage: str,
+        location: str = "local",
+        *,
+        check_filesystem: bool = True,
     ) -> Path:
         validate_identity(report, period, location)
         if stage not in STAGES:
@@ -113,12 +121,15 @@ class OutputPolicy:
             raise ValueError(
                 "Output path is too long for the Windows runtime; choose a shorter root or layout"
             )
-        exact_path(path)
-        existing = path
-        while not existing.exists() and existing != existing.parent:
-            existing = existing.parent
-        if not existing.is_dir():
-            raise ValueError(f"Output folder is occupied by a regular file: {existing}")
+        if check_filesystem:
+            exact_path(path)
+            existing = path
+            while not existing.exists() and existing != existing.parent:
+                existing = existing.parent
+            if not existing.is_dir():
+                raise ValueError(
+                    f"Output folder is unavailable or occupied by a file: {existing}"
+                )
         if not path.is_relative_to(scope):
             raise ValueError("Output path escapes its root")
         return path
@@ -138,3 +149,24 @@ class OutputPolicy:
         if path.exists() and not path.is_file():
             raise ValueError(f"Workbook destination is occupied by a directory: {path}")
         return exact_path(path)
+
+
+def effective_output_policy(
+    sandbox: Path,
+    settings: dict,
+    report_storage: dict | None = None,
+    *,
+    check_filesystem: bool = True,
+) -> OutputPolicy:
+    storage = report_storage or {}
+    root = (storage.get("root") or "").strip() or (
+        settings.get("output_root") or ""
+    ).strip()
+    layout = (storage.get("layout") or "").strip() or settings.get(
+        "output_template", DEFAULT_TEMPLATE
+    )
+    return OutputPolicy(
+        Path(root) if root else sandbox / "output",
+        layout,
+        check_filesystem=check_filesystem,
+    )

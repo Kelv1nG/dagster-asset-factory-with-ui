@@ -1,5 +1,6 @@
 """Render an authored workbook from this report partition's DuckDB results."""
 
+import hashlib
 from pathlib import Path
 from typing import Literal
 
@@ -38,6 +39,7 @@ class ExcelReportStep(dg.Model, dg.Resolvable):
     depends_on: list[str] = Field(default_factory=list)
     template_path: str
     output_filename: str
+    delivery_folder: str | None = None
     table_bindings: dict[str, str]
     row_bindings: dict[str, str] = Field(default_factory=dict)
     scalar_bindings: dict[str, str]
@@ -134,9 +136,14 @@ class ExcelReportStep(dg.Model, dg.Resolvable):
         # Publish only after a complete render, preserving the last report on failure.
         with atomic_output(output) as temporary:
             result = render_workbook(template, temporary, context)
+            fingerprint = None
+            if self.delivery_folder and self.delivery_folder.strip():
+                with temporary.open("rb") as workbook:
+                    fingerprint = hashlib.file_digest(workbook, "sha256").hexdigest()
         return {
             "database_path": str(workspace.database_path),
             "report_path": str(output),
             "template_path": str(template),
             "diagnostic_count": len(result.diagnostics),
+            **({"report_fingerprint": fingerprint} if fingerprint else {}),
         }

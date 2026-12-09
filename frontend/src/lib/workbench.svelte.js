@@ -9,6 +9,7 @@ export function createWorkbench() {
     reportId: 'monthly_sales',
     reportLocation: 'local',
     reportPath: '',
+    reportWritable: true,
     revision: null,
     conflict: false,
     foldersOpen: false,
@@ -104,6 +105,7 @@ export function createWorkbench() {
     model.reportId = reportId;
     model.reportLocation = report.location || location;
     model.reportPath = report.path || '';
+    model.reportWritable = report.writable !== false;
     model.revision = report.revision;
     model.conflict = false;
     model.workspace = workspace;
@@ -276,7 +278,7 @@ export function createWorkbench() {
           }
         } else settings[value] = marker;
         extractionDrafts.set(settings, inactive);
-      } else if ((key === 'source' || key === 'marker_header') && !value) {
+      } else if ((key === 'source' || key === 'marker_header' || key === 'delivery_folder') && !value.trim()) {
         delete node.settings[key];
       } else {
         if (key === 'columns' && node.settings.columns?.includes(node.settings.marker_header)

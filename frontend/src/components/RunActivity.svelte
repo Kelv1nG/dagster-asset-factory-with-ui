@@ -2,6 +2,7 @@
   import { tick } from 'svelte';
   import Icon from './Icon.svelte';
   import StatusBadge from './StatusBadge.svelte';
+  import { api } from '../lib/api.js';
   let { run, files, open, ontoggle, activeRun = null, canceling = false, oncancel } = $props();
   const canCancel = $derived(activeRun?.backend === 'dagster-api' && ['QUEUED', 'RUNNING', 'CANCELING'].includes(activeRun.status));
   const tabs = [
@@ -11,6 +12,9 @@
   let selectedTab = $state('run-activity');
   const awaitingLogs = $derived(['QUEUED', 'RUNNING', 'CANCELING'].includes(run?.status));
   let logElement = $state(null);
+  let deliveryUpdates = $state({});
+  let retrying = $state(false);
+  let retryError = $state('');
   const lines = $derived((run?.logs || []).map(
     (log) => `${new Date(log.time * 1000).toLocaleTimeString()}  ${log.message}`,
   ).join('\n'));
@@ -28,6 +32,21 @@
   function selectTab(id) {
     selectedTab = id;
     if (!open) ontoggle();
+  }
+
+  async function retryDelivery(assetId) {
+    const launchId = run.id;
+    retrying = true;
+    retryError = '';
+    try {
+      const result = await api('/api/runs/' + encodeURIComponent(launchId)
+        + '/deliveries/' + encodeURIComponent(assetId) + '/retry', 'POST');
+      deliveryUpdates[launchId + '/' + assetId] = result;
+    } catch (error) {
+      if (run?.id === launchId) retryError = error.message;
+    } finally {
+      retrying = false;
+    }
   }
 
   function onTabKeydown(event, index) {
@@ -82,6 +101,22 @@
           {#if run.duration !== undefined}<span>{run.duration}s</span>{/if}
         </header>
         {#if run.error}<p class="run-error">{run.error}</p>{/if}
+        {#each run.deliveries || [] as delivery (delivery.asset_id)}
+          {@const result = deliveryUpdates[run.id + '/' + delivery.asset_id] || delivery}
+          <div class="file-note">
+            <strong>{delivery.asset_id} · {({
+              pending: 'Delivery pending', copying: 'Copying workbook', delivered: 'Delivered',
+              failed: 'Report generated · Delivery failed', interrupted: 'Delivery interrupted',
+            })[result.status]}</strong>
+            <div class="delivery-path">{result.path}</div>
+            {#if result.error}<div>{result.error}</div>{/if}
+            {#if ['failed', 'interrupted'].includes(result.status)}
+              <button class="button small secondary" disabled={retrying || awaitingLogs || canCancel}
+                onclick={() => retryDelivery(delivery.asset_id)}>Retry delivery</button>
+            {/if}
+          </div>
+        {/each}
+        {#if retryError}<p class="file-note" role="status">{retryError}</p>{/if}
         <pre class="run-logs" id="run-logs" bind:this={logElement}>{lines || (awaitingLogs ? 'Starting report engine…' : 'No structured logs for this run.')}</pre>
         {#if files.length}
           <p class="file-note">Published files · Reruns can replace files at the same path.</p>
@@ -125,6 +160,7 @@
 
 <style>
   .file-note { margin: 8px 16px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+  .delivery-path { overflow-wrap: anywhere; }
   .activity-controls {
     display: flex;
     flex: none;

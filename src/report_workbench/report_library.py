@@ -811,6 +811,8 @@ class ReportLibrary:
             "revision": before,
             "location": location,
             "path": str(folder),
+            "writable": os.access(folder, os.W_OK)
+            and os.access(folder / "defs.yaml", os.W_OK),
         }
         if revision(folder) != before:
             raise ReportConflict(
@@ -886,14 +888,33 @@ class ReportLibrary:
             configuration = data["configuration"]
             if configuration["report_id"] != report_id:
                 raise ValueError("Save a copy to use a different report ID")
-            if configuration.get("storage_path") is not None:
+            saved = read_configuration(folder)
+            if (
+                configuration.get("storage_path") is not None
+                and configuration.get("output_storage") is None
+            ):
                 raise ValueError(
                     "Use the sandbox's default output storage in this prototype"
                 )
             validate(configuration)
+            from report_workbench.report_delivery import delivery_destinations
+
+            delivery_destinations(configuration, "2026-12", None)
+            if (
+                configuration.get("output_storage") is not None
+                or saved.get("output_storage") is not None
+            ):
+                from report_workbench.output_settings import validate_policy
+
+                validate_policy(
+                    self,
+                    self.settings,
+                    focus=(report_id, location),
+                    draft=configuration,
+                )
             previous = {
                 model_key(folder, step)
-                for step in read_configuration(folder)["steps"].values()
+                for step in saved["steps"].values()
                 if step["type"] == "dbt_table"
             }
             models = sql_model_writes(

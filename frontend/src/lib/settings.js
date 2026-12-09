@@ -17,6 +17,7 @@ export const FIELD_LABELS = {
   project_dir: 'dbt project folder',
   template_path: 'Template workbook',
   output_filename: 'Output filename',
+  delivery_folder: 'Delivery folder',
 };
 
 const JSON_FIELDS = new Set(['columns', 'column_types']);
@@ -69,7 +70,7 @@ export function fieldsFor(node) {
       'column_types',
     ],
     dbt_table: [],
-    excel_report: ['template_path', 'output_filename'],
+    excel_report: ['template_path', 'output_filename', 'delivery_folder'],
   }[node.type];
   return keys.map((key) => ({
     key,

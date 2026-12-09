@@ -117,13 +117,18 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
       result = { name: 'analyst-sandbox', path: '/sandbox', reports: entries, report_settings: settings, warnings: [], build_id: buildId };
     } else if (url === '/api/output-preview') {
       const proposal = JSON.parse(options.body);
-      if (proposal.output_template.includes('..')) {
+      if (proposal.output_template?.includes('..')) {
         return { ok: false, status: 400, json: async () => ({ error: 'Invalid folder layout' }) };
       }
-      const root = proposal.output_root || '/sandbox/output';
-      const template = proposal.output_template || '{report}/{period}/{stage}';
+      const root = proposal.report_storage?.root || proposal.output_root || '/sandbox/output';
+      const template = proposal.report_storage?.layout || proposal.output_template || '{report}/{period}/{stage}';
       const relative = template.replace('{report}', proposal.report_id).replace('{period}', proposal.month).replace('{stage}', 'reports');
-      result = { report_path: `${root}${proposal.location === 'shared' ? '/shared' : ''}/${relative}/${proposal.output_filename}` };
+      result = {
+        report_path: `${root}${proposal.location === 'shared' ? '/shared' : ''}/${relative}/${proposal.output_filename}`,
+        directories: Object.fromEntries(['sources', 'inputs', 'processed', 'reports'].map(stage =>
+          [stage, `${root}/${relative.replace('reports', stage)}`])),
+      };
+      if (proposal.delivery_folder) result.delivery_path = `${proposal.delivery_folder.replace('{period}', proposal.month)}/${proposal.output_filename}`;
     } else if (url === '/api/settings') {
       settings = { ...settings, ...JSON.parse(options.body) };
       result = settings;
@@ -193,6 +198,9 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
     } else if (url === '/api/runs/launch-one/cancel' && options.method === 'POST') {
       runs[0].status = 'CANCELING';
       result = runs[0];
+    } else if (url === '/api/runs/launch-one/deliveries/report/retry' && options.method === 'POST') {
+      result = runs[0].deliveries[0];
+      Object.assign(result, { status: 'delivered', error: null });
     } else if (url === '/api/runs') {
       const snapshot = JSON.stringify(runs);
       if (delayRuns) {
@@ -1881,6 +1889,53 @@ test('output folder settings preview customization and save it with report prefe
     assert.equal(saved.output_template, '{period}/{report}/{stage}');
     assert.equal(saved.default_location, 'local');
     assert.ok(app.document.querySelector('.page-footer').textContent.includes('/custom'));
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('report output settings preview and save only the selected report override', async () => {
+  const app = await openApp();
+  try {
+    await app.click('#report-output-settings');
+    const input = app.byId('report-output-root');
+    assert.ok(input);
+    input.value = '/sales-exports';
+    input.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    await waitFor(() => app.byId('report-output-preview')?.textContent.includes('/sales-exports/monthly_sales/2026-10/inputs'));
+    await app.click('#apply-report-output-settings');
+    assert.match(app.byId('draft-state').textContent, /Unsaved/);
+    await app.click('#save');
+    await waitFor(() => app.calls.some(call => call.options.method === 'PUT' && call.url.startsWith('/api/report?')));
+    const call = app.calls.find(call => call.options.method === 'PUT' && call.url.startsWith('/api/report?'));
+    assert.deepEqual(JSON.parse(call.options.body).configuration.output_storage, { root: '/sales-exports' });
+    assert.ok(!app.calls.some(call => call.url === '/api/settings'));
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('Excel report delivery previews the copy and retries a failed delivery from Run Activity', async () => {
+  const app = await openApp();
+  try {
+    await app.click('[aria-label="Configure report"]');
+    const field = app.document.querySelector('[data-field="delivery_folder"]');
+    assert.ok(field);
+    field.value = '/finance/{period}';
+    field.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    await waitFor(() => app.document.querySelector('[data-delivery-preview]')?.textContent.includes('/finance/2026-10/monthly_sales.xlsx'));
+    await app.click('#run');
+    await waitFor(() => app.runs.length === 1);
+    const saved = app.calls.find(call => call.options.method === 'PUT' && call.url.startsWith('/api/report?'));
+    assert.equal(JSON.parse(saved.options.body).configuration.steps.report.delivery_folder, '/finance/{period}');
+    Object.assign(app.runs[0], { status: 'SUCCESS', deliveries: [{
+      asset_id: 'report', status: 'failed', path: '/finance/2026-10/monthly_sales.xlsx', error: 'Folder unavailable',
+    }] });
+    await app.poll();
+    await waitFor(() => app.byId('run-detail')?.textContent.includes('Delivery failed'));
+    const retry = [...app.byId('run-detail').querySelectorAll('button')].find(button => button.textContent === 'Retry delivery');
+    retry.click();
+    await waitFor(() => app.byId('run-detail').textContent.includes('Delivered'));
+    assert.ok(app.calls.some(call => call.url === '/api/runs/launch-one/deliveries/report/retry'));
+    assert.equal(app.runs.length, 1);
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });
