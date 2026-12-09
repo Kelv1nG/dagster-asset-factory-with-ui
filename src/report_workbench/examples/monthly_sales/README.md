@@ -14,23 +14,14 @@ Everything that defines this demo is in this folder:
 
 ## Try it
 
-From the repository root, follow the [sandbox instructions](../../../../README.md#run-the-demo).
-Materialize all six assets for `2026-10-01`; the report totals 1400.
-The `2026-11-01` partition totals 200. Outputs appear under
-`resources/monthly_sales/{sources,inputs,processed,reports}/<month>/`. The working
-database and dbt artifacts stay in `workspaces/monthly_sales/<month>/`.
+Copy the entire `monthly_sales` folder into the reports folder shown in
+**Report folders**, then reopen Workbench and select the report. Run the report
+for October 2026 to see a total of 1400, or November 2026 for 200. With the
+default layout, the October workbook is at
+`output/monthly_sales/2026-10/reports/monthly_sales.xlsx` in the workspace.
 
-Run immediately from the project root:
-
-```bash
-export DAGSTER_HOME="$PWD/sandbox"
-uv run dg launch --assets '*' --partition 2026-10-01
-```
-
-The original workbook is fetched once to `sources/2026-10/sales_pack.xlsx` before
-the three selections run. Rerunning only extraction assets reuses the saved copy;
-include the source asset to refresh it. `storage_path: null` uses the local
-resources folder automatically, so no network share setup is needed.
+Rerunning only extraction assets reuses the saved source copy. Run the source
+asset to fetch it again.
 
 The sample has eight October transactions (one cancelled) and two November
 transactions. Seven completed October transactions group to:
@@ -98,8 +89,8 @@ the three named tables and `total_sales` through the YAML's query bindings.
 The optional developer helpers regenerate the source and template workbooks:
 
 ```bash
-uv run python src/report_workbench/defs/monthly_sales/build_source.py
-uv run python src/report_workbench/defs/monthly_sales/build_template.py
+uv run python src/report_workbench/examples/monthly_sales/build_source.py
+uv run python src/report_workbench/examples/monthly_sales/build_template.py
 ```
 
 See [minimal dbt behavior](../../../../docs/DBT.md) and

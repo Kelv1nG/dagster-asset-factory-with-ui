@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from report_workbench.workspace import Workspace
+from tests.report_helpers import SeededWorkspace as Workspace
 
 
 class OutputListingTest(unittest.TestCase):

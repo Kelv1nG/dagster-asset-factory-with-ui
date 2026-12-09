@@ -5,8 +5,17 @@ from pathlib import Path
 import yaml
 
 from report_workbench.report_workspace import PROJECT_ROOT, ReportWorkspace
+from report_workbench.workspace import Workspace
 
-BUNDLE = PROJECT_ROOT / "src/report_workbench/defs/monthly_sales"
+
+class SeededWorkspace(Workspace):
+    """Load archived examples explicitly for tests that exercise their reports."""
+
+    def __init__(self, root: Path):
+        super().__init__(root, seed_examples=True)
+
+
+BUNDLE = PROJECT_ROOT / "src/report_workbench/examples/monthly_sales"
 SOURCE = BUNDLE / "source.xlsx"
 COLUMN_TYPES = {
     "transaction_id": "VARCHAR",

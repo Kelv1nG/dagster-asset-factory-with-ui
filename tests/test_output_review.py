@@ -19,7 +19,7 @@ from report_workbench.output_artifacts import ArtifactStore
 from report_workbench.output_layout import OutputPolicy
 from report_workbench.report_library import write_configuration
 from report_workbench.report_workspace import ReportWorkspace
-from report_workbench.workspace import Workspace
+from tests.report_helpers import SeededWorkspace as Workspace
 
 
 class OutputReviewTest(unittest.TestCase):

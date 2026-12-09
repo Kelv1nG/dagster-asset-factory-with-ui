@@ -5,7 +5,7 @@ import time
 import unittest
 from pathlib import Path
 
-from report_workbench.workspace import Workspace
+from tests.report_helpers import SeededWorkspace as Workspace
 
 # Test-only checkpoint at each real Python asset's entry. The run worker loads
 # this through the same code-location entry; production modules stay unchanged.

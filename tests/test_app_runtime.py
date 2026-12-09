@@ -91,7 +91,7 @@ class AppRuntimeTest(unittest.TestCase):
     ):
         for data in ({"shared_reports_path": "unavailable-share"}, []):
             with self.subTest(data=data):
-                app = Workspace(self.root)
+                app = Workspace(self.root, seed_examples=True)
                 self.addCleanup(app.close)
                 deployment = self.root.parent / "deployment.json"
                 deployment.write_text(json.dumps(data))

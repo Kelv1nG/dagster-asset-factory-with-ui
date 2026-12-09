@@ -47,8 +47,10 @@ class ReleaseBuildTest(unittest.TestCase):
         with ZipFile(self.wheel) as archive:
             names = set(archive.namelist())
             self.assertIn("report_workbench/packaging_smoke.py", names)
-            self.assertIn("report_workbench/defs/monthly_sales/source.xlsx", names)
-            self.assertIn("report_workbench/defs/monthly_sales/template.xlsx", names)
+            self.assertIn("report_workbench/examples/monthly_sales/source.xlsx", names)
+            self.assertIn(
+                "report_workbench/examples/monthly_sales/template.xlsx", names
+            )
             self.assertIn("report_workbench/bootstrap/launcher.ps1", names)
             self.assertIn("report_workbench/bootstrap/Workbench.psm1", names)
             self.assertIn("report_workbench/bootstrap/Open Workbench.cmd", names)

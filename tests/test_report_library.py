@@ -17,8 +17,8 @@ from report_workbench.report_library import (
     report_lock,
     write_configuration,
 )
-from report_workbench.ui import Workspace
 from tests.report_helpers import BUNDLE, directory_link
+from tests.report_helpers import SeededWorkspace as Workspace
 from tests.test_ui import http
 
 

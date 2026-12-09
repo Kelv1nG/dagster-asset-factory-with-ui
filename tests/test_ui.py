@@ -12,7 +12,8 @@ from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 
 from report_workbench.api.app import create_app
-from report_workbench.ui import Workspace
+from report_workbench.workspace import Workspace as EmptyWorkspace
+from tests.report_helpers import SeededWorkspace as Workspace
 
 
 def http(workspace, path, method="GET", data=None, origin=None):
@@ -31,13 +32,30 @@ def http(workspace, path, method="GET", data=None, origin=None):
 
 
 class AnalystUITest(unittest.TestCase):
+    def test_workbench_opens_empty_and_only_lists_manually_copied_examples(self):
+        root = Path(self.directory.name) / "manual"
+        app = EmptyWorkspace(root)
+        self.addCleanup(app.close)
+        self.assertEqual(app.overview()["reports"], [])
+        source = self.workspace.report_path("monthly_sales")
+        target = root / "reports" / "monthly_sales"
+        shutil.copytree(source, target)
+        self.assertEqual(
+            [report["id"] for report in app.overview()["reports"]], ["monthly_sales"]
+        )
+        shutil.rmtree(target)
+        app.close()
+        reopened = EmptyWorkspace(root)
+        self.addCleanup(reopened.close)
+        self.assertEqual(reopened.overview()["reports"], [])
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.workspace = Workspace(Path(self.directory.name) / "analyst")
         self.addCleanup(self.workspace.close)
 
-    def test_new_sandbox_lists_single_row_report_with_its_workbooks(self):
+    def test_explicitly_seeded_sandbox_lists_single_row_report_with_its_workbooks(self):
         self.assertIn(
             "single_row_report",
             {report["id"] for report in self.workspace.overview()["reports"]},
@@ -48,9 +66,7 @@ class AnalystUITest(unittest.TestCase):
         self.assertTrue((folder / "source.xlsx").is_file())
         self.assertTrue((folder / "template.xlsx").is_file())
 
-    def test_existing_sandbox_gains_single_row_report_without_replacing_monthly_sales(
-        self,
-    ):
+    def test_existing_sandbox_preserves_report_without_adding_an_example(self):
         root = Path(self.directory.name) / "existing"
         reports = root / "reports"
         reports.mkdir(parents=True)
@@ -59,22 +75,13 @@ class AnalystUITest(unittest.TestCase):
         )
         marker = reports / "monthly_sales" / "user-note.txt"
         marker.write_text("keep this edit", encoding="utf-8")
-        existing = Workspace(root)
+        existing = EmptyWorkspace(root)
         self.addCleanup(existing.close)
         self.assertEqual(marker.read_text(encoding="utf-8"), "keep this edit")
-        self.assertIn(
-            "single_row_report",
-            {report["id"] for report in existing.overview()["reports"]},
-        )
         self.assertEqual(
-            existing.report("single_row_report")["configuration"]["report_id"],
-            "single_row_report",
+            [report["id"] for report in existing.overview()["reports"]],
+            ["monthly_sales"],
         )
-        example_note = existing.report_path("single_row_report") / "user-note.txt"
-        example_note.write_text("my version", encoding="utf-8")
-        reopened = Workspace(root)
-        self.addCleanup(reopened.close)
-        self.assertEqual(example_note.read_text(encoding="utf-8"), "my version")
 
     def test_sandboxes_have_independent_bundles_and_reopen_preserves_edits(self):
         other = Workspace(Path(self.directory.name) / "other")

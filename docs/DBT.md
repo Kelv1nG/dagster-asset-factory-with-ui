@@ -6,7 +6,7 @@ raw → summary → report and read-only renderer query bindings.
 
 ## One report, one folder
 
-The full example is under [`src/report_workbench/defs/monthly_sales/`](../src/report_workbench/defs/monthly_sales/).
+The full example is under [`src/report_workbench/examples/monthly_sales/`](../src/report_workbench/examples/monthly_sales/).
 Its `dbt/` subfolder contains `dbt_project.yml`, `profiles.yml`, and `models/summary.sql`.
 There is no schema.yml, source metadata, additional staging/totals model, or dbt
 model-test directory. The two small setup files are required dbt scaffolding.

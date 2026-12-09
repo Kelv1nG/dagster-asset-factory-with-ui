@@ -9,7 +9,7 @@ import duckdb
 import yaml
 from openpyxl import load_workbook
 
-from report_workbench.definitions import defs
+from report_workbench.ui_worker import load_report
 from tests.report_helpers import BUNDLE
 
 
@@ -39,7 +39,7 @@ class MonthlySalesTest(unittest.TestCase):
         )
 
     def test_monthly_sales_assets_are_loaded_with_configured_dependencies(self):
-        graph = defs().resolve_asset_graph()
+        graph = load_report(BUNDLE).resolve_asset_graph()
         source_key = dg.AssetKey(["monthly_sales", "raw"])
         summary_key = dg.AssetKey(["monthly_sales", "summary"])
         report_key = dg.AssetKey(["monthly_sales", "report"])
@@ -64,7 +64,7 @@ class MonthlySalesTest(unittest.TestCase):
         )
 
     def test_complete_report_repeats_safely_and_keeps_partition_history(self):
-        loaded = defs()
+        loaded = load_report(BUNDLE)
         assets = [
             asset
             for asset in loaded.assets or []

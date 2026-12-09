@@ -38,11 +38,13 @@ documentation assets are bundled locally. Requests use typed models in
 
 ## Workspace ownership
 
-On first launch into an empty workspace, the application copies the monthly sales
-example into `reports/monthly_sales`. It also adds the single-row report example
-at `reports/single_row_report` when that folder is missing, including in existing
-workspaces. Configuration, SQL, source workbook, and template edits then belong
-to these copies. Existing report folders are preserved.
+New workspaces start without reports. To try an example, copy the entire
+[monthly_sales](../src/report_workbench/examples/monthly_sales) or
+[single_row_report](../src/report_workbench/examples/single_row_report) folder
+into the Local or Shared reports folder shown in **Report folders**. Keep the
+folder name and the files inside it together, then reopen Workbench to pick up
+the copy. Workbench never copies the archived examples automatically. You can
+move out existing sample copies, and they stay out after restarting.
 The workspace also contains `output` (generated files), `workspaces` (working
 databases), `state` (Dagster history and captured logs), `runs` (launch journals),
 and `execution` (cached report snapshots, service ownership and asset status).

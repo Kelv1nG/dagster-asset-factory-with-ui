@@ -11,7 +11,7 @@ from pathlib import Path
 import psutil
 
 from report_workbench.dagster_backend.owned_process import OwnedProcessTree
-from report_workbench.workspace import Workspace
+from tests.report_helpers import SeededWorkspace as Workspace
 
 
 @unittest.skipUnless(os.name == "nt", "Native Windows owner-crash acceptance")

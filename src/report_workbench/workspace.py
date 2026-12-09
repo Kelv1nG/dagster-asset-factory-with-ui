@@ -26,13 +26,19 @@ from report_workbench.report_library import ReportLibrary, copy_bundle
 from report_workbench.report_workspace import identifier
 from report_workbench.ui_worker import write_json
 
-EXAMPLE = Path(__file__).parent / "defs/monthly_sales"
-SINGLE_ROW_EXAMPLE = Path(__file__).parent / "defs/single_row_report"
+EXAMPLE = Path(__file__).parent / "examples/monthly_sales"
+SINGLE_ROW_EXAMPLE = Path(__file__).parent / "examples/single_row_report"
 ACTIVE = {"QUEUED", "RUNNING"}
 
 
 class Workspace:
-    def __init__(self, root: Path, session: RuntimeSession | None = None):
+    def __init__(
+        self,
+        root: Path,
+        session: RuntimeSession | None = None,
+        *,
+        seed_examples: bool = False,
+    ):
         self.root = root.expanduser().resolve()
         self.session = session
         self.build_id = session.build_id if session else read_build()["build_id"]
@@ -45,14 +51,14 @@ class Workspace:
         config = self.root / "state/dagster.yaml"
         if not config.exists():
             config.write_text("telemetry:\n  enabled: false\n", encoding="utf-8")
-        if not list((self.root / "reports").glob("*/defs.yaml")):
+        if seed_examples and not list((self.root / "reports").glob("*/defs.yaml")):
             shutil.copytree(
                 EXAMPLE,
                 self.root / "reports/monthly_sales",
                 ignore=shutil.ignore_patterns("__pycache__", "target", "logs"),
             )
         single_row = self.root / "reports/single_row_report"
-        if not single_row.exists():
+        if seed_examples and not single_row.exists():
             shutil.copytree(
                 SINGLE_ROW_EXAMPLE,
                 single_row,

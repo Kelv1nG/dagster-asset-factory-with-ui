@@ -18,9 +18,8 @@ For source development:
 
 Run `uv run python -m report_workbench.ui --workspace ./analyst-sandbox` to open the
 custom report editor. On Windows, double-click `launch-ui.bat` after installing
-the project dependencies. The prototype copies the monthly-sales demo and the
-single-row report example into your own sandbox,
-supports editable nodes and dependencies, and runs real reports with progress,
+the project dependencies. Copy an archived example into your workspace to try it.
+Workbench supports editable nodes and dependencies and runs reports with progress,
 asset outputs, and persistent history. **Run report** runs the graph; select a node
 and choose **Run this asset** to rerun just that step, or **Cancel run** to stop
 active work. FastAPI delegates execution to a private local Dagster service.
@@ -46,7 +45,7 @@ monthly_sales/sources/sales_pack
 ## The complete report folder
 
 ```text
-src/report_workbench/defs/monthly_sales/
+src/report_workbench/examples/monthly_sales/
 ├── defs.yaml
 ├── source.xlsx
 ├── template.xlsx
@@ -60,15 +59,15 @@ src/report_workbench/defs/monthly_sales/
         └── summary.sql        # The report's transformation
 ```
 
-Start with the [report guide](src/report_workbench/defs/monthly_sales/README.md),
-[configuration](src/report_workbench/defs/monthly_sales/defs.yaml), or
-[SQL model](src/report_workbench/defs/monthly_sales/dbt/models/summary.sql).
+Start with the [report guide](src/report_workbench/examples/monthly_sales/README.md),
+[configuration](src/report_workbench/examples/monthly_sales/defs.yaml), or
+[SQL model](src/report_workbench/examples/monthly_sales/dbt/models/summary.sql).
 There is no schema.yml, dbt source declaration, extra model, or dbt data-test file
 in this minimal example.
 
 For a smaller workflow with one native Excel Table, a SQL step that keeps one
 row, and three report values, see the
-[single-row report example](src/report_workbench/defs/single_row_report/README.md).
+[single-row report example](src/report_workbench/examples/single_row_report/README.md).
 
 Relative input, template, and dbt project paths resolve against the folder
 containing `defs.yaml`. Absolute workbook paths and mounted network-share paths
@@ -100,28 +99,7 @@ Use Python 3.12 and uv. Keep the sibling `excel-data-reader` and
 `excel-template-writer` repositories alongside this project (`../excel-data-reader`
 and `../excel-template-writer`).
 
-From the project root in Bash:
-
-```bash
-uv sync --locked
-export DAGSTER_HOME="$PWD/sandbox"
-uv run dg launch --assets '*' --partition 2026-10-01
-```
-
-In PowerShell, set the environment variable with:
-
-```powershell
-$env:DAGSTER_HOME = Join-Path $PWD "sandbox"
-uv run dg launch --assets '*' --partition 2026-10-01
-```
-
-This runs the complete demo locally: fetch the source, extract its three tables,
-run dbt, and write `resources/monthly_sales/reports/2026-10/monthly_sales.xlsx`.
-October totals **1400**; rerun with partition **2026-11-01** for November's **200**.
-
-For the UI, run `uv run dg dev`, open http://localhost:3000, and select all six
-monthly_sales assets for a complete run. Selecting only table/report assets reuses
-the saved source copy; select the source asset as well to refresh it.
+Copy the entire [monthly sales example](src/report_workbench/examples/monthly_sales) into your workspace’s reports folder. Open it in Workbench and run it for October 2026 to see a total of **1400**, or November 2026 for **200**.
 
 Change `dbt/models/summary.sql` inside the report folder and rerun summary/report.
 For example, removing the completed-status filter increases October's total to

@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-from report_workbench.workspace import Workspace
+from tests.report_helpers import SeededWorkspace as Workspace
 from tests.test_ui import http
 
 

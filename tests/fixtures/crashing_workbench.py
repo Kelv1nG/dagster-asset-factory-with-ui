@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 from report_workbench.report_library import atomic_text
-from report_workbench.workspace import Workspace
+from tests.report_helpers import SeededWorkspace as Workspace
 
 
 def main():

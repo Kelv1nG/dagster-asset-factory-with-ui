@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from report_workbench.report_library import write_configuration
-from report_workbench.workspace import Workspace
+from tests.report_helpers import SeededWorkspace as Workspace
 from tests.test_ui import http
 
 

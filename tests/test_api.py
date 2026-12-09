@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 
 from report_workbench.api.app import create_app
-from report_workbench.ui import Workspace
+from tests.report_helpers import SeededWorkspace as Workspace
 from tests.report_helpers import directory_link
 from tests.test_ui import http
 

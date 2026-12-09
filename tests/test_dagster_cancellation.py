@@ -7,7 +7,7 @@ from pathlib import Path
 
 import psutil
 
-from report_workbench.workspace import Workspace
+from tests.report_helpers import SeededWorkspace as Workspace
 
 
 class NativeCancellationTest(unittest.TestCase):

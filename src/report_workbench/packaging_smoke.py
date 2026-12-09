@@ -90,7 +90,7 @@ def run_smoke(root: Path, workspace: Path, imports_only: bool = False) -> dict:
 
         from report_workbench.ui import Workspace
 
-        app = Workspace(workspace)
+        app = Workspace(workspace, seed_examples=True)
         try:
             import time
 

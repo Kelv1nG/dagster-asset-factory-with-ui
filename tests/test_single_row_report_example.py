@@ -15,7 +15,7 @@ from report_workbench.components.excel_table import ExcelTableStep
 from report_workbench.report_sources import ReportSource
 from report_workbench.report_workspace import PROJECT_ROOT, ReportWorkspace
 
-BUNDLE = PROJECT_ROOT / "src/report_workbench/defs/single_row_report"
+BUNDLE = PROJECT_ROOT / "src/report_workbench/examples/single_row_report"
 
 
 class SingleRowReportExampleTest(unittest.TestCase):

@@ -19,7 +19,7 @@ from report_workbench.dagster_backend.models import (
     NativeRun,
     UpstreamRebuildRequired,
 )
-from report_workbench.workspace import Workspace
+from tests.report_helpers import SeededWorkspace as Workspace
 
 
 class ExecutionServiceTest(unittest.TestCase):

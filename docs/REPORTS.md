@@ -204,7 +204,7 @@ or multiple rows fails with an error naming the binding. A query or template
 failure leaves the previous published workbook intact.
 
 Set `depends_on` to include the SQL transform that produces the relation used
-by the query. The bundled [single-row report example](../src/report_workbench/defs/single_row_report/README.md)
+by the query. The bundled [single-row report example](../src/report_workbench/examples/single_row_report/README.md)
 declares `depends_on: [selected_region]` and uses this binding to render fields
 such as `{{ selected_region.actual_sales }}`.
 

@@ -19,7 +19,7 @@ from report_workbench.dagster_backend.models import (
     LogPage,
     NativeRun,
 )
-from report_workbench.workspace import Workspace
+from tests.report_helpers import SeededWorkspace as Workspace
 from tests.test_ui import http
 
 

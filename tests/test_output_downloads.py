@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from report_workbench.output_artifacts import ArtifactStore
 from report_workbench.output_layout import OutputPolicy
-from report_workbench.workspace import Workspace
+from tests.report_helpers import SeededWorkspace as Workspace
 from tests.report_helpers import directory_link
 from tests.test_ui import http
 
