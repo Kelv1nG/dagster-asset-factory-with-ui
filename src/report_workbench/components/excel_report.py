@@ -2,7 +2,7 @@
 
 import hashlib
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 import dagster as dg
 import duckdb
@@ -10,6 +10,10 @@ from excel_template_writer.xlsx import render_workbook
 from pydantic import Field
 
 from report_workbench.inspection_exports import atomic_output
+from report_workbench.period_headers import (
+    resolve_path_template,
+    resolve_report_filename,
+)
 from report_workbench.report_workspace import (
     PROJECT_ROOT,
     ReportWorkspace,
@@ -26,7 +30,7 @@ class ExcelReportStep(dg.Model, dg.Resolvable):
         type: Selects Excel template rendering within a report's steps.
         depends_on: Local names of steps that must finish before rendering.
         template_path: Template path, relative to the configuration folder or absolute.
-        output_filename: Plain .xlsx filename inside the workspace's reports folder.
+        output_filename: .xlsx filename in the reports folder, with optional period dates.
         table_bindings: Template context names mapped to SELECT queries returning rows.
         row_bindings: Context names mapped to SELECTs returning one row as a mapping.
         scalar_bindings: Context names mapped to SELECTs returning one row and column.
@@ -38,7 +42,12 @@ class ExcelReportStep(dg.Model, dg.Resolvable):
     type: Literal["excel_report"] = "excel_report"
     depends_on: list[str] = Field(default_factory=list)
     template_path: str
-    output_filename: str
+    output_filename: Annotated[
+        str,
+        dg.Resolver(
+            resolve_path_template, model_field_type=str, inject_before_resolve=False
+        ),
+    ]
     delivery_folder: str | None = None
     table_bindings: dict[str, str]
     row_bindings: dict[str, str] = Field(default_factory=dict)
@@ -64,7 +73,11 @@ class ExcelReportStep(dg.Model, dg.Resolvable):
         workspace.create()
         identifier(asset_name)
         template = project_path(self.template_path, base_path)
-        output = workspace.report_path(self.output_filename)
+        output = workspace.report_path(
+            resolve_report_filename(
+                self.output_filename, workspace.partition_start.date()
+            )
+        )
         if template == output.resolve():
             raise ValueError("The report output must be different from its template")
         if not template.is_file():

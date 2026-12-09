@@ -44,9 +44,9 @@
     const stage = { source: 'sources', excel_table: 'inputs', dbt_table: 'processed', excel_report: 'reports' }[node.type];
     const name = node.type === 'source' ? sourceFilename(node)
       : node.type === 'excel_report' ? node.settings.output_filename : `${node.name}.xlsx`;
-    const datedOriginal = node.type === 'source' && node.settings.filename_mode === 'original'
-      && name.includes('{{');
-    const latestDatedFile = datedOriginal
+    const hasDate = name?.includes('{{') && (node.type === 'excel_report'
+      || (node.type === 'source' && node.settings.filename_mode === 'original'));
+    const latestDatedFile = hasDate
       ? outputs.filter((file) => file.stage === stage && file.asset_id === node.id)
         .reduce((latest, file) => latest === null || Number(file.published_at || 0) > Number(latest.published_at || 0) ? file : latest, null)
       : null;

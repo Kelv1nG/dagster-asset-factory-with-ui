@@ -123,12 +123,15 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
       const root = proposal.report_storage?.root || proposal.output_root || '/sandbox/output';
       const template = proposal.report_storage?.layout || proposal.output_template || '{report}/{period}/{stage}';
       const relative = template.replace('{report}', proposal.report_id).replace('{period}', proposal.month).replace('{stage}', 'reports');
+      const filename = proposal.month === '2026-10'
+        ? proposal.output_filename.replace('{{ reporting_period.business_end:YYYY-MM-DD }}', '2026-10-30')
+        : proposal.output_filename;
       result = {
-        report_path: `${root}${proposal.location === 'shared' ? '/shared' : ''}/${relative}/${proposal.output_filename}`,
+        report_path: `${root}${proposal.location === 'shared' ? '/shared' : ''}/${relative}/${filename}`,
         directories: Object.fromEntries(['sources', 'inputs', 'processed', 'reports'].map(stage =>
           [stage, `${root}/${relative.replace('reports', stage)}`])),
       };
-      if (proposal.delivery_folder) result.delivery_path = `${proposal.delivery_folder.replace('{period}', proposal.month)}/${proposal.output_filename}`;
+      if (proposal.delivery_folder) result.delivery_path = `${proposal.delivery_folder.replace('{period}', proposal.month)}/${filename}`;
     } else if (url === '/api/settings') {
       settings = { ...settings, ...JSON.parse(options.body) };
       result = settings;
@@ -652,6 +655,27 @@ test('Assets copies the exact folder for each file across legacy and shared loca
     for (const button of buttons) button.click();
     await tick();
     assert.deepEqual(copied, ['/sandbox/resources/monthly_sales/inputs/2026-10', reportFolder]);
+  } finally { app.close(); }
+});
+
+test('a date-named report has a preview and a downloadable published file', async () => {
+  const name = 'Sales_2026-10-30.xlsx';
+  const outputFiles = [{
+    name, stage: 'reports', asset_id: 'report',
+    path: '/sandbox/output/monthly_sales/2026-10/reports/' + name,
+    url: '/api/output-files/dated-report', available: true,
+  }];
+  const app = await openApp(undefined, undefined, undefined, { outputFiles });
+  try {
+    await app.click('[aria-label="Configure report"]');
+    const expression = 'Sales_{{ reporting_period.business_end:YYYY-MM-DD }}.xlsx';
+    await editSetting(app, 'output_filename', expression, 'input');
+    await waitFor(() => app.document.querySelector('[data-output-filename-preview]')?.textContent.includes(name));
+    await app.click('#save');
+    await waitFor(() => app.report.configuration.steps.report.output_filename === expression);
+    await app.click('#tab-assets');
+    assert.equal(app.document.querySelector('#assets-view a[href="/api/output-files/dated-report"]')?.textContent, name);
+    assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });
 

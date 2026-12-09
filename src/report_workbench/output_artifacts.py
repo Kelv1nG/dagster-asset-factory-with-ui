@@ -16,7 +16,10 @@ from report_workbench.output_layout import (
     validate_workbook_filename,
 )
 from report_workbench.output_ownership import MARKER, check_directory, claim_directory
-from report_workbench.period_headers import resolve_raw_period_path
+from report_workbench.period_headers import (
+    resolve_raw_period_path,
+    resolve_report_filename,
+)
 from report_workbench.report_library import atomic_text
 
 
@@ -342,7 +345,14 @@ class ArtifactStore:
                 elif step["type"] == "dbt_table":
                     outputs.append(("processed", asset + ".xlsx"))
                 else:
-                    outputs.append(("reports", step["output_filename"]))
+                    try:
+                        period = date.fromisoformat(entry["month"] + "-01")
+                        filename = resolve_report_filename(
+                            step["output_filename"], period
+                        )
+                    except (KeyError, ValueError):
+                        continue
+                    outputs.append(("reports", filename))
             for stage, filename in outputs:
                 if (asset, stage, filename) in known:
                     continue

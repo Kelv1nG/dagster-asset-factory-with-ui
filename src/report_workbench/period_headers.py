@@ -7,6 +7,7 @@ from datetime import date
 import dagster as dg
 
 from report_workbench.business_calendar import BusinessCalendar
+from report_workbench.output_layout import validate_workbook_filename
 
 _PLACEHOLDER = re.compile(r"\{\{(.*?)\}\}", re.DOTALL)
 _RUNTIME_PLACEHOLDER = re.compile(r"\{\{\s*\(?\s*reporting_period\b.*?\}\}", re.DOTALL)
@@ -86,19 +87,31 @@ def resolve_period_path(
 
 def resolve_raw_period_path(path: str, reporting_period: date) -> str:
     """Resolve path dates in stored YAML before Dagster resolves scoped values."""
+    return _resolve_raw_period_text(path, reporting_period, "workbook path")
+
+
+def resolve_report_filename(filename: str, reporting_period: date) -> str:
+    """Resolve the report date before validating the final workbook basename."""
+    resolved = _resolve_raw_period_text(filename, reporting_period, "output filename")
+    return validate_workbook_filename(resolved)
+
+
+def _resolve_raw_period_text(value: str, reporting_period: date, label: str) -> str:
 
     def resolve(match: re.Match[str]) -> str:
         token = match[0]
         return (
-            resolve_period_path(token, reporting_period)
+            _resolve_period_text(token, reporting_period, None, label)
             if _PERIOD_START.match(token)
             else token
         )
 
-    resolved = _PLACEHOLDER.sub(resolve, path)
+    resolved = _PLACEHOLDER.sub(resolve, value)
     malformed_period = _PERIOD_START.search(resolved)
     if malformed_period:
-        resolve_period_path(resolved[malformed_period.start() :], reporting_period)
+        _resolve_period_text(
+            resolved[malformed_period.start() :], reporting_period, None, label
+        )
     return resolved
 
 

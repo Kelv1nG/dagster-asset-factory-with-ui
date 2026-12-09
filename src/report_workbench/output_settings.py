@@ -15,7 +15,10 @@ from report_workbench.output_layout import (
     validate_workbook_filename,
 )
 from report_workbench.output_ownership import check_directory
-from report_workbench.period_headers import resolve_raw_period_path
+from report_workbench.period_headers import (
+    resolve_raw_period_path,
+    resolve_report_filename,
+)
 from report_workbench.report_sources import ReportSource
 
 if TYPE_CHECKING:
@@ -186,7 +189,14 @@ def validate_policy(
             ]
             for name, step in config["steps"].items():
                 if step["type"] == "excel_report":
-                    filenames.append(("reports", step["output_filename"]))
+                    filenames.append(
+                        (
+                            "reports",
+                            resolve_report_filename(
+                                step["output_filename"], reporting_period
+                            ),
+                        )
+                    )
                 elif step["type"] == "dbt_table":
                     filenames.append(("processed", name + ".xlsx"))
                 else:
@@ -221,6 +231,7 @@ def preview(
     report_storage: dict | None = None,
 ) -> dict:
     validate_identity(report, period, location)
+    filename = resolve_report_filename(filename, date.fromisoformat(period + "-01"))
     merged = {**library.settings, **settings}
     if settings:
         default_policy = validate_policy(library, merged, (period,))

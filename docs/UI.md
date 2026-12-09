@@ -138,6 +138,10 @@ changes to the draft, then save the report. Overrides on shared reports apply
 to everyone running that definition, so use a path accessible to each runner.
 Earlier runs keep their registered file paths.
 
+On an **Excel Report** node, **Output filename** accepts expressions such as
+`Sales_{{ reporting_period.business_end:YYYY-MM-DD }}.xlsx`. The preview shows
+the generated path for the selected period. Delivery uses the same filename.
+
 On an **Excel Report** node, **Delivery folder** optionally copies the finished
 workbook after the app generates it. Enter a local folder or a network path,
 for example `\\server\Finance\Sales\{period}`. The `Sales` folder must exist, and

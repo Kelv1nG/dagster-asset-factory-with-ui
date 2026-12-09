@@ -18,10 +18,12 @@ from report_workbench.output_layout import (
     effective_output_policy,
     exact_path,
     validate_segment,
-    validate_workbook_filename,
 )
 from report_workbench.output_ownership import MARKER
-from report_workbench.period_headers import resolve_raw_period_path
+from report_workbench.period_headers import (
+    resolve_raw_period_path,
+    resolve_report_filename,
+)
 from report_workbench.report_library import (
     ReportLibrary,
     atomic_text,
@@ -31,10 +33,10 @@ from report_workbench.report_library import (
 
 
 def resolve_delivery_path(folder: str, period: str, filename: str) -> Path:
-    validate_workbook_filename(filename)
     if not re.fullmatch(r"\d{4}-\d{2}", period):
         raise ValueError("Delivery period must use YYYY-MM")
-    date.fromisoformat(period + "-01")
+    reporting_period = date.fromisoformat(period + "-01")
+    filename = resolve_report_filename(filename, reporting_period)
     path = Path(folder.strip())
     if not path.is_absolute() or path.drive.startswith(("\\\\?\\", "\\\\.\\")):
         raise ValueError("Delivery folder must be an absolute local or network path")

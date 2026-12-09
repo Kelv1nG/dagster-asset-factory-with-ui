@@ -178,6 +178,36 @@ class OutputArtifactsTest(unittest.TestCase):
             path,
         )
 
+    def test_reconcile_recovers_a_dated_report_using_its_run_month(self):
+        policy = OutputPolicy(self.root / "exports")
+        path = policy.file_path(
+            "monthly_sales", "2026-12", "reports", "Sales_2026-11-30.xlsx"
+        )
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"published workbook")
+        self.store.reconcile(
+            {
+                "id": "a" * 32,
+                "output_policy": policy.as_dict(),
+                "report_id": "monthly_sales",
+                "report_location": "local",
+                "month": "2026-12",
+                "created_at": "2027-01-05T00:00:00+00:00",
+                "nodes": {"report": "SUCCESS"},
+                "configuration": {
+                    "steps": {
+                        "report": {
+                            "type": "excel_report",
+                            "output_filename": "Sales_{{ (reporting_period - 1M).business_end:YYYY-MM-DD }}.xlsx",
+                        }
+                    }
+                },
+            }
+        )
+        (receipt,) = self.store.entries()
+        self.assertEqual(receipt["name"], "Sales_2026-11-30.xlsx")
+        self.assertEqual(self.store.download(receipt["id"]), path)
+
     def test_reconcile_uses_selected_month_for_original_mode_date_filename(self):
         policy = OutputPolicy(self.root / "new")
         path = policy.file_path(

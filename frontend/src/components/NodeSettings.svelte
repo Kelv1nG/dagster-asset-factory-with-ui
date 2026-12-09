@@ -11,13 +11,15 @@
   const upstream = $derived(node ? Object.keys(config.steps).filter((name) => name !== node.id) : []);
   const fields = $derived(node ? fieldsFor(node) : []);
   const bodyGroupOpen = new WeakMap();
-  let deliveryPreview = $state(null);
-  let deliveryError = $state('');
+  let outputPreview = $state(null);
+  let outputError = $state('');
+  const datedFilename = $derived(node?.type === 'excel_report' && node.settings.output_filename?.includes('{{'));
+  const hasDelivery = $derived(node?.type === 'excel_report' && Boolean(node.settings.delivery_folder?.trim()));
 
   $effect(() => {
-    deliveryPreview = null;
-    deliveryError = '';
-    if (node?.type !== 'excel_report' || !node.settings.delivery_folder?.trim()) return;
+    outputPreview = null;
+    outputError = '';
+    if (!datedFilename && !hasDelivery) return;
     const request = {
       report_id: config.report_id, month, location, output_filename: node.settings.output_filename,
       report_storage: config.output_storage || {}, delivery_folder: node.settings.delivery_folder,
@@ -26,9 +28,9 @@
     const timer = setTimeout(async () => {
       try {
         const preview = await api('/api/output-preview', 'POST', request);
-        if (current) deliveryPreview = preview;
+        if (current) outputPreview = preview;
       } catch (error) {
-        if (current) deliveryError = error.message;
+        if (current) outputError = error.message;
       }
     }, 150);
     return () => { current = false; clearTimeout(timer); };
@@ -228,11 +230,19 @@
             onchange={(key, text) => onfield(node, key, text)}
           />
         {/if}
-        {#if field.key === 'delivery_folder'}
+        {#if node.type === 'excel_report' && field.key === 'output_filename'}
+          <p class="group-note">Use an .xlsx filename. To include the report's business month end, enter {'Sales_{{ reporting_period.business_end:YYYY-MM-DD }}.xlsx'}.</p>
+          {#if datedFilename && !hasDelivery}
+            {#if outputError}<p class="group-note" role="status">{outputError}</p>{/if}
+            {#if outputPreview?.report_path}
+              <p class="group-note" data-output-filename-preview>Generated: {outputPreview.report_path}</p>
+            {/if}
+          {/if}
+        {:else if field.key === 'delivery_folder'}
           <p class="group-note">Copy the finished workbook to a local or network folder. Add {'{period}'} as the final folder to keep months separate.</p>
-          {#if deliveryError}<p class="group-note" role="status">{deliveryError}</p>{/if}
-          {#if deliveryPreview?.delivery_path}
-            <p class="group-note" data-delivery-preview>Generated: {deliveryPreview.report_path}<br />Delivered: {deliveryPreview.delivery_path}</p>
+          {#if hasDelivery && outputError}<p class="group-note" role="status">{outputError}</p>{/if}
+          {#if outputPreview?.delivery_path}
+            <p class="group-note" data-delivery-preview>Generated: {outputPreview.report_path}<br />Delivered: {outputPreview.delivery_path}</p>
           {/if}
         {/if}
       {/each}

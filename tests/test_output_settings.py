@@ -40,6 +40,39 @@ class OutputSettingsTest(unittest.TestCase):
             self.app.library.describe()["output_root"], str(self.root / "exports")
         )
 
+    def test_dated_report_filename_preview_uses_the_same_name_for_delivery(self):
+        status, body = http(
+            self.app,
+            "/api/output-preview",
+            "POST",
+            {
+                "report_id": "monthly_sales",
+                "month": "2026-10",
+                "output_filename": "Sales_{{ reporting_period.business_end:YYYY-MM-DD }}.xlsx",
+                "delivery_folder": str(self.root / "delivery"),
+            },
+        )
+        self.assertEqual(status, 200, body)
+        preview = json.loads(body)
+        self.assertEqual(Path(preview["report_path"]).name, "Sales_2026-10-30.xlsx")
+        self.assertEqual(
+            Path(preview["delivery_path"]), self.root / "delivery/Sales_2026-10-30.xlsx"
+        )
+
+    def test_dated_report_filename_cannot_introduce_a_folder(self):
+        status, body = http(
+            self.app,
+            "/api/output-preview",
+            "POST",
+            {
+                "report_id": "monthly_sales",
+                "month": "2026-10",
+                "output_filename": "Sales_{{ reporting_period.business_end:YYYY/MM/DD }}.xlsx",
+            },
+        )
+        self.assertEqual(status, 400, body)
+        self.assertIn("folder or filename", json.loads(body)["error"])
+
     def test_preview_is_accurate_without_creating_or_saving_folders(self):
         before = self.app.library.describe()
         status, body = http(

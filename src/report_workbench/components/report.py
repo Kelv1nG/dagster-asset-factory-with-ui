@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field, create_model
 from report_workbench.components.dbt_table import DbtTableStep
 from report_workbench.components.excel_report import ExcelReportStep
 from report_workbench.components.excel_table import ExcelTableStep
-from report_workbench.period_headers import resolve_period_path
+from report_workbench.period_headers import resolve_period_path, resolve_report_filename
 from report_workbench.report_sources import ReportSource
 from report_workbench.report_workspace import (
     ReportWorkspace,
@@ -147,7 +147,11 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 outputs.append(workspace.processed_dir / f"{name}.xlsx")
             else:
                 originals.append(project_path(step.template_path, base_path))
-                outputs.append(workspace.report_path(step.output_filename))
+                outputs.append(
+                    workspace.report_path(
+                        resolve_report_filename(step.output_filename, reporting_period)
+                    )
+                )
         destinations = [str(path.resolve()).casefold() for path in outputs]
         if len(set(destinations)) != len(destinations):
             raise ValueError("Generated workbook paths must be distinct")

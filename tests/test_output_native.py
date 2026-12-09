@@ -25,6 +25,10 @@ class OutputNativeTest(unittest.TestCase):
                 draft["configuration"]["steps"]["report"]["delivery_folder"] = str(
                     share / "{period}"
                 )
+                draft["configuration"]["steps"]["report"]["output_filename"] = (
+                    "Sales_{{ reporting_period.business_end:YYYY-MM-DD }}.xlsx"
+                )
+                filename = "Sales_2026-10-30.xlsx"
                 app.save("monthly_sales", draft)
                 run = app.launch("monthly_sales", "2026-10")
                 result = app.wait_for_run(run["id"])
@@ -33,7 +37,7 @@ class OutputNativeTest(unittest.TestCase):
                     [item["status"] for item in result.get("deliveries", [])],
                     ["failed"],
                 )
-                output = exports / "monthly_sales/2026-10/reports/monthly_sales.xlsx"
+                output = exports / "monthly_sales/2026-10/reports" / filename
                 files = app.outputs("monthly_sales", "2026-10", run_id=run["id"])
                 (report,) = [file for file in files if file["stage"] == "reports"]
                 self.assertEqual(Path(report["path"]), output)
@@ -45,12 +49,12 @@ class OutputNativeTest(unittest.TestCase):
                 self.assertEqual(status, 200, body)
                 self.assertEqual(json.loads(body)["status"], "delivered")
                 self.assertEqual(
-                    (share / "2026-10/monthly_sales.xlsx").read_bytes(),
+                    (share / "2026-10" / filename).read_bytes(),
                     output.read_bytes(),
                 )
                 self.assertEqual(
                     sorted(p.name for p in share.rglob("*.xlsx")),
-                    ["monthly_sales.xlsx"],
+                    [filename],
                 )
                 rerun = app.launch("monthly_sales", "2026-10", asset_id="report")
                 completed = app.wait_for_run(rerun["id"])
@@ -61,7 +65,7 @@ class OutputNativeTest(unittest.TestCase):
                     [item["status"] for item in completed["deliveries"]], ["delivered"]
                 )
                 self.assertEqual(
-                    (share / "2026-10/monthly_sales.xlsx").read_bytes(),
+                    (share / "2026-10" / filename).read_bytes(),
                     output.read_bytes(),
                 )
             finally:

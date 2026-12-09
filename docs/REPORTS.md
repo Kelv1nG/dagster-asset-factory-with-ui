@@ -148,6 +148,18 @@ field inherits its app setting. The layout still includes `{report}`,
 `{period}`, and `{stage}`. The effective storage policy is pinned when a run
 starts.
 
+Excel Report filenames can use the same reporting period expressions as
+workbook paths. For example:
+
+```yaml
+output_filename: 'Sales_{{ reporting_period.business_end:YYYY-MM-DD }}.xlsx'
+```
+
+This produces `Sales_2026-10-30.xlsx` for the October 2026 run. Use
+`calendar_end` for the last calendar day, or
+`{{ (reporting_period - 1M).business_end:YYYY-MM-DD }}` for the previous
+month. Use filename-safe separators such as hyphens and underscores.
+
 Set `delivery_folder` on an `excel_report` step to copy its completed workbook
 using the step's `output_filename`. For example:
 
