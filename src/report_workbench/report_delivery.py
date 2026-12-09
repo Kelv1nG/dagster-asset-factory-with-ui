@@ -80,6 +80,62 @@ def _fingerprint(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def _mapped_network_folder(drive: str) -> Path | None:
+    """Ask Windows for the share independently of any child path resolution."""
+    import ctypes
+    from ctypes import wintypes
+
+    get_connection = ctypes.WinDLL("mpr").WNetGetConnectionW
+    get_connection.argtypes = (
+        wintypes.LPCWSTR,
+        wintypes.LPWSTR,
+        ctypes.POINTER(wintypes.DWORD),
+    )
+    get_connection.restype = wintypes.DWORD
+    buffer = ctypes.create_unicode_buffer(261)
+    size = wintypes.DWORD(len(buffer))
+    result = get_connection(drive, buffer, ctypes.byref(size))
+    if result == 234:  # ERROR_MORE_DATA
+        raise ValueError(
+            "The mapped network folder exceeds the Windows delivery path limit"
+        )
+    if result != 0:
+        return None
+    root = Path(buffer.value)
+    if not root.is_absolute() or not root.drive.startswith("\\\\"):
+        raise ValueError(f"Windows did not return a network share for {drive}")
+    return root
+
+
+def _checked_delivery_path(path: Path) -> Path:
+    if os.name != "nt":
+        return exact_path(path)
+    if len(path.drive) == 2 and path.drive.endswith(":"):
+        share = _mapped_network_folder(path.drive)
+        if share is not None:
+            path = share.joinpath(*path.parts[1:])
+    if not path.drive.startswith("\\\\"):
+        return exact_path(path)
+
+    # Allow an equivalent UNC share root. The whole suffix must still match,
+    # so a link below the share cannot change the folder or workbook.
+    anchor = Path(path.anchor)
+    resolved_anchor = anchor.resolve()
+    if not resolved_anchor.drive.startswith("\\\\") or resolved_anchor.drive.startswith(
+        ("\\\\?\\", "\\\\.\\")
+    ):
+        raise ValueError(f"Delivery share {anchor} redirects outside the network")
+    expected = resolved_anchor / path.relative_to(anchor)
+    resolved = path.resolve()
+    if resolved != expected:
+        raise ValueError(
+            f"Delivery path {path} redirects to {resolved}. Use the destination's direct network path."
+        )
+    if len(str(expected)) >= 260:
+        raise ValueError("Delivery path is too long for the Windows runtime")
+    return expected
+
+
 def _is_under(path: Path, directory: Path) -> bool:
     return Path(str(path).casefold()).is_relative_to(Path(str(directory).casefold()))
 
@@ -302,11 +358,6 @@ class DeliveryStore:
         source = ArtifactStore(self.sandbox).download(receipt["artifact_id"])
         if _fingerprint(source) != receipt["fingerprint"]:
             raise ValueError("The workbook from this run has been replaced")
-        if any(
-            item["created_at"] > receipt["created_at"]
-            for item in self._delivered(Path(receipt["path"]))
-        ):
-            raise ValueError("A newer delivery already uses this destination")
         return self._attempt(receipt)
 
     def _attempt(self, receipt: dict) -> dict:
@@ -326,7 +377,12 @@ class DeliveryStore:
         return receipt
 
     def _copy(self, receipt: dict, source: Path) -> None:
-        destination = exact_path(Path(receipt["path"]))
+        destination = _checked_delivery_path(Path(receipt["path"]))
+        if str(destination) != receipt["path"]:
+            # Persist the share now so retry uses this destination even if
+            # the Windows drive letter is reassigned after the first attempt.
+            receipt["path"] = str(destination)
+            self._write(receipt)
         folder = destination.parent
         self._check_destination(destination, receipt["period"])
         if receipt["create_period"] and folder.parent.is_dir():
@@ -342,6 +398,8 @@ class DeliveryStore:
             key=lambda item: item["created_at"],
             default=None,
         )
+        if previous is not None and previous["created_at"] > receipt["created_at"]:
+            raise ValueError("A newer delivery already uses this destination")
         owns_file = previous is not None and all(
             previous[key] == receipt[key]
             for key in ("report_id", "location", "asset_id", "period")

@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from report_workbench import report_delivery
 from report_workbench.output_artifacts import ArtifactStore
 from report_workbench.output_layout import OutputPolicy
 from report_workbench.report_delivery import DeliveryStore, resolve_delivery_path
@@ -13,6 +14,67 @@ from report_workbench.report_library import write_configuration
 
 
 class ReportDeliveryTest(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "Windows network paths")
+    def test_mapped_destination_uses_the_share_without_relaxing_path_checks(self):
+        mapped_root = Path(r"\\shared\reports\finance")
+        requested = Path(r"N:\Accounts\sales.xlsx")
+        destination = mapped_root / "Accounts" / "sales.xlsx"
+        with (
+            patch.object(
+                report_delivery,
+                "_mapped_network_folder",
+                return_value=mapped_root,
+                create=True,
+            ),
+            patch.object(
+                Path,
+                "resolve",
+                autospec=True,
+                side_effect=lambda path: destination if path == requested else path,
+            ),
+        ):
+            self.assertEqual(
+                report_delivery._checked_delivery_path(requested), destination
+            )
+
+        with (
+            patch.object(
+                report_delivery,
+                "_mapped_network_folder",
+                return_value=mapped_root,
+                create=True,
+            ),
+            patch.object(
+                Path,
+                "resolve",
+                autospec=True,
+                side_effect=lambda path: (
+                    mapped_root / "other" / "sales.xlsx"
+                    if path == destination
+                    else path
+                ),
+            ),
+            self.assertRaisesRegex(ValueError, "redirect"),
+        ):
+            report_delivery._checked_delivery_path(requested)
+
+    @unittest.skipUnless(os.name == "nt", "Windows network paths")
+    def test_unc_root_alias_preserves_the_configured_relative_folder(self):
+        share = Path(r"\\shared\reports")
+        canonical = Path(r"\\fileserver\finance")
+        relative = Path(r"Accounts\sales.xlsx")
+        paths = {share: canonical, share / relative: canonical / relative}
+        with patch.object(
+            Path,
+            "resolve",
+            autospec=True,
+            side_effect=lambda path: paths.get(path, path),
+        ):
+            self.assertEqual(
+                report_delivery._checked_delivery_path(share / relative),
+                canonical / relative,
+            )
+
     def test_unavailable_folder_can_be_retried_from_the_registered_workbook(self):
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as directory:
             root = Path(directory)
@@ -40,6 +102,48 @@ class ReportDeliveryTest(unittest.TestCase):
             destination.parent.parent.mkdir()
             self.assertEqual(store.retry(launch_id, "report")["status"], "delivered")
             self.assertEqual(destination.read_bytes(), b"completed workbook")
+
+    @unittest.skipUnless(os.name == "nt", "Windows mapped drive paths")
+    def test_delivery_retry_keeps_the_resolved_target_if_the_drive_is_remapped(self):
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as directory:
+            root = Path(directory)
+            policy = OutputPolicy(root / "output")
+            workbook = policy.file_path("sales", "2026-12", "reports", "sales.xlsx")
+            workbook.parent.mkdir(parents=True)
+            workbook.write_bytes(b"completed workbook")
+            launch_id = "a" * 32
+            (artifact,) = ArtifactStore(root).publish(
+                policy,
+                "sales",
+                "2026-12",
+                "local",
+                "report",
+                launch_id,
+                [("reports", workbook)],
+            )
+            requested = Path(r"N:\Accounts\sales.xlsx")
+            destination = root / "share" / "sales.xlsx"
+            alternate = root / "wrong share" / "sales.xlsx"
+            store = DeliveryStore(root)
+            with patch.object(
+                report_delivery, "_checked_delivery_path", return_value=destination
+            ):
+                receipt = store.deliver(artifact, requested)
+            self.assertEqual(receipt["status"], "failed")
+            self.assertEqual(receipt["path"], str(destination))
+
+            destination.parent.mkdir()
+            alternate.parent.mkdir()
+            with patch.object(
+                report_delivery,
+                "_checked_delivery_path",
+                side_effect=lambda path: alternate if path == requested else path,
+            ):
+                self.assertEqual(
+                    store.retry(launch_id, "report")["status"], "delivered"
+                )
+            self.assertEqual(destination.read_bytes(), b"completed workbook")
+            self.assertFalse(alternate.exists())
 
     def test_relative_delivery_path_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "absolute"):

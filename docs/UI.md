@@ -142,7 +142,9 @@ On an **Excel Report** node, **Delivery folder** optionally copies the finished
 workbook after the app generates it. Enter a local folder or a network path,
 for example `\\server\Finance\Sales\{period}`. The `Sales` folder must exist, and
 the app creates the month folder if needed. The copy uses the node's **Output
-filename**. If delivery fails, find the generated workbook and **Retry delivery**
+filename**. A mapped drive such as `N:\Accounts` also works if the Workbench
+process can see the mapping. Run Activity shows the resolved destination.
+If delivery fails, find the generated workbook and **Retry delivery**
 in **Run Activity**. An older run can only be retried while its saved workbook
 still matches the original.
 Windows-invalid names, traversal, redirects, and protected-path overlaps are
