@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import tempfile
 from collections import deque
 from datetime import date
@@ -119,8 +120,8 @@ def _is_unc_path(path: Path) -> bool:
     )
 
 
-def _resolved_delivery_path(path: Path) -> Path:
-    resolved = path.resolve()
+def _resolved_delivery_path(path: Path, *, strict: bool = False) -> Path:
+    resolved = path.resolve(strict=True) if strict else path.resolve()
     value = str(resolved)
     if os.name == "nt" and value.casefold().startswith("\\\\?\\unc\\"):
         ordinary = Path("\\\\" + value[8:])
@@ -145,7 +146,7 @@ def _check_pinned_delivery_path(path: Path) -> Path:
     return path
 
 
-def _checked_delivery_path(path: Path) -> Path:
+def _checked_delivery_path(path: Path, *, create_period: bool = False) -> Path:
     if os.name != "nt":
         return exact_path(path)
     if len(path.drive) == 2 and path.drive.endswith(":"):
@@ -169,19 +170,24 @@ def _checked_delivery_path(path: Path) -> Path:
         if _is_unc_path(resolved_anchor)
         else path
     )
-    if resolved not in (path, share_alias) and not _matches_dfs_target(
-        path, share_alias, resolved
+    generated_parts = 2 if create_period else 1
+    if (
+        resolved not in (path, share_alias)
+        and not _matches_dfs_target(path, share_alias, resolved, generated_parts)
+        and not _matches_delivery_folder(path, resolved, generated_parts)
     ):
         raise ValueError(
             f"Delivery path {path} redirects to {resolved}. "
-            "Workbench could not verify this network redirect through Windows DFS."
+            "Windows did not confirm that these paths lead to the same delivery folder."
         )
     if len(str(resolved)) >= 260:
         raise ValueError("Delivery path is too long for the Windows runtime")
     return resolved
 
 
-def _matches_dfs_target(path: Path, share_alias: Path, resolved: Path) -> bool:
+def _matches_dfs_target(
+    path: Path, share_alias: Path, resolved: Path, generated_parts: int
+) -> bool:
     pending = deque((path, share_alias))
     seen = set()
     while pending and len(seen) < 64:
@@ -193,13 +199,38 @@ def _matches_dfs_target(path: Path, share_alias: Path, resolved: Path) -> bool:
         seen.add(candidate)
         # Follow the deepest known referral. Each hop must preserve the
         # remaining folders and filename, including across DFS namespaces.
-        for namespace in candidate.parents:
+        for namespace in candidate.parents[generated_parts - 1 :]:
             targets = cached_dfs_targets(namespace)
             if targets:
                 suffix = candidate.relative_to(namespace)
                 pending.extend(target / suffix for target in targets)
                 break
     return False
+
+
+def _matches_delivery_folder(path: Path, resolved: Path, generated_parts: int) -> bool:
+    """Compare the folders Windows opens when a DFS referral is unavailable."""
+    if len(resolved.parts) <= generated_parts:
+        return False
+    if Path(*path.parts[-generated_parts:]) != Path(*resolved.parts[-generated_parts:]):
+        return False
+    folder = path.parents[generated_parts - 1]
+    resolved_folder = resolved.parents[generated_parts - 1]
+    try:
+        original = folder.stat()
+        actual = resolved_folder.stat()
+        if not stat.S_ISDIR(original.st_mode) or not stat.S_ISDIR(actual.st_mode):
+            return False
+        if original.st_dev and original.st_ino and actual.st_dev and actual.st_ino:
+            return os.path.samestat(original, actual)
+        # If SMB omits the directory IDs, require both existing addresses
+        # to resolve to the same canonical folder without guessing a path.
+        return all(
+            _resolved_delivery_path(candidate, strict=True) == resolved_folder
+            for candidate in (folder, resolved_folder)
+        )
+    except OSError:
+        return False
 
 
 def _is_under(path: Path, directory: Path) -> bool:
@@ -443,7 +474,9 @@ class DeliveryStore:
         return receipt
 
     def _copy(self, receipt: dict, source: Path) -> None:
-        destination = _checked_delivery_path(Path(receipt["path"]))
+        destination = _checked_delivery_path(
+            Path(receipt["path"]), create_period=receipt["create_period"]
+        )
         if str(destination) != receipt["path"]:
             # Persist the share now so retry uses this destination even if
             # the Windows drive letter is reassigned after the first attempt.

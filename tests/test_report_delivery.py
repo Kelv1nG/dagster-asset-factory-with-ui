@@ -1,9 +1,11 @@
 """Delivery copies the registered report and preserves existing workbooks."""
 
 import os
+import stat
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from report_workbench import report_delivery
@@ -14,6 +16,89 @@ from report_workbench.report_library import write_configuration
 
 
 class ReportDeliveryTest(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "Windows network paths")
+    def test_network_alias_verified_by_directory_identity_without_dfs_cache(self):
+        configured_folder = Path(r"\\namespace\team\Accounts")
+        resolved_folder = Path(r"\\fileserver\shares\fs1245\Accounts")
+        requested = configured_folder / "report.xlsx"
+        resolved = resolved_folder / "report.xlsx"
+        directory = SimpleNamespace(st_mode=stat.S_IFDIR, st_dev=17, st_ino=42)
+        identities = {configured_folder: directory, resolved_folder: directory}
+
+        with (
+            patch.object(report_delivery, "cached_dfs_targets", return_value=()),
+            patch.object(
+                Path,
+                "resolve",
+                autospec=True,
+                side_effect=lambda path: resolved if path == requested else path,
+            ),
+            patch.object(
+                Path, "stat", autospec=True, side_effect=lambda path: identities[path]
+            ),
+        ):
+            self.assertEqual(
+                report_delivery._checked_delivery_path(requested), resolved
+            )
+            identities[resolved_folder] = SimpleNamespace(
+                st_mode=stat.S_IFDIR, st_dev=17, st_ino=43
+            )
+            with self.assertRaisesRegex(ValueError, "redirects to"):
+                report_delivery._checked_delivery_path(requested)
+
+    @unittest.skipUnless(os.name == "nt", "Windows network paths")
+    def test_verified_network_folder_does_not_allow_redirecting_generated_month(self):
+        configured = Path(r"\\namespace\team\Accounts")
+        resolved = Path(r"\\fileserver\shares\fs1245\Accounts")
+        requested = configured / "2026-12" / "report.xlsx"
+        paths = {requested: resolved / "2026-12" / "report.xlsx"}
+        directory = SimpleNamespace(st_mode=stat.S_IFDIR, st_dev=17, st_ino=42)
+        with (
+            patch.object(report_delivery, "cached_dfs_targets", return_value=()),
+            patch.object(
+                Path,
+                "resolve",
+                autospec=True,
+                side_effect=lambda path: paths.get(path, path),
+            ),
+            patch.object(Path, "stat", autospec=True, return_value=directory),
+        ):
+            self.assertEqual(
+                report_delivery._checked_delivery_path(requested, create_period=True),
+                resolved / "2026-12" / "report.xlsx",
+            )
+            paths[requested] = resolved / "2027-01" / "report.xlsx"
+            with self.assertRaisesRegex(ValueError, "redirects to"):
+                report_delivery._checked_delivery_path(requested, create_period=True)
+            paths[requested] = resolved / "2026-12" / "other.xlsx"
+            with self.assertRaisesRegex(ValueError, "redirects to"):
+                report_delivery._checked_delivery_path(requested, create_period=True)
+
+    @unittest.skipUnless(os.name == "nt", "Windows network paths")
+    def test_missing_directory_ids_require_strict_resolution_of_both_folders(self):
+        configured = Path(r"\\namespace\team\Accounts")
+        resolved = Path(r"\\fileserver\shares\fs1245\Accounts")
+        requested = configured / "report.xlsx"
+        destination = resolved / "report.xlsx"
+        known = {requested: destination, configured: resolved}
+        incomplete = SimpleNamespace(st_mode=stat.S_IFDIR, st_dev=0, st_ino=0)
+        with (
+            patch.object(report_delivery, "cached_dfs_targets", return_value=()),
+            patch.object(
+                Path,
+                "resolve",
+                autospec=True,
+                side_effect=lambda path, **kwargs: known.get(path, path),
+            ),
+            patch.object(Path, "stat", autospec=True, return_value=incomplete),
+        ):
+            self.assertEqual(
+                report_delivery._checked_delivery_path(requested), destination
+            )
+            known[configured] = Path(r"\\fileserver\shares\Other")
+            with self.assertRaisesRegex(ValueError, "redirects to"):
+                report_delivery._checked_delivery_path(requested)
+
     @unittest.skipUnless(os.name == "nt", "Windows network paths")
     def test_mapped_destination_uses_the_share_without_relaxing_path_checks(self):
         mapped_root = Path(r"\\shared\reports\finance")
@@ -45,6 +130,7 @@ class ReportDeliveryTest(unittest.TestCase):
                 create=True,
             ),
             patch.object(report_delivery, "cached_dfs_targets", return_value=()),
+            patch.object(Path, "stat", side_effect=FileNotFoundError),
             patch.object(
                 Path,
                 "resolve",
@@ -94,6 +180,7 @@ class ReportDeliveryTest(unittest.TestCase):
                 side_effect=lambda path: (target,) if path == link else (),
                 create=True,
             ),
+            patch.object(Path, "stat", side_effect=FileNotFoundError),
             patch.object(
                 Path,
                 "resolve",
@@ -152,6 +239,7 @@ class ReportDeliveryTest(unittest.TestCase):
                 "cached_dfs_targets",
                 side_effect=lambda path: referrals.get(path, ()),
             ),
+            patch.object(Path, "stat", side_effect=FileNotFoundError),
             patch.object(
                 Path,
                 "resolve",
@@ -245,7 +333,9 @@ class ReportDeliveryTest(unittest.TestCase):
             with patch.object(
                 report_delivery,
                 "_checked_delivery_path",
-                side_effect=lambda path: alternate if path == requested else path,
+                side_effect=lambda path, **kwargs: (
+                    alternate if path == requested else path
+                ),
             ):
                 self.assertEqual(
                     store.retry(launch_id, "report")["status"], "delivered"
