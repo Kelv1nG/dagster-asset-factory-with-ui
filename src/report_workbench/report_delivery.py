@@ -5,6 +5,7 @@ import json
 import os
 import re
 import tempfile
+from collections import deque
 from datetime import date
 from pathlib import Path
 from uuid import uuid4
@@ -110,6 +111,40 @@ def _mapped_network_folder(drive: str) -> Path | None:
     return root
 
 
+def _is_unc_path(path: Path) -> bool:
+    return (
+        path.is_absolute()
+        and path.drive.startswith("\\\\")
+        and not path.drive.startswith(("\\\\?\\", "\\\\.\\"))
+    )
+
+
+def _resolved_delivery_path(path: Path) -> Path:
+    resolved = path.resolve()
+    value = str(resolved)
+    if os.name == "nt" and value.casefold().startswith("\\\\?\\unc\\"):
+        ordinary = Path("\\\\" + value[8:])
+        # Strip only the UNC spelling prefix, and only if the ordinary
+        # spelling will not trim or reinterpret any Windows path component.
+        try:
+            for part in (*ordinary.drive[2:].split("\\"), *ordinary.parts[1:]):
+                validate_segment(part)
+        except ValueError:
+            return resolved
+        if _is_unc_path(ordinary):
+            return ordinary
+    return resolved
+
+
+def _check_pinned_delivery_path(path: Path) -> Path:
+    resolved = _resolved_delivery_path(path)
+    if resolved != path:
+        raise ValueError(
+            f"Delivery destination {path} changed to {resolved} while copying"
+        )
+    return path
+
+
 def _checked_delivery_path(path: Path) -> Path:
     if os.name != "nt":
         return exact_path(path)
@@ -120,34 +155,50 @@ def _checked_delivery_path(path: Path) -> Path:
     if not path.drive.startswith("\\\\"):
         return exact_path(path)
 
-    # A normal UNC alias preserves the path below the share root.
+    resolved = _resolved_delivery_path(path)
+    if not _is_unc_path(resolved):
+        raise ValueError(
+            f"Delivery path {path} redirects outside the network to {resolved}"
+        )
+    # A normal UNC alias preserves the path below the share root. Resolve
+    # the full workbook first so the Windows client can cache its referrals.
     anchor = Path(path.anchor)
-    resolved_anchor = anchor.resolve()
-    if not resolved_anchor.drive.startswith("\\\\") or resolved_anchor.drive.startswith(
-        ("\\\\?\\", "\\\\.\\")
+    resolved_anchor = _resolved_delivery_path(anchor)
+    share_alias = (
+        resolved_anchor / path.relative_to(anchor)
+        if _is_unc_path(resolved_anchor)
+        else path
+    )
+    if resolved not in (path, share_alias) and not _matches_dfs_target(
+        path, share_alias, resolved
     ):
-        raise ValueError(f"Delivery share {anchor} redirects outside the network")
-    expected = resolved_anchor / path.relative_to(anchor)
-    resolved = path.resolve()
-    if resolved != expected:
-        if not _matches_dfs_target(path, resolved):
-            raise ValueError(
-                f"Delivery path {path} redirects to {resolved}. Use the destination's direct network path."
-            )
-        expected = resolved
-    if len(str(expected)) >= 260:
+        raise ValueError(
+            f"Delivery path {path} redirects to {resolved}. "
+            "Workbench could not verify this network redirect through Windows DFS."
+        )
+    if len(str(resolved)) >= 260:
         raise ValueError("Delivery path is too long for the Windows runtime")
-    return expected
+    return resolved
 
 
-def _matches_dfs_target(path: Path, resolved: Path) -> bool:
-    # Verify the deepest cached DFS link and require the same path below it.
-    # A junction or symlink after the referral cannot change that suffix.
-    for namespace in path.parents:
-        targets = cached_dfs_targets(namespace)
-        if targets:
-            suffix = path.relative_to(namespace)
-            return any(target / suffix == resolved for target in targets)
+def _matches_dfs_target(path: Path, share_alias: Path, resolved: Path) -> bool:
+    pending = deque((path, share_alias))
+    seen = set()
+    while pending and len(seen) < 64:
+        candidate = pending.popleft()
+        if candidate == resolved:
+            return True
+        if candidate in seen:
+            continue
+        seen.add(candidate)
+        # Follow the deepest known referral. Each hop must preserve the
+        # remaining folders and filename, including across DFS namespaces.
+        for namespace in candidate.parents:
+            targets = cached_dfs_targets(namespace)
+            if targets:
+                suffix = candidate.relative_to(namespace)
+                pending.extend(target / suffix for target in targets)
+                break
     return False
 
 
@@ -438,7 +489,7 @@ class DeliveryStore:
                 raise ValueError(
                     "The workbook was replaced while delivery was starting"
                 )
-            exact_path(destination)
+            _check_pinned_delivery_path(destination)
             if destination.exists():
                 if (
                     not owns_file
@@ -490,7 +541,7 @@ class DeliveryStore:
         backup_name = receipt["backup_name"]
         if not re.fullmatch(r"\.delivery-[a-f0-9]{32}\.bak", backup_name):
             raise ValueError("Invalid saved delivery backup")
-        backup = exact_path(destination.with_name(backup_name))
+        backup = _check_pinned_delivery_path(destination.with_name(backup_name))
         if destination.exists() and _fingerprint(destination) == receipt["fingerprint"]:
             if backup.exists():
                 if _fingerprint(backup) != receipt["backup_fingerprint"]:

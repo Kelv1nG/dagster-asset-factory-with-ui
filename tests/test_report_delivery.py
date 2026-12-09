@@ -137,6 +137,80 @@ class ReportDeliveryTest(unittest.TestCase):
             self.assertEqual(store.retry(launch_id, "report")["status"], "delivered")
             self.assertEqual(destination.read_bytes(), b"completed workbook")
 
+    @unittest.skipUnless(os.name == "nt", "Windows network paths")
+    def test_verified_dfs_links_can_lead_through_another_namespace(self):
+        first = Path(r"\\server\share\Shared")
+        second = Path(r"\\company.test\shares\fs1245")
+        final = Path(r"\\fileserver\finance")
+        suffix = Path(r"Accounts\Financials\report.xlsx")
+        requested = first / suffix
+        resolved = final / suffix
+        referrals = {first: (second,), second: (final,)}
+        with (
+            patch.object(
+                report_delivery,
+                "cached_dfs_targets",
+                side_effect=lambda path: referrals.get(path, ()),
+            ),
+            patch.object(
+                Path,
+                "resolve",
+                autospec=True,
+                side_effect=lambda path: resolved if path == requested else path,
+            ),
+        ):
+            self.assertEqual(
+                report_delivery._checked_delivery_path(requested), resolved
+            )
+            referrals[second] = (first,)
+            with self.assertRaisesRegex(ValueError, "redirects to"):
+                report_delivery._checked_delivery_path(requested)
+
+    @unittest.skipUnless(os.name == "nt", "Windows network paths")
+    def test_extended_unc_result_is_the_same_network_destination(self):
+        root = Path(r"\\fileserver\finance")
+        destination = root / "Accounts" / "report.xlsx"
+
+        def resolve(path):
+            return Path(r"\\?\UNC" + "\\" + str(path)[2:])
+
+        with patch.object(Path, "resolve", autospec=True, side_effect=resolve):
+            self.assertEqual(
+                report_delivery._checked_delivery_path(destination), destination
+            )
+            self.assertEqual(
+                report_delivery._check_pinned_delivery_path(destination), destination
+            )
+
+    @unittest.skipUnless(os.name == "nt", "Windows network paths")
+    def test_delivery_checks_the_workbook_path_when_share_root_looks_local(self):
+        first = Path(r"\\server\share")
+        target = Path(r"\\fileserver\finance")
+        suffix = Path(r"Accounts\report.xlsx")
+        requested = first / suffix
+        paths = {first: Path(r"C:\local-share"), requested: target / suffix}
+        with (
+            patch.object(
+                report_delivery,
+                "cached_dfs_targets",
+                side_effect=lambda path: (target,) if path == first else (),
+            ),
+            patch.object(
+                Path,
+                "resolve",
+                autospec=True,
+                side_effect=lambda path: paths.get(path, path),
+            ),
+        ):
+            self.assertEqual(
+                report_delivery._checked_delivery_path(requested), target / suffix
+            )
+            paths[requested] = Path(r"C:\local-share") / suffix
+            with self.assertRaisesRegex(
+                ValueError, r"outside the network to C:\\local-share"
+            ):
+                report_delivery._checked_delivery_path(requested)
+
     @unittest.skipUnless(os.name == "nt", "Windows mapped drive paths")
     def test_delivery_retry_keeps_the_resolved_target_if_the_drive_is_remapped(self):
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as directory:

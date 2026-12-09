@@ -147,8 +147,9 @@ workbook after the app generates it. Enter a local folder or a network path,
 for example `\\server\Finance\Sales\{period}`. The `Sales` folder must exist, and
 the app creates the month folder if needed. The copy uses the node's **Output
 filename**. A mapped drive such as `N:\Accounts` also works if the Workbench
-process can see the mapping. Workbench accepts Windows DFS folder referrals it
-can verify with the Windows client. Run Activity shows the resolved destination.
+process can see the mapping. Workbench accepts Windows DFS folder referrals,
+including chains it can verify with the Windows client. Run Activity shows the
+resolved destination.
 If delivery fails, find the generated workbook and **Retry delivery**
 in **Run Activity**. An older run can only be retried while its saved workbook
 still matches the original.
