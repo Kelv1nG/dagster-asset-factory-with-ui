@@ -223,7 +223,11 @@ def preview(
     validate_identity(report, period, location)
     merged = {**library.settings, **settings}
     if settings:
-        validate_policy(library, merged, (period,))
+        default_policy = validate_policy(library, merged, (period,))
+        if report_storage is None:
+            return _preview_paths(
+                default_policy, {}, report, period, location, filename
+            )
     from report_workbench.report_library import read_configuration
 
     base = (
@@ -256,6 +260,17 @@ def preview(
     policy = validate_policy(
         library, merged, (period,), focus=(report, location), draft=config
     )
+    return _preview_paths(policy, storage, report, period, location, filename)
+
+
+def _preview_paths(
+    policy: OutputPolicy,
+    storage: dict,
+    report: str,
+    period: str,
+    location: str,
+    filename: str,
+) -> dict:
     return {
         **policy.as_dict(),
         "sources": {

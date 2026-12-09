@@ -131,6 +131,14 @@ class OutputSettingsTest(unittest.TestCase):
         self.assertEqual(status, 200, body)
         self.assertEqual(json.loads(body)["root"], str(self.app.root / "output"))
         new_default = self.root / "new default"
+        status, body = http(
+            self.app,
+            "/api/output-preview",
+            "POST",
+            {"report_id": "single_row_report", "output_root": str(new_default)},
+        )
+        self.assertEqual(status, 200, body)
+        self.assertEqual(json.loads(body)["root"], str(new_default))
         self.app.configure_reports({"output_root": str(new_default)})
         self.assertEqual(self.app.library.describe()["output_root"], str(new_default))
 
