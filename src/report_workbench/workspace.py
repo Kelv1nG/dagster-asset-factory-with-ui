@@ -18,6 +18,7 @@ from report_workbench.app_runtime import (
     runtime_environment,
     worker_command,
 )
+from report_workbench.batch_runs import BatchRuns
 from report_workbench.dagster_backend.execution import ExecutionService
 from report_workbench.output_artifacts import ArtifactStore
 from report_workbench.output_ownership import sandbox_owner
@@ -62,6 +63,7 @@ class Workspace:
         self.execution = ExecutionService(
             self.root, self.library, build_id=self.build_id, mutation_lock=self.lock
         )
+        self.batch_runs = BatchRuns(self.root, self.execution)
         for path in (self.root / "runs").glob("*.json"):
             entry = json.loads(path.read_text(encoding="utf-8"))
             if entry.get("backend") != "dagster-api" and entry["status"] in ACTIVE:
@@ -201,7 +203,9 @@ class Workspace:
         )
 
     def start_engine(self):
-        return self.execution.start()
+        service = self.execution.start()
+        self.batch_runs.start()
+        return service
 
     def cancel(self, launch_id: str) -> dict:
         if re.fullmatch(r"[a-f0-9]{32}", launch_id):
@@ -217,6 +221,13 @@ class Workspace:
         entries = self.execution.runs() + self._legacy_runs()
         entries.sort(key=lambda entry: entry["created_at"], reverse=True)
         return entries[:30]
+
+    def run(self, launch_id: str) -> dict | None:
+        if not re.fullmatch(r"[a-f0-9]{32}", launch_id):
+            return None
+        return self.execution.run(launch_id) or next(
+            iter(self._legacy_runs(launch_id)), None
+        )
 
     def _legacy_runs(self, launch_id: str | None = None) -> list[dict]:
         with self.lock:
@@ -334,4 +345,5 @@ class Workspace:
             if self.closed:
                 return
             self.closed = True
+        self.batch_runs.close()
         self.execution.close()

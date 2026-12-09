@@ -65,6 +65,11 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
       ...fixture(), location, revision: `${location}-1`, path: `/${location}/monthly_sales`,
     });
   }
+  for (const id of options.extraReports || []) {
+    const extra = fixture();
+    extra.configuration.report_id = id;
+    reports.set(`local/${id}`, { ...extra, location: 'local', revision: 'extra-1', path: `/local/${id}` });
+  }
   if (options.emptyReports) reports.clear();
   let report = reports.get('local/monthly_sales');
   if (options.directSourcePath) {
@@ -87,6 +92,8 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
     default_output_root: '/sandbox/output',
   };
   let runs = [];
+  const batches = options.batches || [];
+  let loseBatchResponse = options.loseBatchResponse;
   let delayRuns = false;
   let releaseRuns;
   window.confirm = () => true;
@@ -159,6 +166,25 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
       cloned.path = `/${cloned.location}/${copy.report_id}`;
       reports.set(`${cloned.location}/${copy.report_id}`, cloned);
       result = { id: copy.report_id, location: cloned.location };
+    } else if (url === '/api/run-batches' && options.method === 'POST') {
+      const request = JSON.parse(options.body);
+      result = batches.find(({ id }) => id === request.request_id);
+      if (!result) {
+        result = { id: request.request_id, month: request.month, created_at: new Date().toISOString(),
+          status: 'QUEUED', items: request.reports.map((item) => ({ ...item, status: 'WAITING' })) };
+        batches.unshift(result);
+      }
+      if (loseBatchResponse) {
+        loseBatchResponse = false;
+        throw new Error('Connection lost');
+      }
+    } else if (url === '/api/run-batches') {
+      result = batches;
+    } else if (url.startsWith('/api/run-batches/') && url.endsWith('/resume')) {
+      result = batches.find(({ id }) => id === url.split('/')[3]);
+      result.status = 'QUEUED';
+    } else if (url.startsWith('/api/run-batches/')) {
+      result = batches.find(({ id }) => id === url.split('/')[3]);
     } else if (url === '/api/runs' && options.method === 'POST') {
       if (blockUpstream) return { ok: false, status: 409, json: async () => ({ error: 'Rerun these input assets successfully first: raw', code: 'upstream_rebuild_required', asset_ids: ['raw'] }) };
       result = { id: 'launch-one', backend: 'dagster-api', ...JSON.parse(options.body), status: 'QUEUED', created_at: new Date().toISOString() };
@@ -174,6 +200,8 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
         await new Promise((resolve) => { releaseRuns = resolve; });
       }
       result = JSON.parse(snapshot);
+    } else if (url.startsWith('/api/runs/')) {
+      result = runs.find(({ id }) => id === url.split('/')[3]);
     } else if (url.startsWith('/api/outputs')) {
       result = query.get('run_id') ? historyFiles : outputFiles;
     } else {
@@ -189,7 +217,7 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
     : options.emptyReports ? !document.querySelector('#create-report').disabled
       : document.querySelectorAll('.node').length === 6);
   return {
-    window, document, errors, calls,
+    window, document, errors, calls, batches,
     get report() { return report; },
     get reports() { return reports; },
     get runs() { return runs; },
@@ -202,6 +230,82 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
     close: () => window.close(),
   };
 }
+
+test('Reports search preserves selections across filters and opens the correct report', async () => {
+  const app = await openApp(undefined, undefined, undefined, { shared: true });
+  try {
+    await app.click('.nav-button[title="Reports"]');
+    await editInput(app, '#report-search', 'MONTHLY SALES');
+    assert.equal(app.document.querySelectorAll('[data-report-select]').length, 2);
+    await app.click('[data-report-select="monthly_sales"][data-location="shared"]');
+    await editInput(app, '#report-location-filter', 'local', 'change');
+    assert.equal(app.document.querySelectorAll('[data-report-select]').length, 1);
+    await app.click('#select-visible-reports');
+    assert.match(app.byId('review-batch').textContent, /2 reports/);
+    await app.click('[data-open-report="monthly_sales"][data-location="local"]');
+    assert.match(app.byId('report-location').textContent, /Local/);
+    assert.ok(app.byId('tab-workflow'));
+  } finally { app.close(); }
+});
+
+async function editInput(app, selector, value, event = 'input') {
+  const input = app.document.querySelector(selector);
+  input.value = value;
+  input.dispatchEvent(new app.window.Event(event, { bubbles: true }));
+  await tick();
+}
+
+test('batch review submits five reports once across filters and retries only failures', async () => {
+  const app = await openApp(undefined, undefined, undefined, {
+    shared: true, extraReports: ['invoices', 'year_end', 'tax'], loseBatchResponse: true,
+  });
+  try {
+    await app.click('.nav-button[title="Reports"]');
+    await editInput(app, '#report-location-filter', 'local', 'change');
+    await app.click('#select-visible-reports');
+    await editInput(app, '#report-location-filter', 'shared', 'change');
+    await app.click('#select-visible-reports');
+    await editInput(app, '#batch-period', '2026-12', 'change');
+    await app.click('#review-batch');
+    assert.match(app.byId('submit-batch').textContent, /Run 5 reports/);
+    await app.click('#submit-batch');
+    assert.match(app.byId('batch-submit-error').textContent, /Connection lost/);
+    await app.click('#submit-batch');
+    const posts = () => app.calls.filter(({ url, options }) => url === '/api/run-batches' && options.method === 'POST')
+      .map(({ options }) => JSON.parse(options.body));
+    assert.deepEqual(posts()[0], posts()[1]);
+    assert.equal(app.batches.length, 1);
+    assert.equal(posts()[0].month, '2026-12');
+    assert.deepEqual(posts()[0].reports.map(({ report_id, location }) => `${location}/${report_id}`).sort(),
+      ['local/invoices', 'local/monthly_sales', 'local/tax', 'local/year_end', 'shared/monthly_sales']);
+    const [first] = app.batches;
+    first.status = 'COMPLETE';
+    for (const item of first.items) item.status = item.report_id === 'tax' ? 'FAILURE' : 'SUCCESS';
+    await app.poll();
+    assert.match(app.byId('batch-details').textContent, /4 succeeded/i);
+    await app.click('#retry-batch');
+    assert.match(app.byId('submit-batch').textContent, /Run 1 report/);
+    await app.click('#submit-batch');
+    assert.deepEqual(posts()[2].reports, [{ report_id: 'tax', location: 'local' }]);
+    assert.equal(app.batches.length, 2);
+  } finally { app.close(); }
+});
+
+test('a batch refuses the selected dirty report and offers to resume interrupted work', async () => {
+  const paused = { id: 'batch-a', month: '2026-11', status: 'PAUSED', created_at: '2026-11-30T00:00:00Z',
+    items: [{ report_id: 'monthly_sales', location: 'local', status: 'WAITING' }] };
+  const app = await openApp(undefined, undefined, undefined, { batches: [paused] });
+  try {
+    await editSetting(app, 'sheet', 'Changed', 'input');
+    await app.click('.nav-button[title="Reports"]');
+    await app.click('[data-report-select="monthly_sales"][data-location="local"]');
+    assert.equal(app.byId('review-batch').disabled, true);
+    assert.match(app.document.querySelector('#reports-view').textContent, /unsaved/i);
+    await app.click('.nav-button[title="Run history"]');
+    await app.click('#resume-batch');
+    assert.equal(paused.status, 'QUEUED');
+  } finally { app.close(); }
+});
 
 test('Create report opens an independent starter without copying the selected draft', async () => {
   const app = await openApp();

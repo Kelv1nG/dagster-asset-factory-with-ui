@@ -2,7 +2,7 @@
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import UUID4, BaseModel, Field
 
 Location = Literal["local", "shared"]
 
@@ -51,3 +51,14 @@ class RunRequest(BaseModel):
         min_length=1,
         description="Run one step or source:NAME; omit to run the full report",
     )
+
+
+class BatchReport(BaseModel):
+    report_id: str = Field(min_length=1)
+    location: Location = "local"
+
+
+class BatchRunRequest(BaseModel):
+    request_id: UUID4
+    month: str = Field(pattern=r"^\d{4}-\d{2}$")
+    reports: list[BatchReport] = Field(min_length=1)

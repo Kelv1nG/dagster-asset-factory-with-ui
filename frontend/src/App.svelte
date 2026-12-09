@@ -8,15 +8,24 @@
   import AssetsView from './components/AssetsView.svelte';
   import RunHistory from './components/RunHistory.svelte';
   import RunActivity from './components/RunActivity.svelte';
+  import ReportsView from './components/ReportsView.svelte';
+  import BatchRunView from './components/BatchRunView.svelte';
   import NameDialog from './components/NameDialog.svelte';
   import WorkspacePanels from './components/WorkspacePanels.svelte';
   import ReportFolders from './components/ReportFolders.svelte';
   import { createWorkbench } from './lib/workbench.svelte.js';
+  import { createBatchRuns } from './lib/batch-runs.svelte.js';
   import { loadTheme, setTheme, toggleTheme } from './lib/theme.js';
   import { title } from './lib/api.js';
 
   const workbench = createWorkbench();
   const model = workbench.state;
+  const batches = createBatchRuns();
+  const batchState = batches.state;
+  const dirtyReport = $derived(model.dirty ? { id: model.reportId, location: model.reportLocation } : null);
+  const dirtyReview = $derived(dirtyReport && batchState.review?.reports.some(
+    ({ report_id, location }) => report_id === dirtyReport.id && location === dirtyReport.location,
+  ));
   let theme = $state(loadTheme());
   const selectedNode = $derived(workbench.nodes.find((node) => node.id === model.selected));
   const defaultDbtModelNames = $derived(workbench.nodes
@@ -29,7 +38,8 @@
   onMount(() => {
     setTheme(theme);
     workbench.init();
-    const polling = setInterval(() => workbench.poll(), 2000);
+    batches.poll();
+    const polling = setInterval(() => Promise.all([workbench.poll(), batches.poll()]), 2000);
     return () => {
       clearInterval(polling);
       workbench.destroy();
@@ -43,6 +53,24 @@
 
   function duplicate() {
     workbench.copyReport();
+  }
+
+  async function submitBatch() {
+    if (dirtyReview) return;
+    const accepted = await batches.submit();
+    if (accepted) {
+      batches.closeRun();
+      model.view = 'run-history';
+    }
+  }
+
+  function retryBatch(items, month) {
+    batches.beginReview(items.map(({ report_id, location }) => ({ id: report_id, location })), month);
+    model.view = 'catalog';
+  }
+
+  function focusHeading(element) {
+    element.focus({ preventScroll: true });
   }
 
   function moveNode(id, position) {
@@ -63,7 +91,7 @@
   }
 </script>
 
-<svelte:head><title>{title(model.reportId)} · Report Workbench</title></svelte:head>
+<svelte:head><title>{model.view === 'catalog' ? 'Reports' : model.view === 'run-history' ? 'Run history' : title(model.reportId)} · Report Workbench</title></svelte:head>
 <svelte:window onbeforeunload={beforeUnload} />
 
 <Sidebar
@@ -89,6 +117,55 @@
     <span id="build-id" class="prototype-tag" title="Application build">Build {model.workspace?.build_id || 'development'}</span>
   </header>
 
+  {#if model.view === 'catalog'}
+    {#if batchState.review}
+      <section class="section-card workspace-card" aria-labelledby="batch-review-heading">
+        <header class="section-card-heading">
+          <div><h2 id="batch-review-heading" tabindex="-1" use:focusHeading>Review batch</h2><p>Report period · {batchState.review.month}</p></div>
+        </header>
+        <ul class="batch-review-list">
+          {#each batchState.review.reports as report (`${report.location}/${report.report_id}`)}
+            <li>{title(report.report_id)} <span class="count-tag">{title(report.location)}</span></li>
+          {/each}
+        </ul>
+        {#if dirtyReview}
+          <p class="notice">Save the selected report with unsaved changes before starting this batch.</p>
+        {/if}
+        {#if batchState.error}<p id="batch-submit-error" class="notice" role="status">{batchState.error}</p>{/if}
+        <div class="batch-actions">
+          <button class="button secondary" disabled={batchState.working} onclick={batches.cancelReview}>Back to reports</button>
+          <button id="submit-batch" class="button primary" disabled={batchState.working || dirtyReview} onclick={submitBatch}>
+            {#if batchState.working}Submitting…{:else}Run {batchState.review.reports.length} {batchState.review.reports.length === 1 ? 'report' : 'reports'}{/if}
+          </button>
+        </div>
+      </section>
+    {:else}
+      {#if batchState.error}<p class="notice" role="status">{batchState.error}</p>{/if}
+      <ReportsView reports={model.workspace?.reports || []} selected={batchState.selectedReports}
+        month={batchState.month} working={model.working || !model.workspace} {dirtyReport}
+        busyBatch={batches.busyBatch} onselect={(reports) => { batchState.selectedReports = reports; }}
+        onperiod={(month) => { batchState.month = month; }} onopen={workbench.selectReport}
+        oncreate={workbench.createReport} onreview={() => batches.beginReview()} />
+    {/if}
+  {:else if model.view === 'run-history'}
+    <div class="workspace-history">
+      <h1 tabindex="-1" use:focusHeading>Run history</h1>
+      {#if batchState.error}<p class="notice" role="status">{batchState.error}</p>{/if}
+      <BatchRunView records={batchState.records} batch={batches.selected}
+        working={batchState.working} unfinished={batches.busyBatch}
+        onselect={(id) => batches.select(id)} onresume={batches.resume} onretry={retryBatch} onrun={batches.openRun} />
+      {#if batchState.loadingRun}
+        <p role="status">Opening run details…</p>
+      {:else if batchState.childRun}
+        <section class="run-detail-card" aria-label="Selected run details">
+          <button class="link-button" onclick={batches.closeRun}>Close run details</button>
+          <RunActivity run={batchState.childRun} files={batchState.childFiles} open
+            ontoggle={batches.closeRun} />
+        </section>
+      {/if}
+      <RunHistory runs={model.runs} onselect={(run) => batches.openRun(run.id)} />
+    </div>
+  {:else}
   <section class="page-heading" aria-label="Report controls">
     <div>
       <p class="eyebrow">REPORT WORKFLOW</p>
@@ -235,6 +312,7 @@
       {/if}
     </div>
   {/if}
+  {/if}
 
   <footer class="page-footer"><span>Output: {model.workspace?.report_settings?.output_root || model.workspace?.report_settings?.default_output_root || 'Inside your sandbox: output'}</span><span>No schedules · Run when you’re ready</span></footer>
 </main>
@@ -267,6 +345,14 @@
 {/if}
 
 <style>
+  .workspace-card { margin-top: 28px; }
+  .workspace-history { display: grid; gap: 18px; margin-top: 28px; }
+  .workspace-history h1 { margin: 0; font-size: 30px; }
+  .batch-review-list { display: grid; gap: 12px; padding: 0 20px; margin: 20px 0; list-style: none; }
+  .batch-review-list li { display: flex; align-items: center; gap: 10px; font-size: 14px; overflow-wrap: anywhere; }
+  .batch-actions { display: flex; flex-wrap: wrap; gap: 10px; padding: 14px 20px; border-top: 1px solid var(--border); }
+  .run-detail-card { padding: 12px; }
+
   main {
     margin-left: var(--sidebar-width);
     padding: 0 34px 18px;

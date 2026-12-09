@@ -413,8 +413,16 @@ export function createWorkbench() {
     },
     async selectReport(reportId, location = 'local') {
       if (model.working) return;
+      const fromWorkspace = ['catalog', 'run-history'].includes(model.view);
+      if (fromWorkspace && model.config && model.reportId === reportId && model.reportLocation === location) {
+        model.view = 'workflow';
+        return;
+      }
       if (model.dirty && !confirm('Discard your unsaved changes and switch reports?')) return;
-      await perform(() => loadReport(reportId, location));
+      await perform(async () => {
+        await loadReport(reportId, location);
+        if (fromWorkspace) model.view = 'workflow';
+      });
     },
     reload() {
       if (model.dirty && !confirm('Discard your unsaved changes and reload this report?')) return;

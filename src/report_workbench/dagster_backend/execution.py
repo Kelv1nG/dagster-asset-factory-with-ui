@@ -32,6 +32,18 @@ STATUS = {
 }
 
 
+class RunSlotBusy(ValueError):
+    """Another execution already owns the workspace slot."""
+
+
+def validate_run_month(month: str) -> None:
+    if (
+        not re.fullmatch(r"\d{4}-\d{2}", month)
+        or month + "-01" not in REPORT_PARTITIONS.get_partition_keys()
+    ):
+        raise ValueError("Choose an available month from October 2026 onward")
+
+
 class ExecutionService:
     def __init__(
         self,
@@ -106,13 +118,14 @@ class ExecutionService:
         revision: str | None = None,
         *,
         asset_id: str | None = None,
+        launch_id: str | None = None,
     ) -> dict:
         with self.mutation_lock:
             report, config, available = self.reserve(
                 report_id, month, location, revision, asset_id
             )
         return self.submit(
-            report_id, month, location, report, config, available, asset_id
+            report_id, month, location, report, config, available, asset_id, launch_id
         )
 
     def reserve(
@@ -123,11 +136,7 @@ class ExecutionService:
         revision: str | None,
         asset_id: str | None,
     ) -> tuple[dict, dict, dict]:
-        if (
-            not re.fullmatch(r"\d{4}-\d{2}", month)
-            or month + "-01" not in REPORT_PARTITIONS.get_partition_keys()
-        ):
-            raise ValueError("Choose an available month from October 2026 onward")
+        validate_run_month(month)
         report = self.library.read(report_id, location)
         if revision is not None and report["revision"] != revision:
             raise ReportConflict(
@@ -156,7 +165,7 @@ class ExecutionService:
                         "This workspace is stopping; reopen the application"
                     )
                 if self.busy():
-                    raise ValueError(
+                    raise RunSlotBusy(
                         "A report is already running or its submission is still being confirmed"
                     )
                 if asset_id is not None:
@@ -186,6 +195,7 @@ class ExecutionService:
         config: dict,
         available: dict,
         asset_id: str | None,
+        launch_id: str | None = None,
     ) -> dict:
         entry = None
         try:
@@ -197,7 +207,7 @@ class ExecutionService:
                 (available[asset_id],) if asset_id is not None else prepared.asset_keys
             )
             entry = {
-                "id": uuid4().hex,
+                "id": launch_id or uuid4().hex,
                 "backend": "dagster-api",
                 "build_id": self.build_id,
                 "service_generation": self.runtime.generation_id,
@@ -505,6 +515,25 @@ class ExecutionService:
                         entry["engine_warning"] = str(error)
             entries.sort(key=lambda entry: entry["created_at"], reverse=True)
             return [self.public(entry) for entry in entries[:30]]
+
+    def run(self, launch_id: str, *, refresh: bool = True) -> dict | None:
+        """Read a native launch directly, including those outside recent history."""
+        if not re.fullmatch(r"[a-f0-9]{32}", launch_id):
+            return None
+        path = self.root / "runs" / f"{launch_id}.json"
+        with self.refresh_lock:
+            try:
+                entry = json.loads(path.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                return None
+            if entry.get("backend") != "dagster-api":
+                return None
+            if refresh:
+                try:
+                    self.refresh(entry)
+                except (EngineUnavailable, EngineOperationError) as error:
+                    entry["engine_warning"] = str(error)
+            return self.public(entry)
 
     def close(self) -> None:
         with self.condition:

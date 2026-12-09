@@ -227,6 +227,17 @@ must contain all required months; folder naming does not aggregate data.
   available above the lower panel tabs while execution is busy. One run is allowed
   at a time per workspace. **Run Activity** shows progress, errors, and published
   files; **Diagnostics** shows raw process output and engine warnings.
+- To run several reports for one period, open **Reports** in the sidebar.
+  Search by report name or ID, or filter by **Local** or **Shared**. Check the
+  reports you need or choose **Select visible**. Selected reports stay checked
+  when hidden by a filter. Choose the period, review the names and locations,
+  and start the batch. Save a selected report's draft before submitting.
+- **Run history** shows progress for each report in the batch. Reports run one
+  at a time, and a report failure leaves the remaining reports eligible to run.
+  Choose **View run** for details and published workbooks, or **Retry failed**
+  to review a new batch containing just the failed reports. The app keeps
+  running the batch after you close the browser. When you reopen the workspace
+  app after a restart, choose **Resume batch** to continue waiting reports.
 - Assets shows the same nodes as produced files, with materialization status for
   the selected month. Runs shows persistent launch history and downloadable
   generated workbooks. A dependency link does not automatically select data or

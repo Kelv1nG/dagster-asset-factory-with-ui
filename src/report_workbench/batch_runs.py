@@ -1,0 +1,280 @@
+"""Persist and advance one batch per workspace through the native run service."""
+
+import json
+import logging
+import threading
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import UUID, uuid4
+
+from report_workbench.dagster_backend.execution import (
+    TERMINAL,
+    ExecutionService,
+    RunSlotBusy,
+    validate_run_month,
+)
+from report_workbench.report_library import atomic_text
+
+logger = logging.getLogger(__name__)
+ACTIVE_ITEMS = {"STARTING", "RUNNING"}
+
+
+class BatchConflict(ValueError):
+    """A request conflicts with persisted batch state."""
+
+
+class BatchRuns:
+    def __init__(self, root: Path, execution: ExecutionService):
+        self.directory = root / "state" / "run-batches"
+        self.directory.mkdir(parents=True, exist_ok=True)
+        self.execution = execution
+        self.lock = threading.RLock()
+        self.wake = threading.Event()
+        self.stopped = threading.Event()
+        self.thread: threading.Thread | None = None
+        # Reloading the workspace requires a fresh decision to run waiting items.
+        for batch in self.recent():
+            if batch["status"] != "COMPLETE":
+                batch["status"] = "PAUSED"
+                self._write(batch)
+
+    def recent(self) -> list[dict]:
+        with self.lock:
+            records = [
+                json.loads(path.read_text(encoding="utf-8"))
+                for path in self.directory.glob("*.json")
+            ]
+        records.sort(key=lambda record: record["created_at"], reverse=True)
+        return records[:30]
+
+    def get(self, batch_id: str) -> dict | None:
+        try:
+            name = str(UUID(batch_id))
+        except ValueError:
+            return None
+        with self.lock:
+            try:
+                return json.loads(
+                    (self.directory / f"{name}.json").read_text(encoding="utf-8")
+                )
+            except FileNotFoundError:
+                return None
+
+    def _write(self, batch: dict) -> None:
+        atomic_text(self.directory / f"{batch['id']}.json", json.dumps(batch, indent=2))
+
+    def _unfinished(self) -> dict | None:
+        return next(
+            (batch for batch in self.recent() if batch["status"] != "COMPLETE"), None
+        )
+
+    def create(self, request_id: UUID, month: str, reports: list[dict]) -> dict:
+        batch_id = str(request_id)
+        identities = [(report["report_id"], report["location"]) for report in reports]
+        with self.lock:
+            if self.stopped.is_set():
+                raise BatchConflict(
+                    "The workspace is stopping. Reopen the application."
+                )
+            existing = self.get(batch_id)
+            if existing:
+                old = [
+                    (item["report_id"], item["location"]) for item in existing["items"]
+                ]
+                if existing["month"] != month or old != identities:
+                    raise BatchConflict(
+                        "This request ID already belongs to a different batch."
+                    )
+                return existing
+            if len(identities) != len(set(identities)):
+                raise ValueError("Remove duplicate reports before starting the batch.")
+            validate_run_month(month)
+            if self._unfinished():
+                raise BatchConflict(
+                    "Finish the current report batch before starting another."
+                )
+            items = []
+            for report_id, location in identities:
+                try:
+                    saved = self.execution.library.read(report_id, location)
+                except (ValueError, OSError) as error:
+                    raise ValueError(f"{report_id} ({location}): {error}") from error
+                items.append(
+                    {
+                        "report_id": report_id,
+                        "location": location,
+                        "revision": saved["revision"],
+                        "status": "WAITING",
+                        "launch_id": None,
+                        "error": None,
+                    }
+                )
+            batch = {
+                "id": batch_id,
+                "month": month,
+                "created_at": datetime.now(UTC).isoformat(),
+                "status": "QUEUED",
+                "items": items,
+                "error": None,
+            }
+            self._write(batch)
+            self.start()
+            return batch
+
+    def resume(self, batch_id: str) -> dict | None:
+        with self.lock:
+            batch = self.get(batch_id)
+            if batch and batch["status"] == "PAUSED" and not self.stopped.is_set():
+                active = any(item["status"] in ACTIVE_ITEMS for item in batch["items"])
+                batch.update(status="RUNNING" if active else "QUEUED", error=None)
+                self._write(batch)
+                self.start()
+            return batch
+
+    def start(self) -> None:
+        with self.lock:
+            if self.stopped.is_set():
+                return
+            if self.thread is None and self._unfinished():
+                self.thread = threading.Thread(
+                    target=self._work, name="report-batch", daemon=True
+                )
+                self.thread.start()
+            self.wake.set()
+
+    def close(self) -> None:
+        with self.lock:
+            self.stopped.set()
+            self.wake.set()
+            thread = self.thread
+        if thread is not None:
+            thread.join()
+
+    def _work(self) -> None:
+        while not self.stopped.is_set():
+            batch = None
+            try:
+                with self.lock:
+                    batch = self._unfinished()
+                if batch:
+                    self._advance(batch)
+            except Exception:
+                logger.exception("Could not advance the report batch")
+                if batch:
+                    self._pause(
+                        batch["id"],
+                        "Batch progress could not be confirmed. Review and resume the batch.",
+                    )
+            advancing = batch and (
+                batch["status"] != "PAUSED"
+                or any(item["status"] in ACTIVE_ITEMS for item in batch["items"])
+            )
+            self.wake.wait(timeout=0.25 if advancing else None)
+            self.wake.clear()
+
+    def _pause(self, batch_id: str, error: str) -> None:
+        with self.lock:
+            batch = self.get(batch_id)
+            if batch and batch["status"] != "COMPLETE" and batch["error"] != error:
+                batch.update(status="PAUSED", error=error)
+                self._write(batch)
+
+    def _advance(self, batch: dict) -> None:
+        active = next(
+            (item for item in batch["items"] if item["status"] in ACTIVE_ITEMS), None
+        )
+        if active:
+            run = self.execution.run(active["launch_id"])
+            if run is None:
+                # A native launch journals its ID before the first submission.
+                # With no receipt, there is no native run to recover.
+                self._update_item(batch["id"], active, status="WAITING", launch_id=None)
+            else:
+                self._apply_run(batch["id"], active, run)
+            return
+        if batch["status"] == "PAUSED" or self.stopped.is_set():
+            return
+        if self.execution.busy():
+            self.execution.runs()
+            if self.execution.busy():
+                return
+
+        waiting = next(
+            (item for item in batch["items"] if item["status"] == "WAITING"), None
+        )
+        if waiting is None:
+            return
+        launch_id = uuid4().hex
+        if not self._update_item(
+            batch["id"], waiting, status="STARTING", launch_id=launch_id
+        ):
+            return
+        waiting = {**waiting, "status": "STARTING", "launch_id": launch_id}
+        try:
+            run = self.execution.launch(
+                waiting["report_id"],
+                batch["month"],
+                waiting["location"],
+                waiting["revision"],
+                launch_id=launch_id,
+            )
+        except RunSlotBusy:
+            self._update_item(batch["id"], waiting, status="WAITING", launch_id=None)
+        except (ValueError, RuntimeError, OSError, KeyError) as error:
+            run = self.execution.run(launch_id, refresh=False)
+            if run is not None:
+                self._apply_run(batch["id"], waiting, run)
+            else:
+                self._update_item(
+                    batch["id"],
+                    waiting,
+                    status="FAILURE",
+                    launch_id=None,
+                    error=str(error),
+                )
+        else:
+            self._apply_run(batch["id"], waiting, run)
+
+    def _apply_run(self, batch_id: str, item: dict, run: dict) -> None:
+        status = run["status"]
+        if status not in TERMINAL:
+            status = "STARTING" if status == "QUEUED" else "RUNNING"
+        error = run.get("error") or run.get("engine_warning")
+        if status in {"FAILURE", "INTERRUPTED"} and not error:
+            error = (
+                "The report run failed."
+                if status == "FAILURE"
+                else "The report run was interrupted."
+            )
+        self._update_item(batch_id, item, status=status, error=error)
+
+    def _update_item(self, batch_id: str, previous: dict, **changes) -> bool:
+        with self.lock:
+            batch = self.get(batch_id)
+            if batch is None:
+                return False
+            if (
+                changes.get("status") == "STARTING"
+                and previous["status"] == "WAITING"
+                and (batch["status"] == "PAUSED" or self.stopped.is_set())
+            ):
+                return False
+            item = next(
+                item
+                for item in batch["items"]
+                if (item["report_id"], item["location"])
+                == (previous["report_id"], previous["location"])
+            )
+            if all(item.get(key) == value for key, value in changes.items()):
+                return True
+            item.update(changes)
+            if all(item["status"] in TERMINAL for item in batch["items"]):
+                batch.update(status="COMPLETE", error=None)
+            elif batch["status"] != "PAUSED":
+                batch["status"] = (
+                    "RUNNING"
+                    if any(item["status"] in ACTIVE_ITEMS for item in batch["items"])
+                    else "QUEUED"
+                )
+            self._write(batch)
+            return True

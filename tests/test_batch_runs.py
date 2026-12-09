@@ -1,0 +1,239 @@
+"""Durable batches use real sandbox journals and a controllable Dagster boundary."""
+
+import json
+import shutil
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import Mock
+from uuid import uuid4
+
+import yaml
+
+from report_workbench.dagster_backend.graphql import DagsterApi
+from report_workbench.dagster_backend.models import (
+    EngineUnavailable,
+    EventPage,
+    LogPage,
+    NativeRun,
+)
+from report_workbench.workspace import Workspace
+from tests.test_ui import http
+
+
+class BatchRunsTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.workspace = Workspace(Path(directory.name) / "sandbox")
+        self.addCleanup(self.workspace.close)
+        self.api = Mock(spec=DagsterApi)
+        self.calls = []
+        self.statuses = {}
+        self.changed = threading.Condition()
+        self.lose_launch = False
+        self.api.launch.side_effect = self.launch
+        self.api.get_run.side_effect = self.native
+        self.api.find_launch.side_effect = self.find_launch
+        self.api.terminate.side_effect = lambda run_id: self.finish(run_id, "CANCELED")
+        self.api.events.return_value = EventPage([], "cursor", False)
+        self.api.logs.return_value = LogPage("", "", "0")
+        self.workspace.execution.api = self.api
+
+    def launch(self, prepared, launch_id, month, keys):
+        with self.changed:
+            if any(status == "STARTED" for status in self.statuses.values()):
+                raise AssertionError("Dagster was asked to run two jobs concurrently")
+            native_id = f"native-{len(self.calls)}"
+            self.statuses[native_id] = "STARTED"
+            self.calls.append(
+                (prepared.report_id, prepared.location, launch_id, month, keys)
+            )
+            self.changed.notify_all()
+        if self.lose_launch:
+            raise EngineUnavailable(
+                "The engine accepted the run but its reply was lost"
+            )
+        return native_id
+
+    def native(self, run_id):
+        with self.changed:
+            status = self.statuses[run_id]
+            _, _, _, _, keys = self.calls[int(run_id.split("-")[-1])]
+            return NativeRun(
+                run_id, status, {}, 1, None if status == "STARTED" else 2, 1, keys
+            )
+
+    def find_launch(self, launch_id):
+        with self.changed:
+            for index, (_, _, submitted_id, _, _) in enumerate(self.calls):
+                if submitted_id == launch_id:
+                    return [self.native(f"native-{index}")]
+        return []
+
+    def finish(self, run_id, status="SUCCESS"):
+        with self.changed:
+            self.statuses[run_id] = status
+
+    def wait_for_launch(self, index):
+        with self.changed:
+            self.assertTrue(self.changed.wait_for(lambda: len(self.calls) > index, 8))
+            return self.calls[index]
+
+    def get_batch(self, batch_id):
+        status, body = http(self.workspace, f"/api/run-batches/{batch_id}")
+        self.assertEqual(status, 200, body)
+        return json.loads(body)
+
+    def wait_for_batch(self, batch_id, predicate):
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            batch = self.get_batch(batch_id)
+            if predicate(batch):
+                return batch
+            time.sleep(0.05)
+        self.fail(f"Batch state did not advance: {batch}")
+
+    def post_batch(self, reports, request_id=None):
+        status, body = http(
+            self.workspace,
+            "/api/run-batches",
+            "POST",
+            {
+                "request_id": request_id or str(uuid4()),
+                "month": "2026-10",
+                "reports": [
+                    {"report_id": report_id, "location": location}
+                    for report_id, location in reports
+                ],
+            },
+        )
+        self.assertEqual(status, 200, body)
+        return json.loads(body)
+
+    def copy_report(self, report_id, location="local"):
+        source = self.workspace.report_path("monthly_sales")
+        folder = self.workspace.library.root(location) / report_id
+        shutil.copytree(source, folder)
+        definitions = folder / "defs.yaml"
+        doc = yaml.safe_load(definitions.read_text(encoding="utf-8"))
+        doc["attributes"]["report_id"] = report_id
+        definitions.write_text(yaml.safe_dump(doc), encoding="utf-8")
+
+    def test_five_reports_wait_for_the_slot_and_advance_after_failure_without_polling(
+        self,
+    ):
+        shared = self.workspace.root / "shared"
+        shared.mkdir()
+        self.workspace.configure_reports({"shared_reports_path": str(shared)})
+        self.copy_report("monthly_sales", "shared")
+        self.copy_report("third")
+        self.copy_report("fifth")
+        selected = [
+            ("monthly_sales", "local"),
+            ("monthly_sales", "shared"),
+            ("third", "local"),
+            ("single_row_report", "local"),
+            ("fifth", "local"),
+        ]
+        self.workspace.launch("monthly_sales", "2026-10", asset_id="summary")
+        batch = self.post_batch(selected)
+        self.assertEqual([item["status"] for item in batch["items"]], ["WAITING"] * 5)
+        with self.changed:
+            self.assertFalse(self.changed.wait_for(lambda: len(self.calls) > 1, 0.35))
+        self.finish("native-0")
+        for index, selection in enumerate(selected, 1):
+            report_id, location, launch_id, month, keys = self.wait_for_launch(index)
+            self.assertEqual((report_id, location), selection)
+            self.assertEqual(month, "2026-10")
+            self.assertGreater(len(keys), 1)
+            self.assertTrue(
+                (self.workspace.root / "runs" / f"{launch_id}.json").is_file()
+            )
+            self.finish(f"native-{index}", "FAILURE" if index == 2 else "SUCCESS")
+        batch = self.wait_for_batch(
+            batch["id"], lambda entry: entry["status"] == "COMPLETE"
+        )
+        self.assertEqual(
+            [item["status"] for item in batch["items"]],
+            ["SUCCESS", "FAILURE", "SUCCESS", "SUCCESS", "SUCCESS"],
+        )
+        self.assertEqual(
+            [item["launch_id"] for item in batch["items"]],
+            [call[2] for call in self.calls[1:]],
+        )
+        self.assertTrue(batch["items"][1]["error"])
+
+    def test_waiting_reports_with_changed_or_removed_definitions_fail_individually(
+        self,
+    ):
+        self.copy_report("deleted")
+        self.workspace.launch("monthly_sales", "2026-10")
+        batch = self.post_batch(
+            [
+                ("monthly_sales", "local"),
+                ("deleted", "local"),
+                ("single_row_report", "local"),
+            ]
+        )
+        definitions = self.workspace.report_path("monthly_sales") / "defs.yaml"
+        definitions.write_text(
+            definitions.read_text(encoding="utf-8") + "\n# changed\n", encoding="utf-8"
+        )
+        (self.workspace.report_path("deleted") / "defs.yaml").unlink()
+        self.finish("native-0")
+        self.assertEqual(self.wait_for_launch(1)[0], "single_row_report")
+        self.finish("native-1")
+        batch = self.wait_for_batch(
+            batch["id"], lambda entry: entry["status"] == "COMPLETE"
+        )
+        self.assertEqual(
+            [item["status"] for item in batch["items"]],
+            ["FAILURE", "FAILURE", "SUCCESS"],
+        )
+        self.assertIn("changed", batch["items"][0]["error"])
+        self.assertIn("does not exist", batch["items"][1]["error"])
+        self.assertIsNone(batch["items"][0]["launch_id"])
+        self.assertIsNone(batch["items"][1]["launch_id"])
+
+    def test_restart_reconciles_the_same_native_run_and_pauses_waiting_items(self):
+        self.lose_launch = True
+        self.api.find_launch.return_value = []
+        original_find = self.api.find_launch.side_effect
+        self.api.find_launch.side_effect = None
+        batch = self.post_batch(
+            [("monthly_sales", "local"), ("single_row_report", "local")]
+        )
+        _, _, launch_id, _, _ = self.wait_for_launch(0)
+        self.workspace.close()
+        journal = self.workspace.root / "runs" / f"{launch_id}.json"
+        self.assertEqual(json.loads(journal.read_text())["submission_state"], "unknown")
+
+        self.lose_launch = False
+        self.api.find_launch.side_effect = original_find
+        self.workspace = Workspace(self.workspace.root)
+        self.addCleanup(self.workspace.close)
+        self.workspace.execution.api = self.api
+        self.workspace.start_engine()
+        paused = self.wait_for_batch(
+            batch["id"],
+            lambda entry: (
+                entry["status"] == "PAUSED" and entry["items"][0]["status"] == "RUNNING"
+            ),
+        )
+        self.assertEqual(paused["items"][0]["launch_id"], launch_id)
+        self.finish("native-0")
+        self.wait_for_batch(
+            batch["id"], lambda entry: entry["items"][0]["status"] == "SUCCESS"
+        )
+        with self.changed:
+            self.assertFalse(self.changed.wait_for(lambda: len(self.calls) > 1, 0.35))
+        status, body = http(
+            self.workspace, f"/api/run-batches/{batch['id']}/resume", "POST"
+        )
+        self.assertEqual(status, 200, body)
+        self.assertEqual(self.wait_for_launch(1)[0], "single_row_report")
+        self.finish("native-1")
+        self.wait_for_batch(batch["id"], lambda entry: entry["status"] == "COMPLETE")

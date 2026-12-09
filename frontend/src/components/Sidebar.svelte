@@ -3,6 +3,7 @@
   import { title } from '../lib/api.js';
 
   let { workspace, reportId, reportLocation, view, busy, createBusy, working, theme, onreport, onview, oncreate, onduplicate, ontheme, onfolders } = $props();
+  const reportView = $derived(['workflow', 'assets', 'runs'].includes(view));
 </script>
 
 <aside class="sidebar">
@@ -16,10 +17,10 @@
   </div>
 
   <p class="nav-label">WORKSPACE</p>
-  <button class="nav-button" class:active={view !== 'runs'} onclick={() => onview('workflow')} title="Reports">
+  <button class="nav-button" class:active={view === 'catalog'} aria-current={view === 'catalog' ? 'page' : undefined} onclick={() => onview('catalog')} title="Reports" aria-label="Reports">
     <Icon name="workflow" /><span>Reports</span><small>{workspace?.reports.length || 0}</small>
   </button>
-  <button class="nav-button" class:active={view === 'runs'} onclick={() => onview('runs')} title="Run history">
+  <button class="nav-button" class:active={view === 'run-history'} aria-current={view === 'run-history' ? 'page' : undefined} onclick={() => onview('run-history')} title="Run history" aria-label="Run history">
     <Icon name="history" /><span>Run history</span>
   </button>
 
@@ -28,7 +29,7 @@
     {#each workspace?.reports || [] as report (`${report.location || 'local'}/${report.id}`)}
       <button
         class="report-item"
-        class:active={report.id === reportId && (report.location || 'local') === reportLocation}
+        class:active={reportView && report.id === reportId && (report.location || 'local') === reportLocation}
         disabled={working}
         data-report={report.id}
         data-location={report.location || 'local'}
