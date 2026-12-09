@@ -370,6 +370,7 @@ export function createWorkbench() {
   return {
     state: model,
     notify,
+    toast,
     changed,
     updateField,
     bindingDrafts,

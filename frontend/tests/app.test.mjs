@@ -496,6 +496,53 @@ test('direct Excel table workbook path shows the same date guidance', async () =
   } finally { app.close(); }
 });
 
+test('Assets shows and copies the folder containing the finished report', async () => {
+  const folder = String.raw`C:\Company Reports\monthly_sales\2026-10\reports`;
+  const outputFiles = [{
+    name: 'monthly_sales.xlsx', stage: 'reports', asset_id: 'report',
+    path: folder + '\\monthly_sales.xlsx', url: '/api/output-files/report',
+  }];
+  const app = await openApp(undefined, undefined, undefined, { outputFiles });
+  try {
+    const copied = [];
+    Object.defineProperty(app.window.navigator, 'clipboard', {
+      value: { async writeText(value) { copied.push(value); } },
+    });
+    await app.click('#tab-assets');
+    assert.ok(app.document.querySelector('#assets-view header').textContent.includes(folder));
+    await app.click('#assets-view header button');
+    assert.deepEqual(copied, [folder]);
+    assert.match(app.document.querySelector('.toast').textContent, /copied/i);
+  } finally { app.close(); }
+});
+
+test('Assets copies the exact folder for each file across legacy and shared locations', async () => {
+  const reportFolder = String.raw`\\fileserver\team\output\shared\monthly_sales\2026-10\reports`;
+  const outputFiles = [
+    {
+      name: 'monthly_sales.xlsx', stage: 'reports', asset_id: 'report',
+      path: reportFolder + '\\monthly_sales.xlsx', url: '/api/output-files/report',
+    },
+    {
+      name: 'raw.xlsx', stage: 'inputs', legacy: true,
+      path: 'resources/monthly_sales/inputs/2026-10/raw.xlsx', url: '/files/raw.xlsx',
+    },
+  ];
+  const app = await openApp(undefined, undefined, undefined, { outputFiles });
+  try {
+    const copied = [];
+    Object.defineProperty(app.window.navigator, 'clipboard', {
+      value: { async writeText(value) { copied.push(value); } },
+    });
+    await app.click('#tab-assets');
+    const buttons = app.document.querySelectorAll('#assets-view tbody button');
+    assert.equal(buttons.length, 2);
+    for (const button of buttons) button.click();
+    await tick();
+    assert.deepEqual(copied, ['/sandbox/resources/monthly_sales/inputs/2026-10', reportFolder]);
+  } finally { app.close(); }
+});
+
 test('Assets view finds a date-named original source copy by asset identity', async () => {
   const outputFiles = [{
     name: 'sales_1031.xlsx', stage: 'sources', asset_id: 'source:sales_pack',

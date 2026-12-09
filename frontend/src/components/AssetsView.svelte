@@ -4,7 +4,41 @@
   import { TYPES } from '../lib/graph.mjs';
   import { sourceFilename } from '../lib/settings.js';
 
-  let { nodes, edges, outputs, statuses, month } = $props();
+  let { nodes, edges, outputs, statuses, month, workspacePath, onfeedback } = $props();
+
+  const assets = $derived(nodes.map((node) => {
+    const file = fileFor(node);
+    return { node, file, folder: folderFor(file) };
+  }));
+  const folders = $derived(new Set(assets.filter(({ folder }) => folder).map(({ folder }) => folder)));
+  const reportFolders = $derived(new Set(assets
+    .filter(({ file, folder }) => file?.stage === 'reports' && folder)
+    .map(({ folder }) => folder)));
+  const featuredFolder = $derived(folders.size === 1 ? [...folders][0]
+    : reportFolders.size === 1 ? [...reportFolders][0] : null);
+
+  function folderFor(file) {
+    if (!file?.path || file.available === false) return null;
+    let path = file.path;
+    if (file.legacy) {
+      if (!workspacePath) return null;
+      const separator = workspacePath.includes('\\') ? '\\' : '/';
+      path = workspacePath.replace(/[\\/]+$/, '') + separator + path.replace(/[\\/]/g, separator);
+    }
+    const lastSeparator = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+    if (lastSeparator < 0) return null;
+    const root = lastSeparator === 0 || (lastSeparator === 2 && path[1] === ':');
+    return path.slice(0, lastSeparator + Number(root));
+  }
+
+  async function copyFolder(folder) {
+    try {
+      await navigator.clipboard.writeText(folder);
+      onfeedback('Folder path copied.');
+    } catch {
+      onfeedback('Could not copy automatically. Select the folder path to copy it.');
+    }
+  }
 
   function fileFor(node) {
     const stage = { source: 'sources', excel_table: 'inputs', dbt_table: 'processed', excel_report: 'reports' }[node.type];
@@ -23,17 +57,30 @@
 </script>
 
 <section class="section-card" id="assets-view" aria-label="Report assets">
-  <header class="section-card-heading">
-    <div><h2>Report assets</h2><p>Outputs for {month} · Status reflects the latest run for this month.</p></div>
+  <header class="section-card-heading assets-heading">
+    <div>
+      <h2>Report assets</h2>
+      <p>Outputs for {month} · Status reflects the latest run for this month.</p>
+      {#if featuredFolder}
+        <div class="folder-line">
+          <span>{folders.size > 1 ? 'Report output folder' : 'Output folder'}</span>
+          <code>{featuredFolder}</code>
+          <button class="button small secondary" type="button" onclick={() => copyFolder(featuredFolder)}>Copy path</button>
+        </div>
+      {:else if folders.size > 1}
+        <p>Outputs are in multiple folders. Copy a folder path from the file list.</p>
+      {:else}
+        <p>No published output folders available for this period.</p>
+      {/if}
+    </div>
     <span class="count-tag">{nodes.length} assets</span>
   </header>
   <div class="table-scroll">
     <table>
       <thead><tr><th>Asset</th><th>Depends on</th><th>Latest run</th><th>Published file</th></tr></thead>
       <tbody>
-        {#each nodes as node (node.id)}
+        {#each assets as { node, file, folder } (node.id)}
           {@const type = TYPES[node.type]}
-          {@const file = fileFor(node)}
           {@const parents = edges.filter((edge) => edge.target === node.id).map((edge) => edge.source.replace('source:', ''))}
           <tr>
             <td>
@@ -44,7 +91,26 @@
             </td>
             <td>{parents.join(', ') || '—'}</td>
             <td><StatusBadge status={statuses[node.id]} /></td>
-            <td>{#if file}<div>{#if file.available !== false}<a href={file.url} download title={file.path}>{file.name}</a>{:else}<span class="muted">File unavailable</span>{/if}<small class="output-path">{file.path}</small></div>{:else}<span class="muted">No file yet</span>{/if}</td>
+            <td>
+              {#if file}
+                {#if file.available !== false}
+                  <a href={file.url} download title={file.path}>{file.name}</a>
+                {:else}
+                  <span class="muted">File unavailable</span>
+                {/if}
+                {#if folders.size > 1 && folder}
+                  <div class="folder-line file-folder">
+                    <code>{folder}</code>
+                    <button class="link-button" type="button" aria-label={'Copy folder path for ' + node.name}
+                      onclick={() => copyFolder(folder)}>Copy folder path</button>
+                  </div>
+                {:else}
+                  <small class="output-path">{file.path}</small>
+                {/if}
+              {:else}
+                <span class="muted">No file yet</span>
+              {/if}
+            </td>
           </tr>
         {/each}
       </tbody>
@@ -53,5 +119,17 @@
 </section>
 
 <style>
+  .assets-heading { align-items: flex-start; }
+  .assets-heading > div { min-width: 0; }
+  .folder-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+    margin-top: 8px;
+    font-size: 13px;
+  }
+  .folder-line code { min-width: 0; overflow-wrap: anywhere; user-select: all; }
+  .file-folder { max-width: 440px; margin-top: 5px; }
   .output-path { display: block; margin-top: 5px; max-width: 440px; color: var(--muted); overflow-wrap: anywhere; }
 </style>

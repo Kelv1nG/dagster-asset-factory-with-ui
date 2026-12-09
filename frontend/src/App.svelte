@@ -189,7 +189,9 @@
             onarrange={() => { model.layout = {}; workbench.changed(); }}
           />
         {:else if model.view === 'assets'}
-          <AssetsView nodes={workbench.nodes} edges={workbench.edges} outputs={model.outputs} statuses={latest?.asset_nodes || latest?.nodes || {}} month={model.month} />
+          <AssetsView nodes={workbench.nodes} edges={workbench.edges} outputs={model.outputs}
+            statuses={latest?.asset_nodes || latest?.nodes || {}} month={model.month}
+            workspacePath={model.workspace?.path} onfeedback={workbench.toast} />
         {:else}
           <RunHistory runs={model.runs} reportId={model.reportId} location={model.reportLocation} selectedRun={model.selectedRun} onselect={workbench.selectRun} />
         {/if}
