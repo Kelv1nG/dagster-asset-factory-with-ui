@@ -30,6 +30,7 @@ from report_workbench.report_library import (
     read_configuration,
     reference_path,
 )
+from report_workbench.windows_dfs import cached_dfs_targets
 
 
 def resolve_delivery_path(folder: str, period: str, filename: str) -> Path:
@@ -119,8 +120,7 @@ def _checked_delivery_path(path: Path) -> Path:
     if not path.drive.startswith("\\\\"):
         return exact_path(path)
 
-    # Allow an equivalent UNC share root. The whole suffix must still match,
-    # so a link below the share cannot change the folder or workbook.
+    # A normal UNC alias preserves the path below the share root.
     anchor = Path(path.anchor)
     resolved_anchor = anchor.resolve()
     if not resolved_anchor.drive.startswith("\\\\") or resolved_anchor.drive.startswith(
@@ -130,12 +130,25 @@ def _checked_delivery_path(path: Path) -> Path:
     expected = resolved_anchor / path.relative_to(anchor)
     resolved = path.resolve()
     if resolved != expected:
-        raise ValueError(
-            f"Delivery path {path} redirects to {resolved}. Use the destination's direct network path."
-        )
+        if not _matches_dfs_target(path, resolved):
+            raise ValueError(
+                f"Delivery path {path} redirects to {resolved}. Use the destination's direct network path."
+            )
+        expected = resolved
     if len(str(expected)) >= 260:
         raise ValueError("Delivery path is too long for the Windows runtime")
     return expected
+
+
+def _matches_dfs_target(path: Path, resolved: Path) -> bool:
+    # Verify the deepest cached DFS link and require the same path below it.
+    # A junction or symlink after the referral cannot change that suffix.
+    for namespace in path.parents:
+        targets = cached_dfs_targets(namespace)
+        if targets:
+            suffix = path.relative_to(namespace)
+            return any(target / suffix == resolved for target in targets)
+    return False
 
 
 def _is_under(path: Path, directory: Path) -> bool:

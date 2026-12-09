@@ -44,6 +44,7 @@ class ReportDeliveryTest(unittest.TestCase):
                 return_value=mapped_root,
                 create=True,
             ),
+            patch.object(report_delivery, "cached_dfs_targets", return_value=()),
             patch.object(
                 Path,
                 "resolve",
@@ -74,6 +75,39 @@ class ReportDeliveryTest(unittest.TestCase):
                 report_delivery._checked_delivery_path(share / relative),
                 canonical / relative,
             )
+
+    @unittest.skipUnless(os.name == "nt", "Windows network paths")
+    def test_mapped_destination_accepts_a_verified_dfs_folder_target(self):
+        mapped_root = Path(r"\\namespace\team")
+        link = mapped_root / "Shared"
+        target = Path(r"\\fileserver\shares\fs1245")
+        suffix = Path(r"Accounts\Financials for prelim reporting events\report.xlsx")
+        requested = Path("N:/Shared") / suffix
+        paths = {link / suffix: target / suffix}
+        with (
+            patch.object(
+                report_delivery, "_mapped_network_folder", return_value=mapped_root
+            ),
+            patch.object(
+                report_delivery,
+                "cached_dfs_targets",
+                side_effect=lambda path: (target,) if path == link else (),
+                create=True,
+            ),
+            patch.object(
+                Path,
+                "resolve",
+                autospec=True,
+                side_effect=lambda path: paths.get(path, path),
+            ),
+        ):
+            self.assertEqual(
+                report_delivery._checked_delivery_path(requested), target / suffix
+            )
+
+            paths[link / suffix] = target / "Other Accounts" / suffix.name
+            with self.assertRaisesRegex(ValueError, "redirects"):
+                report_delivery._checked_delivery_path(requested)
 
     def test_unavailable_folder_can_be_retried_from_the_registered_workbook(self):
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as directory:
