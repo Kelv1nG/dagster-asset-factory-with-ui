@@ -109,6 +109,9 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
     const query = new URL(url, 'http://localhost').searchParams;
     const location = query.get('location') || 'local';
     const reportId = query.get('report') || 'monthly_sales';
+    if (url === '/api/output-files/report/open' && options.method === 'POST') {
+      return { ok: false, status: 404, json: async () => ({ error: 'The workbook is unavailable.' }) };
+    }
     if (url === '/api/workspace') {
       const entries = [...reports.entries()]
         .filter(([key]) => settings.shared_reports_path || key.startsWith('local/'))
@@ -628,6 +631,31 @@ test('Assets shows and copies the folder containing the finished report', async 
     await app.click('#assets-view header button');
     assert.deepEqual(copied, [folder]);
     assert.match(app.document.querySelector('.toast').textContent, /copied/i);
+  } finally { app.close(); }
+});
+
+test('Assets opens a workbook by clicking its filename and retains a download link', async () => {
+  const outputFiles = [{
+    name: 'monthly_sales.xlsx', stage: 'reports', asset_id: 'report',
+    path: '/sandbox/output/monthly_sales/2026-10/reports/monthly_sales.xlsx',
+    open_path: String.raw`\\fileserver\finance\2026-10\monthly_sales.xlsx`,
+    url: '/api/output-files/report', open_url: '/api/output-files/report/open', available: true,
+  }];
+  const app = await openApp(undefined, undefined, undefined, { outputFiles });
+  try {
+    await app.click('#tab-assets');
+    const row = [...app.document.querySelectorAll('#assets-view tbody tr')]
+      .find((row) => row.textContent.includes('monthly_sales.xlsx'));
+    const open = [...row.querySelectorAll('button')]
+      .find((button) => button.textContent === 'monthly_sales.xlsx');
+    assert.ok(open);
+    assert.equal(open.title, outputFiles[0].open_path);
+    open.click();
+    await waitFor(() => app.document.querySelector('.toast')?.textContent.includes('workbook is unavailable'));
+    assert.ok(app.calls.some(({ url, options }) => url === outputFiles[0].open_url && options.method === 'POST'));
+    const download = row.querySelector('a[download]');
+    assert.equal(download.getAttribute('href'), outputFiles[0].url);
+    assert.equal(download.textContent, 'Download');
   } finally { app.close(); }
 });
 

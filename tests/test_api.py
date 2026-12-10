@@ -14,6 +14,9 @@ from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 
 from report_workbench.api.app import create_app
+from report_workbench.output_artifacts import ArtifactStore
+from report_workbench.output_layout import OutputPolicy
+from report_workbench.report_delivery import DeliveryStore
 from tests.report_helpers import SeededWorkspace as Workspace
 from tests.report_helpers import directory_link
 from tests.test_ui import http
@@ -130,6 +133,81 @@ class ApiTest(unittest.TestCase):
             self.assertIn("attachment", response.headers["content-disposition"])
             self.assertEqual(response.headers["cache-control"], "no-store")
             self.assertEqual(response.headers["x-content-type-options"], "nosniff")
+
+    def test_open_published_workbook_prefers_completed_delivery(self):
+        policy = OutputPolicy(self.workspace.root / "output")
+        report, month, stage, name = "monthly_sales", "2026-10", "reports", "test.xlsx"
+        workbook = policy.file_path(report, month, stage, name)
+        workbook.parent.mkdir(parents=True)
+        workbook.write_bytes(b"workbook")
+        [receipt] = ArtifactStore(self.workspace.root).publish(
+            policy, report, month, "local", "report", "a" * 32, [(stage, workbook)]
+        )
+        origin = "http://127.0.0.1:8765"
+        open_url = f"/api/output-files/{receipt['id']}/open"
+        with (
+            TestClient(create_app(self.workspace), base_url=origin) as client,
+            patch("os.startfile", create=True) as startfile,
+        ):
+            headers = {"Origin": origin}
+            self.assertEqual(client.post(open_url, headers=headers).status_code, 200)
+            startfile.assert_called_once_with(str(workbook))
+            startfile.reset_mock()
+
+            folder = self.workspace.root.parent / "delivery"
+            folder.mkdir()
+            destination = folder / name
+            delivery = DeliveryStore(self.workspace.root).deliver(receipt, destination)
+            self.assertEqual(delivery["status"], "delivered", delivery)
+            outputs_url = f"/api/outputs?report={report}&month={month}"
+            self.assertEqual(
+                client.get(outputs_url).json()[0]["open_path"], str(destination)
+            )
+            workbook.unlink()
+            outputs = client.get(outputs_url).json()
+            self.assertFalse(outputs[0]["available"])
+            self.assertEqual(outputs[0]["open_url"], open_url)
+            self.assertEqual(client.post(open_url, headers=headers).status_code, 200)
+            startfile.assert_called_once_with(str(destination))
+
+            destination.unlink()
+            startfile.reset_mock()
+            response = client.post(open_url, headers=headers)
+            self.assertEqual(response.status_code, 404, response.text)
+            startfile.assert_not_called()
+
+    def test_open_legacy_workbook_requires_a_local_origin_and_an_asset_path(self):
+        origin = "http://127.0.0.1:8765"
+        asset_url = "/files/monthly_sales/reports/2026-10/Report%20file.XLSX"
+        workbook = (
+            self.workspace.root
+            / "resources/monthly_sales/reports/2026-10/Report file.XLSX"
+        )
+        workbook.parent.mkdir(parents=True)
+        workbook.write_bytes(b"workbook")
+        (self.workspace.root / "resources/private.xlsx").write_bytes(b"private")
+        with (
+            TestClient(create_app(self.workspace), base_url=origin) as client,
+            patch("os.startfile", create=True) as startfile,
+        ):
+            for url, headers in (
+                (asset_url, {}),
+                (asset_url, {"Origin": "http://external.example"}),
+                (
+                    "http://external.example" + asset_url,
+                    {"Origin": "http://external.example"},
+                ),
+                ("/files/private.xlsx", {"Origin": origin}),
+            ):
+                with self.subTest(url=url, headers=headers):
+                    self.assertGreaterEqual(
+                        client.post(url, headers=headers).status_code, 400
+                    )
+            startfile.assert_not_called()
+            response = client.post(asset_url, headers={"Origin": origin})
+            self.assertEqual(response.status_code, 200, response.text)
+            startfile.assert_called_once_with(str(workbook))
+            self.assertEqual(client.get(asset_url).content, b"workbook")
 
     def test_health_remains_responsive_during_a_blocking_report_operation(self):
         entered, release, finished = (

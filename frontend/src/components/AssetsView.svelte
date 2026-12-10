@@ -1,10 +1,12 @@
 <script>
   import Icon from './Icon.svelte';
   import StatusBadge from './StatusBadge.svelte';
+  import { api } from '../lib/api.js';
   import { TYPES } from '../lib/graph.mjs';
   import { sourceFilename } from '../lib/settings.js';
 
   let { nodes, edges, outputs, statuses, month, workspacePath, onfeedback } = $props();
+  let opening = $state({});
 
   const assets = $derived(nodes.map((node) => {
     const file = fileFor(node);
@@ -37,6 +39,17 @@
       onfeedback('Folder path copied.');
     } catch {
       onfeedback('Could not copy automatically. Select the folder path to copy it.');
+    }
+  }
+
+  async function openWorkbook(file) {
+    opening[file.open_url] = true;
+    try {
+      await api(file.open_url, 'POST');
+    } catch (error) {
+      onfeedback(error.message);
+    } finally {
+      delete opening[file.open_url];
     }
   }
 
@@ -93,11 +106,19 @@
             <td><StatusBadge status={statuses[node.id]} /></td>
             <td>
               {#if file}
-                {#if file.available !== false}
-                  <a href={file.url} download title={file.path}>{file.name}</a>
-                {:else}
-                  <span class="muted">File unavailable</span>
-                {/if}
+                <div class="file-actions">
+                  {#if file.open_url}
+                    <button class="link-button open-file" type="button" title={file.open_path || file.path}
+                      disabled={opening[file.open_url]} onclick={() => openWorkbook(file)}>{file.name}</button>
+                    {#if file.available !== false}
+                      <a href={file.url} download aria-label={'Download ' + file.name}>Download</a>
+                    {/if}
+                  {:else if file.available !== false}
+                    <a href={file.url} download title={file.path}>{file.name}</a>
+                  {:else}
+                    <span class="muted">File unavailable</span>
+                  {/if}
+                </div>
                 {#if folders.size > 1 && folder}
                   <div class="folder-line file-folder">
                     <code>{folder}</code>
@@ -130,6 +151,8 @@
     font-size: 13px;
   }
   .folder-line code { min-width: 0; overflow-wrap: anywhere; user-select: all; }
+  .file-actions { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+  .open-file { padding: 0; font-size: inherit; text-align: left; overflow-wrap: anywhere; }
   .file-folder { max-width: 440px; margin-top: 5px; }
   .output-path { display: block; margin-top: 5px; max-width: 440px; color: var(--muted); overflow-wrap: anywhere; }
 </style>

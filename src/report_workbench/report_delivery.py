@@ -20,6 +20,7 @@ from report_workbench.output_layout import (
     effective_output_policy,
     exact_path,
     validate_segment,
+    validate_workbook_filename,
 )
 from report_workbench.output_ownership import MARKER
 from report_workbench.period_headers import (
@@ -292,6 +293,29 @@ class DeliveryStore:
             self._receipt_path(receipt["run_id"], receipt["asset_id"]),
             json.dumps(receipt),
         )
+
+    def delivered_path(
+        self, artifact: dict, *, check_filesystem: bool = True
+    ) -> Path | None:
+        if artifact["stage"] != "reports" or not re.fullmatch(
+            r"[a-f0-9]{32}", artifact["run_id"]
+        ):
+            return None
+        receipt = self._read(artifact["run_id"], artifact["asset_id"])
+        if (
+            not receipt
+            or receipt["status"] != "delivered"
+            or receipt["artifact_id"] != artifact["id"]
+        ):
+            return None
+        path = Path(receipt["path"])
+        if (
+            not path.is_absolute()
+            or path.drive.startswith(("\\\\?\\", "\\\\.\\"))
+            or validate_workbook_filename(path.name) != artifact["name"]
+        ):
+            raise ValueError("Invalid delivered workbook path")
+        return _check_pinned_delivery_path(path) if check_filesystem else path
 
     def statuses(self, launch_id: str, plans: dict, *, terminal: bool) -> list[dict]:
         results = []

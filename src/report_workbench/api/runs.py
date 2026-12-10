@@ -1,8 +1,10 @@
-"""Launch worker processes, read progress, and download generated workbooks."""
+"""Launch worker processes, read progress, and access generated workbooks."""
 
+import os
+from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from report_workbench.api.dependencies import WorkspaceDependency
@@ -10,9 +12,44 @@ from report_workbench.api.schemas import BatchRunRequest, Location, RunRequest
 from report_workbench.batch_runs import BatchConflict
 from report_workbench.output_artifacts import ArtifactStore
 from report_workbench.output_downloads import workbook_response
-from report_workbench.output_layout import exact_path
+from report_workbench.output_layout import (
+    STAGES,
+    exact_path,
+    validate_identity,
+    validate_workbook_filename,
+)
+from report_workbench.report_delivery import DeliveryStore
 
 router = APIRouter(tags=["Runs"])
+
+
+def _require_local_workbook_open(request: Request) -> None:
+    # A native launch must come from the Workbench page on this computer.
+    if (
+        request.url.hostname not in {"127.0.0.1", "localhost", "::1"}
+        or request.headers.get("origin") != f"http://{request.url.netloc}"
+    ):
+        raise HTTPException(status_code=403, detail="Open Workbench on its local URL.")
+    if not hasattr(os, "startfile"):
+        raise HTTPException(status_code=501, detail="Direct opening requires Windows.")
+
+
+def _open_workbook(path: Path) -> dict[str, bool]:
+    try:
+        if not path.is_file():
+            raise FileNotFoundError(path)
+    except OSError:
+        raise HTTPException(
+            status_code=404, detail="The workbook is unavailable."
+        ) from None
+    try:
+        os.startfile(str(path))
+    except OSError:
+        raise HTTPException(
+            status_code=409,
+            detail="Windows could not open the workbook. Check file access and the default app for .xlsx files.",
+        ) from None
+    return {"opened": True}
 
 
 @router.post("/api/runs", summary="Validate a report and start its Dagster worker")
@@ -96,7 +133,22 @@ def list_outputs(
     location: Location = "local",
     run_id: str | None = None,
 ) -> list[dict[str, Any]]:
-    return workspace.outputs(report, month, location, run_id=run_id)
+    files = workspace.outputs(report, month, location, run_id=run_id)
+    if hasattr(os, "startfile"):
+        deliveries = DeliveryStore(workspace.root)
+        for file in files:
+            legacy = file.get("legacy", False)
+            delivered = None
+            if file["stage"] == "reports" and not legacy:
+                try:
+                    delivered = deliveries.delivered_path(file, check_filesystem=False)
+                except (OSError, ValueError, KeyError, TypeError):
+                    pass
+                if delivered is not None:
+                    file["open_path"] = str(delivered)
+            if file["available"] or delivered is not None:
+                file["open_url"] = file["url"] if legacy else file["url"] + "/open"
+    return files
 
 
 @router.get(
@@ -112,15 +164,68 @@ def download_output(
         raise HTTPException(status_code=404, detail="File not found") from None
 
 
-@router.get("/files/{file_path:path}", summary="Download a generated Excel workbook")
-def download(file_path: str, workspace: WorkspaceDependency) -> StreamingResponse:
-    root = workspace.root / "resources"
+@router.post(
+    "/api/output-files/{artifact_id}/open",
+    summary="Open a registered workbook in Windows",
+    dependencies=[Depends(_require_local_workbook_open)],
+)
+def open_output(artifact_id: str, workspace: WorkspaceDependency) -> dict[str, bool]:
+    store = ArtifactStore(workspace.root)
+    try:
+        artifact = store.registration(artifact_id)
+        path = DeliveryStore(workspace.root).delivered_path(artifact)
+        if path is None:
+            path = store.download(artifact_id)
+    except (OSError, ValueError, KeyError, TypeError):
+        raise HTTPException(
+            status_code=404, detail="The workbook is unavailable."
+        ) from None
+    return _open_workbook(path)
+
+
+def _legacy_path(root: Path, file_path: str) -> Path:
     try:
         path = exact_path(root / file_path)
     except ValueError:
         raise HTTPException(status_code=404, detail="File not found") from None
-    if not path.is_relative_to(root) or path.suffix != ".xlsx" or not path.is_file():
+    if (
+        not path.is_relative_to(root)
+        or path.suffix.lower() != ".xlsx"
+        or not path.is_file()
+    ):
         raise HTTPException(status_code=404, detail="File not found")
+    return path
+
+
+@router.post(
+    "/files/{file_path:path}",
+    summary="Open a legacy output workbook in Windows",
+    dependencies=[Depends(_require_local_workbook_open)],
+)
+def open_legacy_output(
+    file_path: str, workspace: WorkspaceDependency
+) -> dict[str, bool]:
+    parts = file_path.split("/")
+    location = "local"
+    if len(parts) == 5 and parts[0] == "shared":
+        location = parts.pop(0)
+    try:
+        report, stage, period, name = parts
+        validate_identity(report, period, location)
+        validate_workbook_filename(name)
+        if stage not in STAGES:
+            raise ValueError("Invalid output stage")
+        path = _legacy_path(workspace.root / "resources", file_path)
+    except (OSError, ValueError, HTTPException):
+        raise HTTPException(
+            status_code=404, detail="The workbook is unavailable."
+        ) from None
+    return _open_workbook(path)
+
+
+@router.get("/files/{file_path:path}", summary="Download a generated Excel workbook")
+def download(file_path: str, workspace: WorkspaceDependency) -> StreamingResponse:
+    path = _legacy_path(workspace.root / "resources", file_path)
     try:
         return workbook_response(path)
     except (OSError, ValueError):

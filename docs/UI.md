@@ -167,6 +167,9 @@ follow each Workbook source node's saved filename option. Assets shows the lates
 published file for each output, even if a layout change left files in several
 roots. A selected historical run shows its own registered files. Missing files
 are marked unavailable; download identifiers cannot browse arbitrary folders.
+In Windows Workbench, click the filename to open the workbook in its associated
+desktop app. If the report was delivered, the filename opens that run's delivery
+copy. Use **Download** to save a copy of the generated workbook.
 Reruns may replace workbook contents at the same path; history preserves paths,
 not immutable versions.
 

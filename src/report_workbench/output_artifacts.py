@@ -128,7 +128,7 @@ class ArtifactStore:
             atomic_text(self.folder / (record["id"] + ".json"), json.dumps(record))
         return records
 
-    def download(self, artifact_id: str) -> Path:
+    def registration(self, artifact_id: str) -> dict:
         if not re.fullmatch(r"[a-f0-9]{32}", artifact_id):
             raise FileNotFoundError("File not found")
         file = self.folder / (artifact_id + ".json")
@@ -136,7 +136,10 @@ class ArtifactStore:
         entry = json.loads(file.read_text(encoding="utf-8"))
         if entry["id"] != artifact_id:
             raise ValueError("Invalid artifact registration")
-        path = self._path(entry)
+        return entry
+
+    def download(self, artifact_id: str) -> Path:
+        path = self._path(self.registration(artifact_id))
         if not path.is_file():
             raise FileNotFoundError(f"Published workbook is unavailable: {path}")
         return path
