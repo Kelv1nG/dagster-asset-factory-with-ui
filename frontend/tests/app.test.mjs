@@ -269,6 +269,11 @@ async function editInput(app, selector, value, event = 'input') {
   await tick();
 }
 
+function assetRow(app, name) {
+  return [...app.document.querySelectorAll('#assets-view tbody tr')]
+    .find((row) => row.querySelector('.table-node strong').textContent === name);
+}
+
 test('batch review submits five reports once across filters and retries only failures', async () => {
   const app = await openApp(undefined, undefined, undefined, {
     shared: true, extraReports: ['invoices', 'year_end', 'tax'], loseBatchResponse: true,
@@ -581,7 +586,7 @@ test('a workbook can publish a chosen filename independently of its asset name',
     await waitFor(() => app.report.configuration.sources.sales_pack.output_filename === 'review-copy.xlsx');
     assert.equal(app.report.configuration.sources.sales_pack.filename_mode, 'custom');
     await app.click('#tab-assets');
-    const row = app.document.querySelector('#assets-view tbody tr');
+    const row = assetRow(app, 'sales_pack');
     assert.equal(row.querySelector('a')?.textContent, 'review-copy.xlsx');
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
@@ -611,6 +616,16 @@ test('direct Excel table workbook path shows the same date guidance', async () =
     assert.ok(field);
     assert.match(field.closest('label').textContent, /\{\{ reporting_period\.calendar_end:MMDD \}\}/);
     assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('Assets lists reports first and sources last, even before files are published', async () => {
+  const app = await openApp();
+  try {
+    await app.click('#tab-assets');
+    const names = [...app.document.querySelectorAll('#assets-view tbody .table-node strong')]
+      .map((cell) => cell.textContent);
+    assert.deepEqual(names, ['report', 'summary', 'raw', 'products', 'targets', 'sales_pack']);
   } finally { app.close(); }
 });
 
@@ -682,7 +697,7 @@ test('Assets copies the exact folder for each file across legacy and shared loca
     assert.equal(buttons.length, 2);
     for (const button of buttons) button.click();
     await tick();
-    assert.deepEqual(copied, ['/sandbox/resources/monthly_sales/inputs/2026-10', reportFolder]);
+    assert.deepEqual(copied, [reportFolder, '/sandbox/resources/monthly_sales/inputs/2026-10']);
   } finally { app.close(); }
 });
 
@@ -720,7 +735,7 @@ test('Assets view finds a date-named original source copy by asset identity', as
     await editSetting(app, 'filename_mode', 'original');
     await app.click('#save');
     await app.click('#tab-assets');
-    const row = app.document.querySelector('#assets-view tbody tr');
+    const row = assetRow(app, 'sales_pack');
     assert.equal(row.querySelector('a')?.textContent, 'sales_1031.xlsx');
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
@@ -746,7 +761,7 @@ test('Assets view shows the most recently published date-named source copy', asy
     await editSetting(app, 'filename_mode', 'original');
     await app.click('#save');
     await app.click('#tab-assets');
-    const row = app.document.querySelector('#assets-view tbody tr');
+    const row = assetRow(app, 'sales_pack');
     assert.equal(row.querySelector('a')?.textContent, 'sales_1031.xlsx');
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
@@ -765,7 +780,7 @@ test('Assets view does not use a stale filename when only the source folder has 
     await editSetting(app, 'filename_mode', 'original');
     await app.click('#save');
     await app.click('#tab-assets');
-    const row = app.document.querySelector('#assets-view tbody tr');
+    const row = assetRow(app, 'sales_pack');
     assert.equal(row.querySelector('a'), null);
     assert.match(row.textContent, /No file yet/);
     assert.deepEqual(app.errors, []);

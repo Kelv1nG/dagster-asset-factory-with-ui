@@ -8,10 +8,14 @@
   let { nodes, edges, outputs, statuses, month, workspacePath, onfeedback } = $props();
   let opening = $state({});
 
-  const assets = $derived(nodes.map((node) => {
-    const file = fileFor(node);
-    return { node, file, folder: folderFor(file) };
-  }));
+  const outputStages = { excel_report: 'reports', dbt_table: 'processed', excel_table: 'inputs', source: 'sources' };
+  const assetTypeOrder = Object.keys(outputStages);
+  const assets = $derived(nodes
+    .map((node) => {
+      const file = fileFor(node);
+      return { node, file, folder: folderFor(file) };
+    })
+    .sort((left, right) => assetTypeOrder.indexOf(left.node.type) - assetTypeOrder.indexOf(right.node.type)));
   const folders = $derived(new Set(assets.filter(({ folder }) => folder).map(({ folder }) => folder)));
   const reportFolders = $derived(new Set(assets
     .filter(({ file, folder }) => file?.stage === 'reports' && folder)
@@ -54,7 +58,7 @@
   }
 
   function fileFor(node) {
-    const stage = { source: 'sources', excel_table: 'inputs', dbt_table: 'processed', excel_report: 'reports' }[node.type];
+    const stage = outputStages[node.type];
     const name = node.type === 'source' ? sourceFilename(node)
       : node.type === 'excel_report' ? node.settings.output_filename : `${node.name}.xlsx`;
     const hasDate = name?.includes('{{') && (node.type === 'excel_report'
