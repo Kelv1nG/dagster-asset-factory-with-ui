@@ -4,15 +4,66 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import duckdb
 from dagster_dbt.errors import DagsterDbtCliRuntimeError
 from openpyxl import load_workbook
 
+from report_workbench.components.dbt_table import DbtPreflight
 from tests.report_helpers import BUNDLE, dbt_component, raw_component, workspace
 
 
 class DbtTableTest(unittest.TestCase):
+    def test_invocation_dependent_naming_is_reparsed(self):
+        with tempfile.TemporaryDirectory() as root:
+            project = Path(root)
+            macro = project / "generate_alias_name.sql"
+            macro.write_text(
+                "{% macro generate_alias_name(custom_alias_name, node) %}"
+                "{{ node.name }}_{{ run_started_at.strftime('%H%M') }}"
+                "{% endmacro %}",
+                encoding="utf-8",
+            )
+            preflight = DbtPreflight()
+            variables = {"duckdb_path": "report.duckdb"}
+            with patch(
+                "report_workbench.components.dbt_table.parse_project",
+                side_effect=[{"invocation": 1}, {"invocation": 2}],
+            ):
+                self.assertEqual(
+                    preflight.manifest(project, project / "first", variables),
+                    {"invocation": 1},
+                )
+                self.assertEqual(
+                    preflight.manifest(project, project / "second", variables),
+                    {"invocation": 2},
+                )
+
+    def test_custom_naming_macro_keeps_preflights_fresh(self):
+        with tempfile.TemporaryDirectory() as root:
+            project = Path(root)
+            first = {
+                "macros": {
+                    "macro.example.generate_alias_name": {
+                        "package_name": "example",
+                        "name": "generate_alias_name",
+                        "macro_sql": "{% macro generate_alias_name(custom_alias_name, node) %}"
+                        "{{ ['summary_a', 'summary_b'] | random }}{% endmacro %}",
+                    }
+                }
+            }
+            second = {"macros": {}}
+            preflight = DbtPreflight()
+            with patch(
+                "report_workbench.components.dbt_table.parse_project",
+                side_effect=[first, second],
+            ):
+                self.assertIs(preflight.manifest(project, project / "first", {}), first)
+                self.assertIs(
+                    preflight.manifest(project, project / "second", {}), second
+                )
+
     def test_skipped_model_cannot_publish_previous_rows_as_a_successful_run(self):
         with tempfile.TemporaryDirectory() as root:
             target = workspace(root)

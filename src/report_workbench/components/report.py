@@ -252,6 +252,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
             )
             for name, source in self.sources.items()
         ]
+        has_dbt = any(isinstance(step, DbtTableStep) for step in self.steps.values())
         # Bind values now so each asset keeps its own runner, name, and base folder.
         for name, step in self.steps.items():
             dependencies = [
@@ -299,6 +300,8 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                     partial(step.run, **run_kwargs),
                     storage_path=storage,
                     validate_paths=validate_paths,
+                    use_dbt_preflight=has_dbt
+                    and isinstance(step, (ExcelTableStep, DbtTableStep)),
                     deliver=isinstance(step, ExcelReportStep)
                     and bool(step.delivery_folder),
                 )

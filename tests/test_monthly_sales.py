@@ -90,6 +90,9 @@ class MonthlySalesTest(unittest.TestCase):
                         ("2026-10-01", 1400),
                         ("2026-11-01", 200),
                     ]:
+                        folder = root / "workspaces/monthly_sales" / key[:7]
+                        manifests = "dbt/*/*/*/manifest.json"
+                        before = set(folder.glob(manifests))
                         result = dg.materialize(
                             assets,
                             partition_key=key,
@@ -104,7 +107,9 @@ class MonthlySalesTest(unittest.TestCase):
                         self.assertEqual(
                             len(result.get_asset_materialization_events()), 6
                         )
-                        folder = root / "workspaces/monthly_sales" / key[:7]
+                        self.assertEqual(
+                            len(set(folder.glob(manifests)) - before), 1, key
+                        )
                         with duckdb.connect(
                             str(folder / "data.duckdb"), read_only=True
                         ) as connection:

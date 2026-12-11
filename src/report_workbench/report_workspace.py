@@ -4,13 +4,17 @@ import json
 import os
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import dagster as dg
 
 from report_workbench.output_layout import OutputPolicy, validate_workbook_filename
+
+if TYPE_CHECKING:
+    from report_workbench.components.dbt_table import DbtPreflight
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 REPORT_PARTITIONS = dg.MonthlyPartitionsDefinition(
@@ -54,6 +58,9 @@ class ReportWorkspace:
     output_policy: OutputPolicy | None = None
     sandbox_path: Path | None = None
     report_location: str = "local"
+    dbt_preflight: "DbtPreflight | None" = field(
+        default=None, repr=False, compare=False
+    )
 
     def __post_init__(self):
         identifier(self.report_name)
@@ -274,6 +281,8 @@ class ReportWorkspace:
         context: dg.AssetExecutionContext,
         report_name: str,
         storage_path: Path | None = None,
+        *,
+        dbt_preflight: "DbtPreflight | None" = None,
     ) -> "ReportWorkspace":
         """Derive local working paths and the report's published storage folder.
 
@@ -281,6 +290,7 @@ class ReportWorkspace:
             context: Asset execution context containing the selected month.
             report_name: Stable identity shared by the report's assets.
             storage_path: Explicit report folder, or None for the local resources root.
+            dbt_preflight: Manifest cache owned by the current Dagster run.
         """
         window = context.partition_time_window
         root = project_path(os.environ.get("REPORT_WORKSPACE_ROOT", "workspaces"))
@@ -295,6 +305,7 @@ class ReportWorkspace:
                 ),
                 sandbox_path=Path(os.environ["REPORT_SANDBOX_ROOT"]),
                 report_location=os.environ["REPORT_LOCATION"],
+                dbt_preflight=dbt_preflight,
             )
         if storage_path is None:
             storage_root = project_path(
@@ -305,7 +316,14 @@ class ReportWorkspace:
                 raise ValueError(
                     "Report storage redirect escapes its expected report folder"
                 )
-        return cls(root, report_name, window.start, window.end, storage_path)
+        return cls(
+            root,
+            report_name,
+            window.start,
+            window.end,
+            storage_path,
+            dbt_preflight=dbt_preflight,
+        )
 
 
 def component_definitions(
@@ -317,6 +335,7 @@ def component_definitions(
     storage_path: Path | None = None,
     validate_paths: Callable[[ReportWorkspace], None] | None = None,
     deliver: bool = False,
+    use_dbt_preflight: bool = False,
 ) -> dg.Definitions:
     """Give each component the same partition, workspace, and failure context."""
     identifier(report_name)
@@ -326,15 +345,30 @@ def component_definitions(
         for part in key.path:
             identifier(part)
 
+    resources = {}
+    if use_dbt_preflight:
+        from report_workbench.components.dbt_table import dbt_preflight_resource
+
+        resources["dbt_preflight"] = dbt_preflight_resource
+
     @dg.asset(
         key=asset_key,
+        resource_defs=resources or None,
+        required_resource_keys=set(resources),
         deps=dependencies,
         partitions_def=REPORT_PARTITIONS,
         group_name=report_name,
     )
     def report_asset(context: dg.AssetExecutionContext) -> dg.MaterializeResult:
         try:
-            workspace = ReportWorkspace.from_context(context, report_name, storage_path)
+            workspace = ReportWorkspace.from_context(
+                context,
+                report_name,
+                storage_path,
+                dbt_preflight=context.resources.dbt_preflight
+                if use_dbt_preflight
+                else None,
+            )
             if validate_paths is not None:
                 validate_paths(workspace)
             workspace.create()

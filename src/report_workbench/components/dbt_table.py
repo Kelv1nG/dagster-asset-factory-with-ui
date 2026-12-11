@@ -1,5 +1,6 @@
 """Run a report-local dbt model against the selected month's database."""
 
+import re
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
@@ -10,6 +11,7 @@ from pydantic import Field
 
 from report_workbench.dbt_cli import parse_project, run_model
 from report_workbench.inspection_exports import export_table
+from report_workbench.report_library import WORKBENCH_SCHEMA_MACRO, bundle_files
 from report_workbench.report_workspace import (
     PROJECT_ROOT,
     ReportWorkspace,
@@ -43,13 +45,87 @@ def dbt_variables(workspace: ReportWorkspace) -> dict[str, str]:
     }
 
 
+_INVOCATION_CONTEXT = re.compile(
+    r"\b(?:run_started_at|invocation_id|thread_id|flags|modules|run_query|statement"
+    r"|random|context|builtins)\b"
+)
+_NAMING_MACROS = (
+    "generate_schema_name",
+    "generate_alias_name",
+    "generate_database_name",
+)
+
+
+def _uses_invocation_context(source: str) -> bool:
+    return ("{{" in source or "{%" in source) and bool(
+        _INVOCATION_CONTEXT.search(source)
+    )
+
+
+def _reusable_preflight(project: Path, manifest: dict) -> bool:
+    """Keep fresh parses for authored code that can vary between dbt invocations."""
+    # The manifest also covers package macros and models outside the project tree.
+    for macro in manifest.get("macros", {}).values():
+        if macro["package_name"] in {"dbt", "dbt_duckdb"}:
+            continue
+        source = macro["macro_sql"]
+        if _uses_invocation_context(source):
+            return False
+        if macro["name"].endswith(_NAMING_MACROS) and (
+            source.replace("\r\n", "\n").strip() != WORKBENCH_SCHEMA_MACRO.strip()
+        ):
+            return False
+    for node in manifest.get("nodes", {}).values():
+        if _uses_invocation_context(node.get("raw_code") or ""):
+            return False
+    try:
+        return not any(
+            _uses_invocation_context(path.read_text(encoding="utf-8"))
+            for path in bundle_files(project)
+            if path.suffix.casefold() in {".sql", ".yml", ".yaml", ".py"}
+        )
+    except (OSError, ValueError):
+        return False
+
+
+class DbtPreflight:
+    """Keep successful dbt parses within one report run."""
+
+    def __init__(self) -> None:
+        self.manifests: dict[tuple[Path, tuple[tuple[str, str], ...]], dict] = {}
+        self.fresh_projects: set[Path] = set()
+
+    def manifest(
+        self, project: Path, artifacts: Path, variables: dict[str, str]
+    ) -> dict:
+        if project in self.fresh_projects:
+            return parse_project(project, artifacts, variables)
+        key = (project, tuple(sorted(variables.items())))
+        if key in self.manifests:
+            return self.manifests[key]
+        manifest = parse_project(project, artifacts, variables)
+        if _reusable_preflight(project, manifest):
+            self.manifests[key] = manifest
+        else:
+            self.fresh_projects.add(project)
+        return manifest
+
+
+@dg.resource
+def dbt_preflight_resource() -> DbtPreflight:
+    return DbtPreflight()
+
+
 def planned_model_relations(
     workspace: ReportWorkspace,
     base_path: Path,
     models: dict[str, tuple[str, str, str | None]],
     artifacts: Path,
 ) -> dict[str, str]:
-    """Resolve every report SQL relation with one dbt parse per project."""
+    """Resolve report relations from the worker's preflight cache."""
+    parse = (
+        workspace.dbt_preflight.manifest if workspace.dbt_preflight else parse_project
+    )
     manifests: dict[Path, dict] = {}
     relations: dict[str, str] = {}
     variables = dbt_variables(workspace)
@@ -57,7 +133,7 @@ def planned_model_relations(
         identifier(model)
         project = project_path(project_dir, base_path)
         if project not in manifests:
-            manifests[project] = parse_project(
+            manifests[project] = parse(
                 project, artifacts / str(len(manifests)), variables
             )
         _, relations[name] = _selected_model(manifests[project], model)
