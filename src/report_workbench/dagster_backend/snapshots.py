@@ -48,9 +48,11 @@ class SnapshotCatalog:
                     self.root, self.library.settings, config.get("output_storage")
                 )
             ).as_dict()
-            identity = json.dumps(
-                [report_id, location, str(source), revision, policy], sort_keys=True
-            )
+            identity_values = [report_id, location, str(source), revision, policy]
+            addons_digest = self.library.addons.digest
+            if addons_digest is not None:
+                identity_values.append(addons_digest)
+            identity = json.dumps(identity_values, sort_keys=True)
             snapshot_id = hashlib.sha256(identity.encode()).hexdigest()
             cache = self.folder / "snapshots"
             cache.mkdir(parents=True, exist_ok=True)
@@ -72,6 +74,7 @@ class SnapshotCatalog:
                 revision,
                 keys,
                 policy,
+                addons_digest,
             )
             if destination.is_dir():
                 existing = json.loads(
@@ -92,7 +95,7 @@ class SnapshotCatalog:
                         reference_path(source, settings["path"])
                     )
                 for name, step in config["steps"].items():
-                    if step.get("source_path"):
+                    if step["type"] == "excel_table" and step.get("source_path"):
                         copied["steps"][name]["source_path"] = str(
                             reference_path(source, step["source_path"])
                         )
@@ -117,6 +120,7 @@ class SnapshotCatalog:
             "revision": prepared.revision,
             "asset_keys": prepared.asset_keys,
             "output_policy": prepared.output_policy,
+            "addons_digest": prepared.addons_digest,
         }
 
     def activate(self, prepared: PreparedReport) -> None:

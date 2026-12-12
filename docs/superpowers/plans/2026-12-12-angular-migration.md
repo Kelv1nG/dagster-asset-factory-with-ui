@@ -151,10 +151,10 @@ in the [handoff](../../workplace-component-template/HANDOFF.md).
 
 ## Task 5. Return to the workplace add-on plan
 
-- [ ] Keep the external `addons.json` manifest, the stable step ID, and the
+- [x] Keep the external `addons.json` manifest, the stable step ID, and the
   Python registration design. Implement Angular settings forms and optional
   Angular components in the workplace build.
-- [ ] Try one fake add-on from a sibling checkout. Verify settings appear with
+- [x] Try one fake add-on from a sibling checkout. Verify settings appear with
   the add-on enabled, changes show in the development app, and the workplace
   build bundles the optional panel. Check that the core package works without
   the add-on installed.

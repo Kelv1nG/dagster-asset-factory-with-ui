@@ -23,7 +23,7 @@ export function nodesFor(config) {
 export function edgesFor(config) {
   return Object.entries(config.steps).flatMap(([target, settings]) => [
     ...(settings.depends_on || []).map(source => ({ source, target })),
-    ...(settings.source ? [{ source: `source:${settings.source}`, target }] : []),
+    ...(settings.type === 'excel_table' && settings.source ? [{ source: `source:${settings.source}`, target }] : []),
   ]);
 }
 
@@ -77,7 +77,9 @@ export function removeNode(config, id) {
   if (id.startsWith('source:')) {
     const name = id.slice(7);
     delete config.sources[name];
-    for (const step of Object.values(config.steps)) if (step.source === name) delete step.source;
+    for (const step of Object.values(config.steps)) {
+      if (step.type === 'excel_table' && step.source === name) delete step.source;
+    }
   } else {
     delete config.steps[id];
     for (const step of Object.values(config.steps)) step.depends_on = (step.depends_on || []).filter(name => name !== id);
@@ -107,7 +109,7 @@ export function renameNode(config, oldId, newName) {
   if (source) {
     config.sources = renamed;
     for (const step of Object.values(config.steps)) {
-      if (step.source === node.name) step.source = newName;
+      if (step.type === 'excel_table' && step.source === node.name) step.source = newName;
     }
     return `source:${newName}`;
   }

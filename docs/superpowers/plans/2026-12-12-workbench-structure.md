@@ -69,7 +69,7 @@ flowchart TD
 
 ### 1. Describe the built-in step types in one place
 
-- [ ] Establish the baseline with `npm test --prefix frontend` and the
+- [x] Establish the baseline with `npm test --prefix frontend` and the
   existing Python report-component, API, and execution tests.
 - [ ] Extract the built-in step catalog from `components/report.py` into a
   focused module. Give each type a stable ID, settings model, and explicit
@@ -82,30 +82,30 @@ flowchart TD
 
 ### 2. Prove an external add-on with a stand-in
 
-- [ ] Use the [external manifest contract](2026-12-12-workbench-addons.md)
+- [x] Use the [external manifest contract](2026-12-12-workbench-addons.md)
   and register one fake Processing step from a separate fixture package.
   Test duplicate IDs, invalid imports, and a backend type that disagrees
   with its configured ID.
-- [ ] Test the same registry through the actual normal entry points. Save a
+- [x] Test the same registry through the actual normal entry points. Save a
   report, validate it in the child process, snapshot it, run it with FastAPI
   and Dagster, and run the add-on asset by itself. Verify its upstream inputs
   and the selected month.
-- [ ] Verify an add-on can declare a destination without bypassing the
+- [x] Verify an add-on can declare a destination without bypassing the
   built-in table collision checks. Check output receipts and recovery for
   a published preview. A failing add-on preserves earlier published files.
-- [ ] Start core with the add-on omitted. Verify ordinary reports still run.
+- [x] Start core with the add-on omitted. Verify ordinary reports still run.
   Verify a saved report with an unavailable step retains its settings and
   explains the missing component before attempting work that depends on it.
 
 ### 3. Connect Angular through a small workspace API contract
 
-- [ ] Expose safe step descriptors through the existing workspace API. The
+- [x] Expose safe step descriptors through the existing workspace API. The
   Add menu uses enabled types. The editor can render standard fields, and
   Assets can consume declared output information.
-- [ ] Cover saved setting round-trips, invalid settings, missing add-ons,
+- [x] Cover saved setting round-trips, invalid settings, missing add-ons,
   and the existing reports-first asset order. Keep node presentation,
   API requests, and pure graph rules independently testable.
-- [ ] Evaluate a custom panel in the approved Angular toolchain. Build
+- [x] Evaluate a custom panel in the approved Angular toolchain. Build
   workplace UI artifacts outside the core checkout and verify a plain core
   build still launches and runs reports on Windows.
 
@@ -116,6 +116,6 @@ sequence. Establish parity with the Svelte app, introduce the registry and test
 it with a fake backend add-on, then connect Angular to the same registry. Use
 the Angular release checks for the workplace custom-panel build.
 
-The [existing workplace scaffold](../../workplace-component-template/HANDOFF.md)
-remains a starting point for the Python adapter and its settings. Its Svelte
-example documents the prior approach.
+The [workplace handoff](../../workplace-component-template/HANDOFF.md) includes
+the Python adapter, Angular panel, external manifest example, and Windows
+release commands.

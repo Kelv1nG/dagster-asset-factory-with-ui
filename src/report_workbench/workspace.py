@@ -12,6 +12,7 @@ from uuid import uuid4
 import dagster as dg
 import yaml
 
+from report_workbench.addons import load_registry
 from report_workbench.app_runtime import (
     RuntimeSession,
     read_build,
@@ -41,6 +42,7 @@ class Workspace:
     ):
         self.root = root.expanduser().resolve()
         self.session = session
+        self.addons = load_registry()
         self.build_id = session.build_id if session else read_build()["build_id"]
         self.instance_id = session.instance_id if session else uuid4().hex
         self.startup_warnings: list[str] = []
@@ -64,7 +66,7 @@ class Workspace:
                 single_row,
                 ignore=shutil.ignore_patterns("__pycache__", "target", "logs"),
             )
-        self.library = ReportLibrary(self.root)
+        self.library = ReportLibrary(self.root, addons=self.addons)
         sandbox_owner(self.root)
         self.execution = ExecutionService(
             self.root, self.library, build_id=self.build_id, mutation_lock=self.lock
@@ -88,6 +90,8 @@ class Workspace:
             "warnings": warnings + self.startup_warnings,
             "build_id": self.build_id,
             "report_settings": self.library.describe(),
+            "addons": self.addons.public(),
+            "addons_digest": self.addons.digest,
         }
 
     def health(self) -> dict:
@@ -123,8 +127,7 @@ class Workspace:
     def busy(self) -> bool:
         return self.execution.busy()
 
-    @staticmethod
-    def validate(configuration: dict) -> None:
+    def validate(self, configuration: dict) -> None:
         document = {
             "type": "my_project.components.report.ReportComponent",
             "attributes": configuration,
@@ -136,7 +139,7 @@ class Workspace:
             capture_output=True,
             timeout=60,
             check=False,
-            env=runtime_environment(),
+            env=runtime_environment(addons=self.addons),
         )
         try:
             validation = json.loads(result.stdout)
@@ -325,7 +328,7 @@ class Workspace:
                         for _ in steps:
                             for name, step in steps.items():
                                 parents = list(step.get("depends_on", []))
-                                if step.get("source"):
+                                if step["type"] == "excel_table" and step.get("source"):
                                     parents.append("source:" + step["source"])
                                 if name not in statuses and any(
                                     statuses.get(parent) in {"FAILURE", "SKIPPED"}

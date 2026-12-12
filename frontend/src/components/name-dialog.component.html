@@ -7,8 +7,8 @@
         : duplicate
           ? 'Save a report copy'
           : renaming
-            ? `Rename asset: ${TYPES[request.type].label}`
-            : `Add node: ${TYPES[request.type].label}`
+            ? `Rename asset: ${label(request.type)}`
+            : `Add node: ${label(request.type)}`
     }}</h2>
     <p>{{
       creating

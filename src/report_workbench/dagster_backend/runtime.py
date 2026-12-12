@@ -12,6 +12,7 @@ from uuid import uuid4
 import psutil
 import yaml
 
+from report_workbench.addons import AddOnRegistry
 from report_workbench.app_runtime import read_build, runtime_environment
 from report_workbench.dagster_backend.graphql import DagsterApi
 from report_workbench.dagster_backend.models import EngineUnavailable
@@ -30,9 +31,16 @@ else:
 
 
 class DagsterRuntime:
-    def __init__(self, root: Path, *, startup_timeout: float = 75):
+    def __init__(
+        self,
+        root: Path,
+        *,
+        startup_timeout: float = 75,
+        addons: AddOnRegistry | None = None,
+    ):
         self.root = root.expanduser().resolve()
         self.startup_timeout = startup_timeout
+        self.addons = addons
         self.process: OwnedProcessTree | None = None
         self.api: DagsterApi | None = None
         self.log = None
@@ -103,7 +111,11 @@ class DagsterRuntime:
         with socket.create_server(("127.0.0.1", 0)) as listener:
             port = listener.getsockname()[1]
         flags = ["-I", "-B", "-X", "utf8"] if read_build()["packaged"] else []
-        env = {**runtime_environment(), "DAGSTER_HOME": str(state), "PYTHONUTF8": "1"}
+        env = {
+            **runtime_environment(addons=self.addons),
+            "DAGSTER_HOME": str(state),
+            "PYTHONUTF8": "1",
+        }
         # Native code locations use local gRPC as well as HTTP. Preserve proxy
         # settings for external data, but never proxy this private deployment.
         for name in ("no_proxy", "no_grpc_proxy"):

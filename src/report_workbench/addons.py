@@ -1,0 +1,313 @@
+"""Load explicitly configured workplace steps and pin their registry for workers."""
+
+import hashlib
+import json
+import os
+import re
+import sys
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
+from functools import lru_cache
+from importlib import import_module
+from pathlib import Path
+from typing import Literal, get_args, get_origin
+
+import dagster as dg
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
+
+from report_workbench.report_workspace import ReportWorkspace
+
+CONFIG_ENV = "WORKBENCH_ADDONS_CONFIG"
+HASH_ENV = "WORKBENCH_ADDONS_SHA256"
+BUNDLED_MANIFEST = "workplace-addons.json"
+BUNDLED_UI = "workplace-ui"
+ALLOW_UNAVAILABLE = ContextVar("allow_unavailable_workplace_addons", default=False)
+BUILTIN_STEPS = frozenset({"excel_table", "dbt_table", "excel_report"})
+IDENTIFIER = r"^[A-Za-z_][A-Za-z0-9_]*$"
+IMPORT_PATH = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*:[A-Za-z_]\w*", re.ASCII)
+
+
+class AddOnStep(dg.Model, dg.Resolvable):
+    """Base settings and execution interface for workplace processing steps."""
+
+    depends_on: list[str] = Field(default_factory=list)
+    target_table: str | None = None
+
+    def run(
+        self, workspace: ReportWorkspace, asset_name: str, base_path: Path
+    ) -> dict[str, str | int]:
+        raise NotImplementedError
+
+
+class UnavailableAddOnStep(AddOnStep):
+    """Keep the original settings while an add-on is absent from Workbench."""
+
+    model_config = ConfigDict(extra="allow")
+    type: str
+
+    def run(
+        self, workspace: ReportWorkspace, asset_name: str, base_path: Path
+    ) -> dict[str, str | int]:
+        raise ValueError(unavailable_message(self.type))
+
+
+@contextmanager
+def allow_unavailable_addons(allowed: bool):
+    token = ALLOW_UNAVAILABLE.set(allowed)
+    try:
+        yield
+    finally:
+        ALLOW_UNAVAILABLE.reset(token)
+
+
+class ManifestModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class Setting(ManifestModel):
+    key: str = Field(pattern=IDENTIFIER)
+    label: str = Field(min_length=1)
+    kind: Literal["text", "checkbox", "select"]
+    required: StrictBool = False
+    default: str | StrictBool | None = None
+    options: tuple[str, ...] = ()
+
+    @model_validator(mode="after")
+    def validate_choices(self):
+        if self.key.casefold() in {
+            "type",
+            "depends_on",
+            "__proto__",
+            "prototype",
+            "constructor",
+        }:
+            raise ValueError(f"Setting key {self.key!r} is reserved")
+        if self.kind == "select":
+            if not self.options or len(set(self.options)) != len(self.options):
+                raise ValueError("Select settings need unique options")
+            if self.default is not None and self.default not in self.options:
+                raise ValueError("A select default must be one of its options")
+        elif self.options or (
+            self.default is not None
+            and isinstance(self.default, bool) != (self.kind == "checkbox")
+        ):
+            raise ValueError("Default or options do not match the setting kind")
+        return self
+
+
+class Panel(ManifestModel):
+    entry: str = Field(min_length=1)
+    export: str = Field(pattern=IDENTIFIER)
+
+    @model_validator(mode="after")
+    def validate_entry(self):
+        path = Path(self.entry)
+        if (
+            path.is_absolute()
+            or path.anchor
+            or ".." in path.parts
+            or path.suffix != ".ts"
+        ):
+            raise ValueError(
+                "Panel entry must be a relative TypeScript file under the manifest folder"
+            )
+        return self
+
+
+class Registration(ManifestModel):
+    id: str = Field(pattern=IDENTIFIER)
+    label: str = Field(min_length=1)
+    backend: str
+    revision: str = Field(default="1", min_length=1)
+    settings: tuple[Setting, ...] = ()
+    panel: Panel | None = None
+    output: Literal["processed_workbook"] | None = None
+
+    @model_validator(mode="after")
+    def validate_settings(self):
+        if len({setting.key for setting in self.settings}) != len(self.settings):
+            raise ValueError("Setting keys must be unique")
+        if not IMPORT_PATH.fullmatch(self.backend):
+            raise ValueError(
+                "Backend must be an installed module and class in module:Class form"
+            )
+        return self
+
+
+class Manifest(ManifestModel):
+    version: Literal[1]
+    addons: tuple[Registration, ...]
+
+
+@dataclass(frozen=True)
+class AddOn:
+    descriptor: Registration
+    step: type[AddOnStep]
+
+
+@dataclass(frozen=True)
+class AddOnRegistry:
+    path: Path | None
+    digest: str | None
+    entries: tuple[AddOn, ...] = ()
+
+    def get(self, step_id: str) -> AddOn | None:
+        return next(
+            (entry for entry in self.entries if entry.descriptor.id == step_id), None
+        )
+
+    def resolve(self, step_id: str) -> type[AddOnStep] | None:
+        entry = self.get(step_id)
+        return entry.step if entry else None
+
+    def public(self) -> list[dict]:
+        return [
+            {
+                **entry.descriptor.model_dump(
+                    mode="json",
+                    include={"id", "label", "settings", "output"},
+                    exclude_none=True,
+                ),
+                "panel": entry.descriptor.panel is not None,
+            }
+            for entry in self.entries
+        ]
+
+    def assert_current(self) -> None:
+        if self.path is not None and _read(self.path)[1] != self.digest:
+            raise ValueError(
+                "The workplace add-ons manifest changed. Restart Workbench to load it."
+            )
+
+    def assert_available(self, config: dict, asset_id: str | None) -> None:
+        """Refuse unavailable selected steps and dependencies before starting a worker."""
+        steps = config["steps"]
+        pending = [asset_id] if asset_id is not None else list(steps)
+        seen = set()
+        while pending:
+            name = pending.pop()
+            if name in seen or name not in steps:
+                continue
+            seen.add(name)
+            settings = steps[name]
+            kind = settings["type"]
+            if kind not in BUILTIN_STEPS and self.resolve(kind) is None:
+                raise ValueError(unavailable_message(kind))
+            pending.extend(settings.get("depends_on", []))
+
+
+def unavailable_message(step_id: str) -> str:
+    return f"Workplace add-on {step_id!r} is unavailable. Enable it or remove its step before running."
+
+
+def _read(path: Path) -> tuple[bytes, str]:
+    try:
+        content = path.read_bytes()
+    except OSError as error:
+        raise ValueError(
+            f"Could not read the workplace add-ons manifest: {path}"
+        ) from error
+    return content, hashlib.sha256(content).hexdigest()
+
+
+def bundled_addons() -> tuple[Path, str] | None:
+    root = Path(sys.executable).resolve().parent.parent
+    metadata = root / "release.json"
+    if not metadata.is_file():
+        return None
+    digest = json.loads(metadata.read_text(encoding="utf-8")).get("addons_sha256")
+    if digest is None:
+        return None
+    if not isinstance(digest, str) or not re.fullmatch("[a-f0-9]{64}", digest):
+        raise ValueError("Invalid packaged add-on manifest identity")
+    return root / BUNDLED_MANIFEST, digest
+
+
+def load_registry() -> AddOnRegistry:
+    configured = os.environ.get(CONFIG_ENV)
+    expected = os.environ.get(HASH_ENV)
+    if not configured:
+        if expected:
+            raise ValueError("The pinned workplace add-ons manifest path is missing.")
+        bundled = bundled_addons()
+        if bundled is None:
+            return AddOnRegistry(None, None)
+        path, expected = bundled
+    else:
+        path = Path(configured).expanduser()
+    if not path.is_absolute():
+        raise ValueError(f"{CONFIG_ENV} must be an absolute path to addons.json")
+    path = path.resolve()
+    content, digest = _read(path)
+    if expected and digest != expected:
+        raise ValueError(
+            "The workplace add-ons manifest changed. Restart Workbench to load it."
+        )
+    return _register(path, content, digest)
+
+
+@lru_cache(maxsize=16)
+def _register(path: Path, content: bytes, digest: str) -> AddOnRegistry:
+    try:
+        manifest = Manifest.model_validate_json(content)
+    except ValueError as error:
+        # Include the ID even when the invalid nested setting does not carry it.
+        try:
+            document = json.loads(content)
+            ids = [
+                entry.get("id")
+                for entry in document.get("addons", [])
+                if isinstance(entry, dict)
+            ]
+        except (ValueError, AttributeError, TypeError):
+            ids = []
+        raise ValueError(
+            f"Invalid workplace add-ons manifest (IDs: {ids}): {error}"
+        ) from error
+
+    reserved = {"source", "__proto__", "prototype", "constructor", *BUILTIN_STEPS}
+    seen: set[str] = set()
+    for entry in manifest.addons:
+        kind = entry.id.casefold()
+        if kind in reserved:
+            raise ValueError(f"Workplace add-on ID {entry.id!r} is reserved")
+        if kind in seen:
+            raise ValueError(
+                f"Workplace add-on {entry.id!r} has a duplicate ID ignoring case"
+            )
+        seen.add(kind)
+
+    entries = []
+    for entry in manifest.addons:
+        module, name = entry.backend.split(":")
+        try:
+            step = getattr(import_module(module), name)
+        except (ImportError, AttributeError) as error:
+            raise ValueError(
+                f"Could not load workplace add-on {entry.id!r}: {error}"
+            ) from error
+        if (
+            not isinstance(step, type)
+            or not issubclass(step, AddOnStep)
+            or step.run is AddOnStep.run
+        ):
+            raise ValueError(
+                f"Workplace add-on {entry.id!r} must implement AddOnStep.run"
+            )
+        model_field = step.model_fields.get("type")
+        if (
+            model_field is None
+            or get_origin(model_field.annotation) is not Literal
+            or get_args(model_field.annotation) != (entry.id,)
+        ):
+            raise ValueError(
+                f"Workplace add-on {entry.id!r} must declare a matching literal type"
+            )
+        for setting in entry.settings:
+            if setting.key not in step.model_fields:
+                raise ValueError(
+                    f"Workplace add-on {entry.id!r} has an unknown setting {setting.key!r}"
+                )
+        entries.append(AddOn(entry, step))
+    return AddOnRegistry(path, digest, tuple(entries))

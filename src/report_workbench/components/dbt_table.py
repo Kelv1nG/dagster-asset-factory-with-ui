@@ -140,6 +140,41 @@ def planned_model_relations(
     return relations
 
 
+def assert_target_does_not_replace_dbt(
+    workspace: ReportWorkspace,
+    base_path: Path,
+    models: dict[str, tuple[str, str, str | None]],
+    target_table: str,
+    *,
+    destination_label: str,
+) -> None:
+    """Protect an existing dbt relation before another step replaces its table."""
+    if not models or not workspace.database_path.is_file():
+        return
+    schema, table_name = target_table.split(".")
+    with duckdb.connect(str(workspace.database_path), read_only=True) as inspection:
+        row = inspection.execute(
+            "SELECT EXISTS (SELECT 1 FROM information_schema.tables "
+            "WHERE lower(table_schema) = lower(?) AND lower(table_name) = lower(?))",
+            [schema, table_name],
+        ).fetchone()
+        assert row is not None  # SELECT EXISTS always returns one row.
+    if not row[0]:
+        return
+    relations = planned_model_relations(
+        workspace,
+        base_path,
+        models,
+        workspace.directory / "dbt" / uuid4().hex / "destination_preflight",
+    )
+    for sql_name, relation in relations.items():
+        if relation.casefold() == target_table.casefold():
+            raise ValueError(
+                f"{destination_label} destination {target_table!r} would "
+                f"replace SQL step {sql_name!r} output"
+            )
+
+
 class DbtTableStep(dg.Model, dg.Resolvable):
     """Materialize one dbt model in the report month's existing DuckDB database.
 

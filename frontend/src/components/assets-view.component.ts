@@ -1,6 +1,6 @@
 import { Component, Input } from '@angular/core';
 import { api } from '../lib/api.js';
-import { TYPES } from '../lib/graph.mjs';
+import { addonFor, stepAppearance } from '../lib/addons.mjs';
 import { sourceFilename } from '../lib/settings.js';
 import { IconComponent } from './icon.component';
 import { StatusBadgeComponent } from './status-badge.component';
@@ -13,6 +13,8 @@ import { StatusBadgeComponent } from './status-badge.component';
 })
 export class AssetsViewComponent {
   @Input() nodes: any;
+
+  @Input() addons: any[] = [];
 
   @Input() edges: any;
 
@@ -35,7 +37,17 @@ export class AssetsViewComponent {
     source: 'sources',
   };
 
-  assetTypeOrder = Object.keys(this.outputStages);
+  stageFor(node: any) {
+    if (Object.hasOwn(this.outputStages, node.type)) return this.outputStages[node.type];
+    return addonFor(this.addons, node.type)?.output === 'processed_workbook' ? 'processed' : undefined;
+  }
+
+  rank(node: any): number {
+    if (node.type === "excel_report") return 0;
+    if (node.type === "excel_table") return 2;
+    if (node.type === "source") return 3;
+    return 1;
+  }
 
   get assets() {
     return this.nodes
@@ -45,7 +57,7 @@ export class AssetsViewComponent {
       })
       .sort(
         (left, right) =>
-          this.assetTypeOrder.indexOf(left.node.type) - this.assetTypeOrder.indexOf(right.node.type),
+          this.rank(left.node) - this.rank(right.node),
       );
   }
 
@@ -104,7 +116,10 @@ export class AssetsViewComponent {
   }
 
   fileFor(node: any) {
-    const stage = this.outputStages[node.type];
+    const stage = this.stageFor(node);
+    if (!stage) {
+      return this.outputs.find((file) => file.stage === "processed" && file.asset_id === node.id);
+    }
     const name =
       node.type === 'source'
         ? sourceFilename(node)
@@ -135,7 +150,7 @@ export class AssetsViewComponent {
 
   readonly api = api;
 
-  readonly TYPES = TYPES;
+  appearance(type: string) { return stepAppearance(type, this.addons); }
 
   readonly sourceFilename = sourceFilename;
 

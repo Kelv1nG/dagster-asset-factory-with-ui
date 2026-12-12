@@ -135,7 +135,7 @@ class RunProjection:
                 return
             step = config["steps"][name]
             parents = list(step.get("depends_on", []))
-            if step.get("source"):
+            if step["type"] == "excel_table" and step.get("source"):
                 parents.append("source:" + step["source"])
             for parent in parents:
                 if parent not in ancestors:

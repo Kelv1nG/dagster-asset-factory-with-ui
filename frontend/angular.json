@@ -36,6 +36,9 @@
             "development": {
               "optimization": false,
               "sourceMap": true
+            },
+            "workplace": {
+              "tsConfig": ".angular/addons/dev/tsconfig.json"
             }
           },
           "defaultConfiguration": "production"

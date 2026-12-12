@@ -3,7 +3,6 @@
 from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Literal, Self
-from uuid import uuid4
 
 import dagster as dg
 import duckdb
@@ -16,6 +15,7 @@ from excel_data_reader import (
 )
 from pydantic import Field, model_validator
 
+from report_workbench.components.dbt_table import assert_target_does_not_replace_dbt
 from report_workbench.inspection_exports import export_table
 from report_workbench.period_headers import (
     resolve_header_reference_template,
@@ -258,36 +258,13 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
                     )
                     table = reader.extract(match)
             frame = table_frame(table, column_types)
-            if dbt_models and workspace.database_path.is_file():
-                schema, table_name = self.target_table.split(".")
-                with duckdb.connect(
-                    str(workspace.database_path), read_only=True
-                ) as inspection:
-                    row = inspection.execute(
-                        "SELECT EXISTS (SELECT 1 FROM information_schema.tables "
-                        "WHERE lower(table_schema) = lower(?) "
-                        "AND lower(table_name) = lower(?))",
-                        [schema, table_name],
-                    ).fetchone()
-                    assert row is not None  # SELECT EXISTS always returns one row.
-                    exists = row[0]
-                if exists:
-                    from report_workbench.components.dbt_table import (
-                        planned_model_relations,
-                    )
-
-                    relations = planned_model_relations(
-                        workspace,
-                        base_path,
-                        dbt_models,
-                        workspace.directory / "dbt" / uuid4().hex / "excel_preflight",
-                    )
-                    for sql_name, relation in relations.items():
-                        if relation.casefold() == self.target_table.casefold():
-                            raise ValueError(
-                                f"Excel destination {self.target_table!r} would "
-                                f"replace SQL step {sql_name!r} output"
-                            )
+            assert_target_does_not_replace_dbt(
+                workspace,
+                base_path,
+                dbt_models or {},
+                self.target_table,
+                destination_label="Excel",
+            )
             with duckdb.connect(str(workspace.database_path)) as connection:
                 # Use the generic Arrow stream interface without requiring PyArrow.
                 connection.register("_excel_source", ArrowFrame(frame))

@@ -17,7 +17,9 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name, parse_wheel_filename
 
+from report_workbench.addons import BUNDLED_MANIFEST, BUNDLED_UI, CONFIG_ENV, HASH_ENV
 from report_workbench.release_artifacts import (
     archive_release,
     extract_runtime,
@@ -67,7 +69,10 @@ def build_wheel(source: Path, output: Path) -> Path:
 def isolated_environment() -> dict[str, str]:
     """Keep acceptance independent of Python/user environments and developer tools."""
     env = {
-        key: value for key, value in os.environ.items() if not key.startswith("PYTHON")
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith("PYTHON")
+        and not key.upper().startswith("WORKBENCH_ADDONS_")
     }
     env.update(PYTHONDONTWRITEBYTECODE="1", PYTHONNOUSERSITE="1", PYTHONUTF8="1")
     system = Path(env.get("SYSTEMROOT", env.get("SystemRoot", r"C:\Windows")))
@@ -211,23 +216,62 @@ def write_notices(python: Path, destination: Path) -> None:
     destination.write_text("\n".join(notices), encoding="utf-8")
 
 
+def workplace_wheels(paths: tuple[Path, ...], locked) -> tuple[Path, ...]:
+    """Keep private distributions separate from every core lockfile pin."""
+    seen = {canonicalize_name(name) for name in locked}
+    wheels = []
+    for path in paths:
+        wheel = path.expanduser().resolve(strict=True)
+        name, *_ = parse_wheel_filename(wheel.name)
+        if name in seen:
+            raise ValueError(
+                f"Workplace wheel {name!r} conflicts with another packaged dependency"
+            )
+        seen.add(name)
+        wheels.append(wheel)
+    return tuple(wheels)
+
+
 def build_release(
     build_id: str,
     output: Path,
     runtime_archive: Path | None = None,
     staging_root: Path | None = None,
+    *,
+    addons_config: Path | None = None,
+    addon_wheel: tuple[Path, ...] = (),
 ) -> Path:
     """Build on Windows and emit an archive only after relocated native acceptance."""
     validate_build_id(build_id)
     if os.name != "nt" or platform.machine().lower() not in {"amd64", "x86_64"}:
         raise RuntimeError("Build Windows x64 releases on a Windows x64 machine")
+    if addon_wheel and addons_config is None:
+        raise ValueError("--addon-wheel requires --addons-config")
+    if addons_config is not None:
+        addons_config = addons_config.expanduser().resolve(strict=True)
     pin = json.loads((ROOT / "packaging/runtime.json").read_text(encoding="utf-8"))
-    output = output.resolve() / build_id
+    output = output.resolve()
+    if addons_config is not None and output.is_relative_to(ROOT):
+        raise ValueError(
+            "Choose a workplace release output directory outside the core checkout"
+        )
+    output = output / build_id
     output.mkdir(parents=True, exist_ok=False)
-    subprocess.run(["npm.cmd", "ci", "--prefix", "frontend"], cwd=ROOT, check=True)
-    subprocess.run(["npm.cmd", "test", "--prefix", "frontend"], cwd=ROOT, check=True)
+    frontend_env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.upper().startswith("WORKBENCH_ADDONS_")
+    }
+    for command in ("ci", "test"):
+        subprocess.run(
+            ["npm.cmd", command, "--prefix", "frontend"],
+            cwd=ROOT,
+            check=True,
+            env=frontend_env,
+        )
     lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
     locked = {package["name"]: package["version"] for package in lock["package"]}
+    private = workplace_wheels(addon_wheel, locked)
     if staging_root is not None:
         staging_root = staging_root.expanduser().resolve()
         staging_root.mkdir(parents=True, exist_ok=True)
@@ -236,6 +280,23 @@ def build_release(
     with tempfile.TemporaryDirectory(prefix="wb-", dir=staging_root) as directory:
         stage = Path(directory)
         wheels = stage / "wheels"
+        packaged_config = stage / BUNDLED_MANIFEST
+        workplace_ui = stage / BUNDLED_UI
+        addons_digest = None
+        if addons_config is not None:
+            shutil.copyfile(addons_config, packaged_config)
+            addons_digest = file_hash(packaged_config)
+            subprocess.run(
+                ["npm.cmd", "run", "build", "--prefix", "frontend"],
+                cwd=ROOT,
+                check=True,
+                env={
+                    **frontend_env,
+                    CONFIG_ENV: str(addons_config),
+                    HASH_ENV: addons_digest,
+                    "WORKBENCH_ADDONS_STATIC_ROOT": str(workplace_ui),
+                },
+            )
         sources = [ROOT]
         config = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         sources += [
@@ -296,6 +357,9 @@ def build_release(
                 shutil.copyfileobj(response, stream)
         payload = stage / "payload"
         extract_runtime(runtime_archive, payload, pin["sha256"])
+        if addons_digest is not None:
+            packaged_config.rename(payload / BUNDLED_MANIFEST)
+            workplace_ui.rename(payload / BUNDLED_UI)
         python = payload / "python/python.exe"
         subprocess.run(
             [
@@ -324,7 +388,7 @@ def build_release(
                 "--system",
                 "--no-deps",
                 "--no-index",
-                *[str(path) for path in sorted(wheels.glob("*.whl"))],
+                *[str(path) for path in (*sorted(wheels.glob("*.whl")), *private)],
             ],
             check=True,
         )
@@ -336,6 +400,11 @@ def build_release(
         ):
             path.unlink()
         write_notices(python, payload / "THIRD-PARTY-NOTICES.txt")
+        served_ui = (
+            (payload / BUNDLED_UI)
+            if addons_digest
+            else ROOT / "src/report_workbench/ui_static"
+        )
         metadata = {
             "schema": 1,
             "platform": "win-x64",
@@ -345,15 +414,18 @@ def build_release(
             "dependency_lock_sha256": file_hash(ROOT / "uv.lock"),
             "frontend_lock_sha256": file_hash(ROOT / "frontend/package-lock.json"),
             "frontend_assets": {
-                path.relative_to(
-                    ROOT / "src/report_workbench/ui_static"
-                ).as_posix(): file_hash(path)
-                for path in sorted((ROOT / "src/report_workbench/ui_static").rglob("*"))
+                path.relative_to(served_ui).as_posix(): file_hash(path)
+                for path in sorted(served_ui.rglob("*"))
                 if path.is_file()
             },
             "wheels": built,
             "built_registry_wheels": built_registry,
         }
+        if addons_digest is not None:
+            metadata["addons_sha256"] = addons_digest
+            metadata["addon_wheels"] = [
+                {"name": wheel.name, "sha256": file_hash(wheel)} for wheel in private
+            ]
         (payload / "release.json").write_text(
             json.dumps(metadata, indent=2), encoding="utf-8"
         )
@@ -408,8 +480,23 @@ def main() -> None:
         type=Path,
         help="Optional short local directory for build staging",
     )
+    parser.add_argument("--addons-config", type=Path, help="Workplace add-ons manifest")
+    parser.add_argument(
+        "--addon-wheel",
+        type=Path,
+        action="append",
+        default=[],
+        help="Private wheel to bundle",
+    )
     args = parser.parse_args()
-    build_release(args.build_id, args.output, args.runtime_archive, args.staging_root)
+    build_release(
+        args.build_id,
+        args.output,
+        args.runtime_archive,
+        args.staging_root,
+        addons_config=args.addons_config,
+        addon_wheel=tuple(args.addon_wheel),
+    )
 
 
 if __name__ == "__main__":

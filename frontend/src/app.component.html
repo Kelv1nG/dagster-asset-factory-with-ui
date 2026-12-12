@@ -269,6 +269,7 @@
         <ng-template #editor>
           @if (model.view === 'workflow') {
             <wb-workflow-canvas
+              [addons]="model.workspace?.addons || []"
               [config]="model.config"
               [layout]="model.layout"
               [selected]="model.selected"
@@ -284,6 +285,7 @@
           } @else {
             @if (model.view === 'assets') {
               <wb-assets-view
+              [addons]="model.workspace?.addons || []"
                 [nodes]="workbench.nodes"
                 [edges]="workbench.edges"
                 [outputs]="model.outputs"
@@ -304,6 +306,8 @@
           }</ng-template
         ><ng-template #settings>
           <wb-node-settings
+            [addons]="model.workspace?.addons || []"
+            [addonsDigest]="model.workspace?.addons_digest"
             [node]="selectedNode"
             [config]="model.config"
             [sql]="model.sql"
@@ -380,6 +384,7 @@
 }
 @if (model.dialog) {
   <wb-name-dialog
+    [addons]="model.workspace?.addons || []"
     [request]="model.dialog"
     [reportId]="model.reportId"
     [existingNames]="existingNamesValue()"

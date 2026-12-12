@@ -7,6 +7,7 @@ from pathlib import Path
 
 import dagster as dg
 
+from report_workbench.addons import load_registry
 from report_workbench.ui_worker import load_report
 
 
@@ -25,6 +26,10 @@ def load_definitions(descriptor_path: Path) -> dg.Definitions:
         or descriptor["location"] not in {"local", "shared"}
     ):
         raise ValueError("Invalid report snapshot descriptor")
+    if descriptor.get("addons_digest") != load_registry().digest:
+        # A previous session may have activated a different registry. Start
+        # empty until the current session activates its own verified snapshot.
+        return dg.Definitions()
     scope = "shared" if descriptor["location"] == "shared" else ""
     os.environ["REPORT_WORKSPACE_ROOT"] = str(root / "workspaces" / scope)
     if descriptor.get("output_policy"):
@@ -44,7 +49,7 @@ def load_definitions(descriptor_path: Path) -> dg.Definitions:
         for name in ("REPORT_OUTPUT_POLICY", "REPORT_SANDBOX_ROOT", "REPORT_LOCATION"):
             os.environ.pop(name, None)
         os.environ["REPORT_STORAGE_ROOT"] = str(root / "resources" / scope)
-    loaded = load_report(snapshot)
+    loaded = load_report(snapshot, allow_unavailable=True)
     job = dg.define_asset_job(
         "workbench_report",
         executor_def=dg.in_process_executor,
