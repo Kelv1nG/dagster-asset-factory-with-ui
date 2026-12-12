@@ -306,6 +306,30 @@ test('a daily report submits the selected date as its period', async () => {
   } finally { app.close(); }
 });
 
+test('the period type control shows the saved type and edits it in the report draft', async () => {
+  const app = await openApp();
+  try {
+    const type = app.byId('report-period-type');
+    assert.equal(type?.selectedOptions[0]?.textContent.trim(), 'Monthly');
+    await app.click('.nav-button[title="Reports"]');
+    await app.click('[data-report-select="monthly_sales"][data-location="local"]');
+    await app.click('[data-open-report="monthly_sales"][data-location="local"]');
+    await editInput(app, '#report-period-type', 'daily', 'change');
+    assert.equal(app.byId('month').type, 'date');
+    assert.equal(app.byId('month').value, '2026-10-01');
+    assert.match(app.byId('draft-state').textContent, /unsaved/i);
+    assert.equal(app.report.configuration.period_type, undefined);
+
+    await app.click('#save');
+    await waitFor(() => app.report.configuration.period_type === 'daily');
+    assert.equal(app.byId('report-period-type').selectedOptions[0].textContent.trim(), 'Daily');
+    assert.match(app.byId('draft-state').textContent, /all changes saved/i);
+    await app.click('.nav-button[title="Reports"]');
+    assert.equal(app.byId('batch-period').type, 'date');
+    assert.equal(app.byId('batch-period').value, '2026-10-01');
+  } finally { app.close(); }
+});
+
 test('Create report persists a quarterly choice and opens the quarter picker', async () => {
   const app = await openApp();
   try {

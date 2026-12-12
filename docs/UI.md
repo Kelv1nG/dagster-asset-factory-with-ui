@@ -63,8 +63,9 @@ an automatically assigned loopback port and expose their build ID for support.
 Click **Create report** in the sidebar, enter a unique name, choose Local or
 Shared, and select a reporting period type. The report opens with **Workbook
 source → Import workbook data → Build Excel report** connected. To change the
-type of an existing report, edit `period_type` in its `defs.yaml` and reopen it.
-The picker offers a day, month, quarter, or year according to that setting.
+type of an existing report, use **Reporting period type** next to the period
+picker and save the report. The picker offers a day, month, quarter, or year
+according to that setting.
 Set the workbook path, worksheet and column headers, then set the report's
 template path and bindings. Replace the starter's `Column1` header with a name
 from your workbook. You supply the workbook and template; the starter

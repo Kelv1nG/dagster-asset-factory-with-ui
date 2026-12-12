@@ -1,7 +1,7 @@
 import { addonDefaults, addonFor, parseAddonField, validateAddonSettings } from './addons.mjs';
 import { api, outputsUrl, reportUrl } from './api.js';
 import { connect, disconnect, nodesFor, edgesFor, removeNode, renameNode } from './graph.mjs';
-import { periodFor } from './periods.mjs';
+import { periodFor, PERIOD_TYPES } from './periods.mjs';
 import { FIELD_LABELS, bindingEntries, bindingNameError, bindingsFromYaml, bindingTypes, excelSelectionMode, parseSetting, stopBodyMode } from './settings.js';
 
 export function createWorkbench() {
@@ -204,6 +204,9 @@ export function createWorkbench() {
     const saved = await api(reportUrl(model.reportId, model.reportLocation), 'PUT', draft());
     model.revision = saved.revision;
     model.reportPath = saved.path || model.reportPath;
+    const listed = model.workspace?.reports.find((report) => report.id === model.reportId
+      && (report.location || 'local') === model.reportLocation);
+    if (listed) listed.period_type = saved.configuration.period_type || 'monthly';
     model.conflict = false;
     model.dirty = false;
   }
@@ -491,6 +494,14 @@ export function createWorkbench() {
       model.month = month;
       model.selectedRun = null;
       try { await refreshRuns(); } catch (error) { notify(error.message); }
+    },
+    setPeriodType(type) {
+      if (!model.config || !model.reportWritable || model.working || activeRun()) return;
+      if (type === (model.config.period_type || 'monthly')
+        || !PERIOD_TYPES.some(([value]) => value === type)) return;
+      model.config.period_type = type;
+      changed();
+      return this.selectMonth(periodFor(type, model.month));
     },
     save() {
       return perform(async () => {

@@ -199,7 +199,8 @@
         </div>
         <wb-period-picker [periodType]="model.config?.period_type || 'monthly'"
                           [value]="model.month" [disabled]="model.working"
-                          [selected]="selectPeriod"></wb-period-picker>
+                          [selected]="selectPeriod" [typeChanged]="selectPeriodType"
+                          [typeDisabled]="workbench.busy || !model.config || !model.reportWritable"></wb-period-picker>
       </div>
 
       @if (model.notice) {

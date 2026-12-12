@@ -178,6 +178,12 @@ export class AppComponent implements AfterViewInit, DoCheck, OnDestroy {
   selectReportForView = this.workbench.selectReport.bind(this.workbench);
 
   handleSidebarView = (view: any) => {
+    if (view === 'catalog') {
+      const catalog = this.model.workspace?.reports || [];
+      this.handleReportsViewSelect(this.batchState.selectedReports.map((item) =>
+        catalog.find((report) => report.id === item.id
+          && (report.location || 'local') === (item.location || 'local')) || item));
+    }
     this.model.view = view;
   };
 
@@ -202,6 +208,7 @@ export class AppComponent implements AfterViewInit, DoCheck, OnDestroy {
   };
 
   selectPeriod = this.workbench.selectMonth.bind(this.workbench);
+  selectPeriodType = this.workbench.setPeriodType.bind(this.workbench);
 
   handleReportsViewReview = () => {
     return this.batches.beginReview();
