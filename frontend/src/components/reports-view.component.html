@@ -1,0 +1,148 @@
+<section id="reports-view" aria-labelledby="reports-heading">
+  <header class="heading">
+    <h1 id="reports-heading" #headingRef tabindex="-1">Reports</h1>
+    <button
+      id="create-report-from-catalog"
+      class="button secondary"
+      type="button"
+      [disabled]="working"
+      (click)="oncreate($event)"
+    >
+      <wb-icon name="plus" [size]="16"></wb-icon>Create report
+    </button>
+  </header>
+
+  <div class="section-card">
+    <div class="filters">
+      <label class="field" for="report-search">
+        Search reports
+        <input
+          id="report-search"
+          type="search"
+          placeholder="Report name or ID"
+          [value]="search"
+          (input)="search = $any($event.target).value"
+        />
+      </label>
+      <label class="field" for="report-location-filter">
+        Location
+        <select
+          id="report-location-filter"
+          [ngModelOptions]="{ standalone: true }"
+          [ngModel]="locationFilter"
+          (change)="handleReportLocationFilterChange($event)"
+        >
+          <option value="all">All locations</option>
+          <option value="local">Local</option>
+          <option value="shared">Shared</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="batch-toolbar">
+      <div class="selection-controls">
+        <strong id="report-selection-count" aria-live="polite" aria-atomic="true"
+          >{{ selected.length }} selected</strong
+        >
+        <button
+          id="select-visible-reports"
+          class="button small secondary"
+          type="button"
+          [disabled]="!unselectedVisible.length"
+          (click)="handleSelectVisibleReportsClick()"
+          >Select visible</button
+        >
+        @if (selected.length) {
+          <button class="link-button" type="button" (click)="onselect([])">Clear selection</button>
+        }
+      </div>
+      <div class="batch-controls">
+        <label class="field" for="batch-period">
+          Report period
+          <input
+            id="batch-period"
+            type="month"
+            min="2026-10"
+            [value]="month"
+            [disabled]="working"
+            (change)="changePeriod($event)"
+          />
+        </label>
+        <button
+          id="review-batch"
+          class="button primary"
+          type="button"
+          [disabled]="!selected.length || !month || working || dirtySelected || busyBatch"
+          [attr.aria-describedby]="
+            dirtySelected ? 'batch-dirty-report' : busyBatch ? 'batch-already-active' : undefined
+          "
+          (click)="onreview($event)"
+          >Review {{ selected.length }} {{ selected.length === 1 ? 'report' : 'reports' }}</button
+        >
+      </div>
+    </div>
+
+    @if (dirtySelected) {
+      <div class="selection-notice" role="status">
+        <span id="batch-dirty-report"
+          >{{ title(dirtyReport.id) }} ({{ title(dirtyReport.location || 'local') }}) has unsaved changes.
+          Save the report or remove it from the selection before review.</span
+        >
+        <button
+          id="remove-unsaved-report"
+          class="link-button"
+          type="button"
+          (click)="removeReport(dirtyReport)"
+          >Remove from selection</button
+        >
+      </div>
+    } @else {
+      @if (busyBatch) {
+        <p class="selection-notice" id="batch-already-active" role="status"
+          >An unfinished batch is available in Run history.</p
+        >
+      }
+    }
+
+    @if (visible.length) {
+      <ul class="report-results" aria-label="Matching reports">
+        @for (report of visible; track reportKey(report)) {
+          @let location = report.location || 'local';
+          @let label = title(report.id);
+          @let checked = selectedKeys.has(reportKey(report));
+          <li [class.checked]="checked">
+            <div class="report-checkbox">
+              <input
+                type="checkbox"
+                [checked]="checked"
+                [attr.data-report-select]="report.id"
+                [attr.data-location]="location"
+                [attr.aria-label]="`Select ${label} (${title(location)})`"
+                (change)="handleInputChange($event, checked, report)"
+              />
+            </div>
+            <div class="report-identity">
+              <button
+                type="button"
+                class="report-name"
+                [attr.data-open-report]="report.id"
+                [attr.data-location]="location"
+                [attr.aria-label]="`Open ${label} (${title(location)})`"
+                [disabled]="working"
+                (click)="onopen(report.id, location)"
+                >{{ label }}</button
+              >
+              <code>{{ report.id }}</code>
+            </div>
+            <span class="count-tag report-location">{{ title(location) }}</span>
+            <span class="report-steps">{{ report.steps }} {{ report.steps === 1 ? 'step' : 'steps' }}</span>
+          </li>
+        }
+      </ul>
+    } @else {
+      <p class="empty-results" role="status">{{
+        reports.length ? 'No reports match your search or location.' : 'No reports in this workspace yet.'
+      }}</p>
+    }
+  </div>
+</section>

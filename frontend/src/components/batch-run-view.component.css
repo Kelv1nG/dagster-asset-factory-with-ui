@@ -1,0 +1,38 @@
+header {
+  flex-wrap: wrap;
+}
+header label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+select {
+  max-width: 100%;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  padding: 6px;
+}
+.batch-summary {
+  padding: 12px 20px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.batch-summary p {
+  margin: 5px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.batch-error {
+  margin: 12px 20px;
+  color: var(--muted);
+}
+.item-error {
+  overflow-wrap: anywhere;
+  max-width: 42ch;
+}

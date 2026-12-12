@@ -1,0 +1,92 @@
+<section class="section-card" aria-label="Report batches">
+  <header class="section-card-heading">
+    <div><h2>Report batches</h2><p>See the results of reports submitted together.</p></div>
+    @if (records.length > 1) {
+      <label
+        >Batch
+        <select
+          [ngModelOptions]="{ standalone: true }"
+          [ngModel]="batch?.id"
+          (change)="onselect($any($event).currentTarget.value)"
+        >
+          @for (record of records; track record.id) {
+            <option [value]="record.id"
+              >{{ dateLabel(record.created_at) }} · {{ record.month }} ·
+              {{ record.items.length }} reports</option
+            >
+          }
+        </select>
+      </label>
+    }
+  </header>
+  @if (batch) {
+    <div id="batch-details">
+      <div class="batch-summary">
+        <div>
+          <strong>{{ batch.month }} · {{ statusLabels[batch.status] || batch.status }}</strong>
+          <p aria-live="polite"
+            >{{ items.length }} total · {{ succeeded }} succeeded · {{ failures.length }} failed</p
+          >
+        </div>
+        @if (batch.status === 'PAUSED') {
+          <button
+            id="resume-batch"
+            class="button primary"
+            type="button"
+            [disabled]="working"
+            (click)="onresume(batch)"
+            >Resume batch</button
+          >
+        } @else {
+          @if (batch.status === 'COMPLETE' && failures.length) {
+            <button
+              id="retry-batch"
+              class="button secondary"
+              type="button"
+              [disabled]="working || unfinished"
+              (click)="onretry(failures, batch.month)"
+              >Retry failed</button
+            >
+          }
+        }
+      </div>
+      @if (batch.error) {
+        <p class="batch-error" role="status">{{ batch.error }}</p>
+      }
+      <div class="table-scroll">
+        <table>
+          <thead
+            ><tr><th>Report</th><th>Location</th><th>Status</th><th>Details</th></tr></thead
+          >
+          <tbody>
+            @for (item of items; track `${item.location}/${item.report_id}`) {
+              <tr>
+                <td>{{ title(item.report_id) }}</td>
+                <td>{{ title(item.location) }}</td>
+                <td>{{ statusLabels[item.status] || item.status }}</td>
+                <td>
+                  @if (item.error) {
+                    <div class="item-error">{{ item.error }}</div>
+                  }
+                  @if (
+                    item.launch_id && ['SUCCESS', 'FAILURE', 'CANCELED', 'INTERRUPTED'].includes(item.status)
+                  ) {
+                    <button
+                      class="link-button"
+                      type="button"
+                      (click)="onrun(item.launch_id)"
+                      [attr.aria-label]="`View ${title(item.report_id)} ${item.location} run`"
+                      >View run</button
+                    >
+                  }
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    </div>
+  } @else {
+    <p class="batch-error">No report batches yet. Select reports on the Reports page to get started.</p>
+  }
+</section>

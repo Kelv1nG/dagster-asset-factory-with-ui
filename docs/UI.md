@@ -3,7 +3,7 @@
 For an explanation of how the browser, API, report workers, and Dagster interact,
 see [how the app works](HOW_IT_WORKS.md).
 
-The app runs locally with a compiled Svelte UI. The packaged Windows entry point
+The app runs locally with a compiled Angular UI. The packaged Windows entry point
 is **Open Workbench.cmd**, followed by its local desktop shortcut; Python and app
 dependencies are included. See [Windows packaging](PACKAGING.md) for packaging
 and its remaining rollout checks. Analysts do not need Node.js, npm, or
@@ -296,52 +296,27 @@ The server binds only to loopback and is intended for a trusted local analyst.
 
 ## Frontend development
 
-Readable source lives in `frontend/src`, rather than the compiled output:
+The Angular app lives in `frontend/src`. Its standalone components own the
+workflow canvas, report and node editors, batch review, run activity, and
+folder dialogs. `frontend/src/lib` contains the report and batch actions,
+graph and validation logic, and the FastAPI request helpers.
 
-```text
-frontend/src/
-  App.svelte                  # Page composition and component wiring
-  app.css                     # Theme tokens and shared styles
-  components/
-    Sidebar.svelte            # Report navigation and appearance toggle
-    WorkflowCanvas.svelte     # Node rendering, dragging, and connection gestures
-    WorkspacePanels.svelte    # Resizable editor, settings, and activity layout
-    ResizeHandle.svelte       # Pointer and keyboard divider controls
-    NodeSettings.svelte       # Step settings and dependency selection
-    SettingField.svelte       # Text, JSON, and source-selection controls
-    AssetsView.svelte          # Materialization status and generated files
-    RunHistory.svelte          # Previous report executions
-    RunActivity.svelte         # Live logs and output downloads
-    NameDialog.svelte          # Create-report, add-node and save-copy dialogs
-    ReportFolders.svelte       # Shared/local folder preferences
-    Icon.svelte                # Shared SVG icons
-    StatusBadge.svelte         # Run and asset status
-  lib/
-    workbench.svelte.js        # Reactive state and report actions
-    graph.mjs                  # Pure dependency and layout rules
-    api.js                     # Requests to the existing Python backend
-    settings.js                # Field definitions and JSON validation
-    theme.js                   # Appearance preferences
-    panels.js                  # Saved pane sizes and bounds
-```
+Use Node.js 20 (20.11.1 or later) and npm from the repository root.
 
-Developers need Node.js 24 LTS (24.15+) or Node.js 22.22.2+, and npm:
-
-```bash
+```powershell
 npm ci --prefix frontend
 npm run build --prefix frontend
 ```
 
-Vite builds to `src/report_workbench/ui_static/`. Include that generated directory when
-distributing the application; rebuild it after changing frontend source. Python
-serves its HTML, JavaScript, and CSS using the same launcher and existing APIs.
-The build also copies Swagger UI from the pinned `swagger-ui-dist` npm package
-into `ui_static/docs-assets/`, including its license notices.
-Do not edit generated bundles directly. There are no CDN or runtime npm downloads.
+Angular CLI builds the app in `frontend/dist/workbench/browser`. The build
+script stages that output in `src/report_workbench/ui_static` with the
+pinned Swagger assets and license files. The normal Workbench launcher
+serves the staged Angular bundle. Rebuild it after changing frontend source.
 
-For frontend development with live reload, run the normal Python launcher and
-`npm run dev --prefix frontend` in separate terminals. Open Vite's printed URL;
-it proxies API and file requests to Python on port 8765.
+For live reload, run the Python launcher on port 8765 and
+`npm run dev --prefix frontend` in separate terminals. Open the Angular
+development server at [127.0.0.1:4200](http://127.0.0.1:4200). It proxies
+API and file requests to Python.
 
 ## Verification
 
@@ -355,7 +330,7 @@ Excel output. API tests use FastAPI's in-process TestClient; runtime tests also
 start real loopback Uvicorn/Dagster services to check readiness, duplicate launches,
 selection, cancellation and owner-crash recovery on Windows.
 Frontend tests rebuild the
-actual Svelte bundle, then exercise it in jsdom. They cover node editing, JSON
+actual Angular bundle, then exercise it in jsdom. They cover node editing, JSON
 drafts, dependencies, dragging, run status, history, theme persistence, and pure
 graph/theme rules without requiring a browser or local socket. Shared-folder
 checks use separate temporary directories and analyst sandboxes, including

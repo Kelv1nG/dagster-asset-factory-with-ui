@@ -1,0 +1,165 @@
+<section class="activity-panel">
+  <div class="activity-controls">
+    <div class="activity-tabs" role="tablist" aria-label="Run details">
+      @for (tab of tabs; track tab.id; let index = $index) {
+        <button
+          type="button"
+          role="tab"
+          [id]="'tab-' + tab.id"
+          [attr.aria-selected]="selectedTab === tab.id"
+          [attr.aria-controls]="tab.panel"
+          [attr.tabindex]="selectedTab === tab.id ? 0 : -1"
+          (click)="selectTab(tab.id)"
+          (keydown)="onTabKeydown($any($event), index)"
+        >
+          {{ tab.label }}
+        </button>
+      }
+    </div>
+    <wb-status-badge [status]="run?.status" [ready]="true"></wb-status-badge>
+    @if (canCancel) {
+      <button
+        id="cancel-run"
+        class="button small secondary"
+        [disabled]="canceling || (activeRun.status === 'CANCELING' &amp;&amp; !activeRun.cancel_error)"
+        (click)="oncancel(activeRun.id)"
+      >
+        {{
+          canceling
+            ? 'Canceling…'
+            : activeRun.cancel_error
+              ? 'Retry cancel'
+              : activeRun.status === 'CANCELING'
+                ? 'Canceling…'
+                : 'Cancel run'
+        }}
+      </button>
+    }
+    <button
+      type="button"
+      class="activity-toggle"
+      id="toggle-activity"
+      [attr.aria-expanded]="open"
+      aria-controls="run-activity-panel diagnostics-panel"
+      (click)="ontoggle($event)"
+    >
+      {{ open ? 'Hide' : 'Show' }}
+    </button>
+  </div>
+  @if (canCancel && activeRun.id !== run?.id) {
+    <p class="file-note"
+      >Active run: {{ activeRun.report_id }} · {{ activeRun.month
+      }}{{ activeRun.asset_id ? ` · ${activeRun.asset_id}` : '' }}</p
+    >
+  }
+  <div
+    id="run-activity-panel"
+    class="activity-content"
+    role="tabpanel"
+    aria-labelledby="tab-run-activity"
+    [hidden]="!open || selectedTab !== 'run-activity'"
+    tabindex="0"
+  >
+    @if (open && run) {
+      <div id="run-detail" class="activity-content">
+        <header class="run-detail-header">
+          <strong>{{ run.report_id }}</strong>
+          @if (run.asset_id) {
+            <span>Asset: {{ run.asset_id }}</span>
+          }
+          <span>{{ run.month }}</span
+          ><code>{{ run.id.slice(0, 8) }}</code>
+          <span>{{ run.report_location === 'shared' ? 'Shared report' : 'Local report' }}</span>
+          @if (run.duration !== undefined) {
+            <span>{{ run.duration }}s</span>
+          }
+        </header>
+        @if (run.error) {
+          <p class="run-error">{{ run.error }}</p>
+        }
+        @for (delivery of run.deliveries || []; track delivery.asset_id) {
+          @let result = deliveryUpdates[run.id + '/' + delivery.asset_id] || delivery;
+          <div class="file-note">
+            <strong
+              >{{ delivery.asset_id }} ·
+              {{
+                {
+                  pending: 'Delivery pending',
+                  copying: 'Copying workbook',
+                  delivered: 'Delivered',
+                  failed: 'Report generated · Delivery failed',
+                  interrupted: 'Delivery interrupted',
+                }[result.status]
+              }}</strong
+            >
+            <div class="delivery-path">{{ result.path }}</div>
+            @if (result.error) {
+              <div>{{ result.error }}</div>
+            }
+            @if (['failed', 'interrupted'].includes(result.status)) {
+              <button
+                class="button small secondary"
+                [disabled]="retrying || awaitingLogs || canCancel"
+                (click)="retryDelivery(delivery.asset_id)"
+                >Retry delivery</button
+              >
+            }
+          </div>
+        }
+        @if (retryError) {
+          <p class="file-note" role="status">{{ retryError }}</p>
+        }
+        <pre class="run-logs" id="run-logs" #logElementRef>{{
+          lines || (awaitingLogs ? 'Starting report engine…' : 'No structured logs for this run.')
+        }}</pre>
+        @if (files.length) {
+          <p class="file-note">Published files · Reruns can replace files at the same path.</p>
+          <div class="download-list">
+            @for (file of files; track file.path) {
+              @if (file.available !== false) {
+                <a [href]="file.url" download [title]="file.path"
+                  ><wb-icon name="download" [size]="14"></wb-icon>{{ file.name }}</a
+                >
+              } @else {
+                <span class="file-note">{{ file.name }} · File unavailable</span>
+              }
+            }
+          </div>
+        }
+      </div>
+    } @else {
+      <div class="activity-empty">
+        <wb-icon name="play" [size]="22"></wb-icon>
+        <div>
+          <strong>Your workflow is ready to run</strong>
+          <p>Choose a report period and run the report. Progress and errors will appear here.</p>
+        </div>
+      </div>
+    }
+  </div>
+  <div
+    id="diagnostics-panel"
+    class="activity-content"
+    role="tabpanel"
+    aria-labelledby="tab-diagnostics"
+    [hidden]="!open || selectedTab !== 'diagnostics'"
+    tabindex="0"
+  >
+    @if (run?.engine_warning) {
+      <p class="run-error">{{ run.engine_warning }} Showing the last known run information.</p>
+    }
+    @if (run?.console) {
+      <pre class="run-logs">{{ run.console }}</pre>
+    } @else {
+      @if (!run?.engine_warning) {
+        <div class="activity-empty">
+          <wb-icon name="terminal" [size]="22"></wb-icon>
+          <div>
+            <strong>No diagnostics available</strong>
+            <p>Process output and engine warnings will appear here when available.</p>
+          </div>
+        </div>
+      }
+    }
+  </div>
+</section>

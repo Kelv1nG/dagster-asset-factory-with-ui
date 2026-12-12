@@ -1,0 +1,412 @@
+<aside
+  class="inspector"
+  [class.excel-settings]="node?.type === 'excel_table'"
+  id="inspector"
+  aria-label="Node settings"
+>
+  @if (node) {
+    <header>
+      <span class="type-icon {{ type.color }}"><wb-icon [name]="type.symbol" [size]="17"></wb-icon></span>
+      <div
+        ><strong>{{ node.name }}</strong
+        ><small>{{ type.label }} settings</small></div
+      >
+    </header>
+    <div class="inspector-content">
+      <p class="section-label">CONFIGURATION</p>
+      @for (
+        field of fields;
+        track node.type === 'excel_table' && (field.key === 'columns' || field.key === 'table_name')
+          ? 'excel_selector'
+          : field.key
+      ) {
+        @if (node.type === 'excel_table' && (field.key === 'columns' || field.key === 'table_name')) {
+          @let selectionMode = excelSelectionMode(node.settings);
+          @let stopMode = stopBodyMode(node.settings);
+          @let selectedHeaders =
+            selectionMode === 'columns' && Array.isArray(field.value) ? field.value.length : null;
+          @for (key1 of [node.settings]; track key1) {
+            <details class="settings-group" data-group="extraction" open>
+              <summary
+                ><span class="summary-line"
+                  ><span>How to extract</span
+                  ><small
+                    >{{ selectionMode === 'columns' ? 'Column headers' : 'Excel Table' }}
+                    @if (selectedHeaders !== null) {
+                      · {{ selectedHeaders }} selected
+                    }
+                  </small></span
+                ></summary
+              >
+              <div class="settings-group-content">
+                <label class="field">
+                  <span>Extraction method</span>
+                  <select
+                    data-field="extraction_mode"
+                    [disabled]="busy"
+                    [ngModelOptions]="{ standalone: true }"
+                    [ngModel]="selectionMode"
+                    (change)="onfield(node, 'extraction_mode', $any($event).currentTarget.value)"
+                  >
+                    <option value="table_name">Excel Table</option>
+                    <option value="columns">Column headers</option>
+                  </select>
+                </label>
+                <wb-setting-field
+                  [field]="field"
+                  [nodeId]="node.id"
+                  [sources]="config.sources"
+                  [invalidValues]="invalidValues"
+                  [disabled]="busy"
+                  [onchange]="updateField"
+                ></wb-setting-field>
+                @if (selectionMode === 'table_name') {
+                  <p class="group-note"
+                    >Excel Tables use their authored bounds. Choose Column headers to configure body rules.</p
+                  >
+                }
+              </div>
+            </details>
+            @if (selectionMode === 'columns') {
+              <details class="settings-group" data-group="body" [bodyDisclosure]="node.settings">
+                <summary
+                  ><span class="summary-line"
+                    ><span>Body rules</span
+                    ><small>{{
+                      stopMode === 'default'
+                        ? 'After blank rows'
+                        : stopMode === 'stop_before'
+                          ? 'Stop before marker'
+                          : 'Stop at marker'
+                    }}</small></span
+                  ></summary
+                >
+                <div class="settings-group-content">
+                  <label class="field">
+                    <span>{{ FIELD_LABELS.stop_body }}</span>
+                    <select
+                      data-field="stop_body"
+                      [disabled]="busy"
+                      [ngModelOptions]="{ standalone: true }"
+                      [ngModel]="stopMode"
+                      (change)="onfield(node, 'stop_body', $any($event).currentTarget.value)"
+                    >
+                      <option value="default">After blank rows</option>
+                      <option value="stop_before">Stop before marker</option>
+                      <option value="stop_at">Stop at marker</option>
+                    </select>
+                  </label>
+                  @if (stopMode === 'default') {
+                    <label class="field">
+                      <span>{{ FIELD_LABELS.blank_rows }}</span>
+                      <input
+                        type="number"
+                        data-field="blank_rows"
+                        min="1"
+                        step="1"
+                        required
+                        [disabled]="busy"
+                        [value]="invalidValues[`${node.id}:blank_rows`] ?? node.settings.blank_rows ?? 2"
+                        [attr.aria-invalid]="Object.hasOwn(invalidValues, `${node.id}:blank_rows`)"
+                        (input)="onfield(node, 'blank_rows', $any($event).currentTarget.value)"
+                      />
+                      <small
+                        >Stop after this many consecutive rows are blank across the selected columns.</small
+                      >
+                    </label>
+                  } @else {
+                    @let markerHeader = node.settings.marker_header || '';
+                    @let availableColumns = columnsFor(field);
+                    <wb-setting-field
+                      [field]="{
+                        key: stopMode,
+                        label: FIELD_LABELS[stopMode],
+                        kind: 'text',
+                        value: node.settings[stopMode],
+                        required: true,
+                      }"
+                      [nodeId]="node.id"
+                      [invalidValues]="invalidValues"
+                      [disabled]="busy"
+                      [onchange]="updateField"
+                    ></wb-setting-field>
+                    @if (Array.isArray(field.value)) {
+                      <label class="field">
+                        <span>{{ FIELD_LABELS.marker_header }}</span>
+                        <select
+                          data-field="marker_header"
+                          [disabled]="busy"
+                          required
+                          [ngModelOptions]="{ standalone: true }"
+                          [ngModel]="markerHeader"
+                          (change)="onfield(node, 'marker_header', $any($event).currentTarget.value)"
+                        >
+                          <option value="">Choose a column</option>
+                          @if (markerHeader && !availableColumns.includes(markerHeader)) {
+                            <option [value]="markerHeader">&#64;{{ markerHeader }} (from report YAML)</option>
+                          }
+                          @for (column of availableColumns; track $index) {
+                            <option [value]="column">&#64;{{ column }}</option>
+                          }
+                        </select>
+                        <small>&#64;header refers to the selected output column to search.</small>
+                      </label>
+                    } @else {
+                      <wb-setting-field
+                        [field]="{
+                          key: 'marker_header',
+                          label: FIELD_LABELS.marker_header,
+                          kind: 'text',
+                          value: markerHeader,
+                          required: true,
+                        }"
+                        [nodeId]="node.id"
+                        [invalidValues]="invalidValues"
+                        [disabled]="busy"
+                        [onchange]="updateField"
+                      ></wb-setting-field>
+                      <small>Enter a header produced by the column list expression.</small>
+                    }
+                  }
+                </div>
+              </details>
+            }
+          }
+        } @else {
+          @if (node.type === 'excel_table' && field.key === 'source') {
+            <div class="excel-source-row">
+              <wb-setting-field
+                [field]="field"
+                [nodeId]="node.id"
+                [sources]="config.sources"
+                [invalidValues]="invalidValues"
+                [disabled]="busy"
+                [onchange]="updateField"
+              ></wb-setting-field>
+              <wb-setting-field
+                [field]="worksheetField()"
+                [nodeId]="node.id"
+                [invalidValues]="invalidValues"
+                [disabled]="busy"
+                [onchange]="updateField"
+              ></wb-setting-field>
+            </div>
+          } @else {
+            @if (node.type === 'excel_table' && field.key === 'column_types') {
+              @let overrides = node.settings.column_types;
+              @let overrideCount = countOverrides(overrides);
+              <details
+                class="settings-group"
+                data-group="excel-advanced"
+                [revealInvalidDraft]="Object.hasOwn(invalidValues, node.id + ':column_types')"
+              >
+                <summary
+                  ><span class="summary-line"
+                    ><span>Advanced settings</span
+                    ><small>{{ columnOverrideSummary(overrides, overrideCount) }}</small></span
+                  ></summary
+                >
+                <div class="settings-group-content">
+                  <wb-setting-field
+                    [field]="field"
+                    [nodeId]="node.id"
+                    [invalidValues]="invalidValues"
+                    [disabled]="busy"
+                    [onchange]="updateField"
+                  ></wb-setting-field>
+                </div>
+              </details>
+            } @else {
+              @if (!(node.type === 'excel_table' && field.key === 'sheet' && fields[0]?.key === 'source')) {
+                <wb-setting-field
+                  [field]="field"
+                  [nodeId]="node.id"
+                  [sources]="config.sources"
+                  [invalidValues]="invalidValues"
+                  [disabled]="busy"
+                  [onchange]="updateField"
+                ></wb-setting-field>
+              }
+            }
+          }
+        }
+        @if (node.type === 'excel_report' && field.key === 'output_filename') {
+          <p class="group-note"
+            >Use an .xlsx filename. To include the report's business month end, enter
+            {{ 'Sales_{{ reporting_period.business_end:YYYY-MM-DD }}.xlsx' }}.</p
+          >
+          @if (datedFilename && !hasDelivery) {
+            @if (outputError) {
+              <p class="group-note" role="status">{{ outputError }}</p>
+            }
+            @if (outputPreview?.report_path) {
+              <p class="group-note" data-output-filename-preview
+                >Generated: {{ outputPreview.report_path }}</p
+              >
+            }
+          }
+        } @else {
+          @if (field.key === 'delivery_folder') {
+            <p class="group-note"
+              >Copy the finished workbook to a local or network folder. Add {{ '{period}' }} as the final
+              folder to keep months separate.</p
+            >
+            @if (hasDelivery && outputError) {
+              <p class="group-note" role="status">{{ outputError }}</p>
+            }
+            @if (outputPreview?.delivery_path) {
+              <p class="group-note" data-delivery-preview
+                >Generated: {{ outputPreview.report_path }}<br />Delivered:
+                {{ outputPreview.delivery_path }}</p
+              >
+            }
+          }
+        }
+      }
+      @if (node.type === 'excel_report') {
+        <wb-report-bindings
+          [settings]="node.settings"
+          [draft]="bindingDraft"
+          [disabled]="busy"
+          [onchange]="handleReportBindingsChange"
+        ></wb-report-bindings>
+      }
+      @if (node.type === 'source') {
+        <label class="field">
+          <span>Saved copy filename</span>
+          <select
+            data-field="filename_mode"
+            [disabled]="busy"
+            [ngModelOptions]="{ standalone: true }"
+            [ngModel]="node.settings.filename_mode === 'original' ? 'original' : 'custom'"
+            (change)="onfield(node, 'filename_mode', $any($event).currentTarget.value)"
+          >
+            <option value="original">Keep original filename</option>
+            <option value="custom">Use custom filename</option>
+          </select>
+          <small>The workbook is copied when this asset runs. Saved copy: {{ sourceFilename(node) }}</small>
+        </label>
+        @if (node.settings.filename_mode !== 'original') {
+          <wb-setting-field
+            [field]="{
+              key: 'output_filename',
+              label: 'Custom filename',
+              kind: 'text',
+              value: sourceFilename(node),
+            }"
+            [nodeId]="node.id"
+            [sources]="config.sources"
+            [invalidValues]="invalidValues"
+            [disabled]="busy"
+            [onchange]="updateField"
+          ></wb-setting-field>
+        }
+      }
+      @if (node.type === 'dbt_table') {
+        <label class="field">
+          <span>{{ FIELD_LABELS.target_table }}</span>
+          <input
+            data-field="target_table"
+            [disabled]="busy"
+            [required]="node.settings.target_table != null"
+            spellcheck="false"
+            [value]="invalidValues[`${node.id}:target_table`] ?? node.settings.target_table ?? ''"
+            [attr.aria-invalid]="Object.hasOwn(invalidValues, `${node.id}:target_table`)"
+            (input)="onfield(node, 'target_table', $any($event).currentTarget.value)"
+          />
+          <small>{{
+            node.settings.target_table == null
+              ? 'The dbt configuration chooses this destination until you set a schema.table name.'
+              : 'Use schema.table.'
+          }}</small>
+        </label>
+        <label class="field">
+          Model SQL
+          <textarea
+            id="model-sql"
+            class="sql-input"
+            spellcheck="false"
+            [value]="sql[node.id] || ''"
+            [disabled]="busy || sql[node.id] === undefined"
+            (input)="onsql(node.id, $any($event).currentTarget.value)"
+          ></textarea>
+          <small>{{
+            sql[node.id] === undefined
+              ? 'This SQL model cannot be edited here. Edit it in its dbt project.'
+              : 'Uses the report’s monthly DuckDB database.'
+          }}</small>
+          @if (node.name !== node.settings.dbt_model) {
+            <small data-model-reference>Uses SQL model: {{ node.settings.dbt_model }}</small>
+          }
+        </label>
+        <details class="settings-group" data-group="sql-advanced">
+          <summary
+            ><span class="summary-line"
+              ><span>Advanced settings</span><small>Model and dbt project</small></span
+            ></summary
+          >
+          <div class="settings-group-content">
+            <wb-setting-field
+              [field]="{
+                key: 'dbt_model',
+                label: FIELD_LABELS.dbt_model,
+                kind: 'text',
+                value: node.settings.dbt_model,
+                required: true,
+              }"
+              [nodeId]="node.id"
+              [invalidValues]="invalidValues"
+              [disabled]="busy"
+              [onchange]="updateField"
+            ></wb-setting-field>
+            <wb-setting-field
+              [field]="{
+                key: 'project_dir',
+                label: FIELD_LABELS.project_dir,
+                kind: 'text',
+                value: node.settings.project_dir ?? 'dbt',
+              }"
+              [nodeId]="node.id"
+              [invalidValues]="invalidValues"
+              [disabled]="busy"
+              [onchange]="updateField"
+            ></wb-setting-field>
+          </div>
+        </details>
+      }
+      @if (node.type !== 'source') {
+        <hr />
+        <p class="section-label">RUN AFTER</p>
+        @for (name of upstream; track $index) {
+          <label class="dependency-item">
+            <input
+              type="checkbox"
+              [attr.data-dependency]="name"
+              [checked]="(node.settings.depends_on || []).includes(name)"
+              [disabled]="busy"
+              (change)="changeDependency($any($event), name)"
+            />
+            {{ name }}
+          </label>
+        }
+        <p class="inspector-note"
+          >Dependencies set execution order. SQL and bindings determine which tables a step reads.</p
+        >
+      }
+    </div>
+    <footer>
+      <span>Changes apply when saved</span>
+      <button id="run-asset" class="button small secondary" [disabled]="busy" (click)="onrun(node.id)"
+        >Run this asset</button
+      >
+      <button id="rename-node" class="button small secondary" [disabled]="busy" (click)="onrename(node)"
+        >Rename</button
+      >
+      <button id="delete-node" class="text-danger" [disabled]="busy" (click)="onremove(node)"
+        >Remove node</button
+      >
+    </footer>
+  } @else {
+    <p class="empty-inspector">Select a node on the canvas to configure its settings.</p>
+  }
+</aside>

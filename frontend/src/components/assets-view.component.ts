@@ -1,0 +1,147 @@
+import { Component, Input } from '@angular/core';
+import { api } from '../lib/api.js';
+import { TYPES } from '../lib/graph.mjs';
+import { sourceFilename } from '../lib/settings.js';
+import { IconComponent } from './icon.component';
+import { StatusBadgeComponent } from './status-badge.component';
+
+@Component({
+  selector: 'wb-assets-view',
+  templateUrl: './assets-view.component.html',
+  styleUrl: './assets-view.component.css',
+  imports: [IconComponent, StatusBadgeComponent],
+})
+export class AssetsViewComponent {
+  @Input() nodes: any;
+
+  @Input() edges: any;
+
+  @Input() outputs: any;
+
+  @Input() statuses: any;
+
+  @Input() month: any;
+
+  @Input() workspacePath: any;
+
+  @Input() onfeedback: any;
+
+  opening: any = {};
+
+  outputStages = {
+    excel_report: 'reports',
+    dbt_table: 'processed',
+    excel_table: 'inputs',
+    source: 'sources',
+  };
+
+  assetTypeOrder = Object.keys(this.outputStages);
+
+  get assets() {
+    return this.nodes
+      .map((node) => {
+        const file = this.fileFor(node);
+        return { node, file, folder: this.folderFor(file) };
+      })
+      .sort(
+        (left, right) =>
+          this.assetTypeOrder.indexOf(left.node.type) - this.assetTypeOrder.indexOf(right.node.type),
+      );
+  }
+
+  get folders() {
+    return new Set(this.assets.filter(({ folder }) => folder).map(({ folder }) => folder));
+  }
+
+  get reportFolders() {
+    return new Set(
+      this.assets
+        .filter(({ file, folder }) => file?.stage === 'reports' && folder)
+        .map(({ folder }) => folder),
+    );
+  }
+
+  get featuredFolder() {
+    return this.folders.size === 1
+      ? [...this.folders][0]
+      : this.reportFolders.size === 1
+        ? [...this.reportFolders][0]
+        : null;
+  }
+
+  folderFor(file: any) {
+    if (!file?.path || file.available === false) return null;
+    let path = file.path;
+    if (file.legacy) {
+      if (!this.workspacePath) return null;
+      const separator = this.workspacePath.includes('\\') ? '\\' : '/';
+      path = this.workspacePath.replace(/[\\/]+$/, '') + separator + path.replace(/[\\/]/g, separator);
+    }
+    const lastSeparator = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+    if (lastSeparator < 0) return null;
+    const root = lastSeparator === 0 || (lastSeparator === 2 && path[1] === ':');
+    return path.slice(0, lastSeparator + Number(root));
+  }
+
+  async copyFolder(folder: any) {
+    try {
+      await navigator.clipboard.writeText(folder);
+      this.onfeedback('Folder path copied.');
+    } catch {
+      this.onfeedback('Could not copy automatically. Select the folder path to copy it.');
+    }
+  }
+
+  async openWorkbook(file: any) {
+    this.opening[file.open_url] = true;
+    try {
+      await api(file.open_url, 'POST');
+    } catch (error) {
+      this.onfeedback(error.message);
+    } finally {
+      delete this.opening[file.open_url];
+    }
+  }
+
+  fileFor(node: any) {
+    const stage = this.outputStages[node.type];
+    const name =
+      node.type === 'source'
+        ? sourceFilename(node)
+        : node.type === 'excel_report'
+          ? node.settings.output_filename
+          : `${node.name}.xlsx`;
+    const hasDate =
+      name?.includes('{{') &&
+      (node.type === 'excel_report' ||
+        (node.type === 'source' && node.settings.filename_mode === 'original'));
+    const latestDatedFile = hasDate
+      ? this.outputs
+          .filter((file) => file.stage === stage && file.asset_id === node.id)
+          .reduce(
+            (latest, file) =>
+              latest === null || Number(file.published_at || 0) > Number(latest.published_at || 0)
+                ? file
+                : latest,
+            null,
+          )
+      : null;
+    return (
+      this.outputs.find((file) => file.stage === stage && file.name === name && file.asset_id === node.id) ||
+      latestDatedFile ||
+      this.outputs.find((file) => file.stage === stage && file.name === name && !file.asset_id)
+    );
+  }
+
+  readonly api = api;
+
+  readonly TYPES = TYPES;
+
+  readonly sourceFilename = sourceFilename;
+
+  parentsForRow(node: any) {
+    return this.edges
+      .filter((edge) => edge.target === node.id)
+      .map((edge) => edge.source.replace('source:', ''));
+  }
+}

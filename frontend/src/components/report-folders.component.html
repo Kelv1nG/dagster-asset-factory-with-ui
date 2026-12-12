@@ -1,0 +1,99 @@
+<dialog id="report-folders-dialog" #dialogRef (cancel)="handleReportFoldersDialogCancel($event)">
+  <form id="report-folders-form" (submit)="submit($event)">
+    <h2>Folder settings</h2>
+    <p>Choose where report configurations, SQL, and templates are saved.</p>
+    <label class="field">
+      Shared reports folder
+      <input
+        id="shared-reports-path"
+        [value]="sharedPath"
+        [disabled]="busy"
+        placeholder="\\server\TeamReports"
+        spellcheck="false"
+        (input)="changePath($event)"
+      />
+      <small>Use an existing folder accessible from this computer. Leave blank to work locally.</small>
+    </label>
+    <label class="field">
+      Open reports from by default
+      <select
+        id="default-report-location"
+        [(ngModel)]="defaultLocation"
+        [ngModelOptions]="{ standalone: true }"
+        [disabled]="busy"
+      >
+        @for (location of ['shared', 'local']; track $index) {
+          <option [value]="location" [disabled]="location === 'shared' &amp;&amp; !sharedPath.trim()">{{
+            title(location)
+          }}</option>
+        }
+      </select>
+    </label>
+    <div class="local-path"
+      ><strong>Local reports folder</strong
+      ><code>{{ settings?.local_reports_path || 'Inside your sandbox' }}</code></div
+    >
+    <h3>Generated files</h3>
+    <label class="field">
+      Output folder
+      <input
+        id="output-root"
+        [value]="outputRoot"
+        [disabled]="busy"
+        [placeholder]="settings?.default_output_root || 'Inside your sandbox: output'"
+        spellcheck="false"
+        (input)="outputRoot = $any($event.target).value"
+      />
+      <small>Leave blank to use the output folder inside this sandbox.</small>
+    </label>
+    <label class="field">
+      Folder layout
+      <input
+        id="output-template"
+        [value]="outputTemplate"
+        [disabled]="busy"
+        spellcheck="false"
+        (input)="outputTemplate = $any($event.target).value"
+      />
+      <small
+        >Use {{ '{report}' }}, {{ '{period}' }}, and {{ '{stage}' }} once each, separated by slashes.</small
+      >
+    </label>
+    <button
+      id="reset-output-layout"
+      type="button"
+      class="button secondary"
+      [disabled]="busy"
+      (click)="handleResetOutputLayoutClick()"
+      >Use default layout</button
+    >
+    <div class="local-path"
+      ><strong>Report output preview</strong
+      ><code id="output-path-preview">{{
+        previewPending ? 'Checking path…' : preview || 'Enter a valid folder layout.'
+      }}</code></div
+    >
+    @if (previewError) {
+      <div id="output-preview-error" class="notice" role="status">{{ previewError }}</div>
+    }
+    <p class="workspace-note"
+      >Shared reports add a shared folder inside the output folder. Existing files stay where they are.
+      Working databases and run history stay in this sandbox.</p
+    >
+    @if (error) {
+      <div class="notice" role="status">{{ error }}</div>
+    }
+    <div class="actions">
+      <button type="button" class="button secondary" [disabled]="busy" (click)="oncancel($event)"
+        >Cancel</button
+      >
+      <button
+        id="save-folder-settings"
+        type="submit"
+        class="button primary"
+        [disabled]="busy || previewPending || Boolean(previewError)"
+        >{{ busy ? 'Saving…' : 'Save folder settings' }}</button
+      >
+    </div>
+  </form>
+</dialog>

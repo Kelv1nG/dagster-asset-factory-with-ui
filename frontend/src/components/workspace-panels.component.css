@@ -1,0 +1,62 @@
+.panels {
+  display: grid;
+  grid-template-rows: max-content 12px var(--activity-height) 12px;
+  height: auto;
+  min-height: 0;
+}
+
+.editor-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  height: var(--editor-height);
+  min-height: 0;
+  overflow: visible;
+}
+
+.editor-row.with-settings {
+  grid-template-columns: minmax(320px, 1fr) 12px var(--settings-width);
+}
+
+.editor-pane,
+.settings-pane,
+.activity-pane {
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.editor-pane {
+  overflow: auto;
+}
+
+.editor-pane.workflow {
+  overflow: hidden;
+}
+
+.settings-pane {
+  position: sticky;
+  max-height: none;
+  top: 16px;
+  align-self: start;
+  height: var(--editor-height);
+}
+
+.panels.collapsed {
+  grid-template-rows: max-content 12px max-content;
+}
+
+.stacked .editor-row {
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.stacked .editor-row.stacked-settings {
+  height: auto;
+  grid-template-rows: var(--editor-height) max-content;
+  gap: 12px;
+}
+
+.stacked .settings-pane {
+  position: static;
+  align-self: stretch;
+  height: auto;
+}

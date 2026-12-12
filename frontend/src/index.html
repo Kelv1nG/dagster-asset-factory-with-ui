@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="theme-color" content="#111821" />
+    <title>Report Workbench</title>
+    <script>
+      try {
+        const theme = localStorage.getItem('workbench-theme');
+        if (theme === 'light' || theme === 'dark') {
+          document.documentElement.dataset.theme = theme;
+        }
+      } catch {
+        // The theme toggle works even when browser storage is disabled.
+      }
+    </script>
+    <base href="/" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+  </head>
+  <body>
+    <wb-app id="app"></wb-app>
+  </body>
+</html>

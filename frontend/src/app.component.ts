@@ -1,0 +1,306 @@
+import { AfterViewInit, Component, DoCheck, inject, OnDestroy } from '@angular/core';
+import { Title } from '@angular/platform-browser';
+import { loadTheme, setTheme, toggleTheme } from './lib/theme.js';
+import { title } from './lib/api.js';
+import { createWorkbench } from './lib/workbench.js';
+import { createBatchRuns } from './lib/batch-runs.js';
+import { SidebarComponent } from './components/sidebar.component';
+import { IconComponent } from './components/icon.component';
+import { ReportsViewComponent } from './components/reports-view.component';
+import { BatchRunViewComponent } from './components/batch-run-view.component';
+import { RunActivityComponent } from './components/run-activity.component';
+import { RunHistoryComponent } from './components/run-history.component';
+import { StatusBadgeComponent } from './components/status-badge.component';
+import { WorkspacePanelsComponent } from './components/workspace-panels.component';
+import { WorkflowCanvasComponent } from './components/workflow-canvas.component';
+import { AssetsViewComponent } from './components/assets-view.component';
+import { NodeSettingsComponent } from './components/node-settings.component';
+import { NameDialogComponent } from './components/name-dialog.component';
+import { ReportFoldersComponent } from './components/report-folders.component';
+import { ReportOutputSettingsComponent } from './components/report-output-settings.component';
+import { FocusHeadingDirective } from './editor-directives';
+
+@Component({
+  selector: 'wb-app',
+  templateUrl: './app.component.html',
+  styleUrl: './app.component.css',
+  imports: [
+    SidebarComponent,
+    IconComponent,
+    ReportsViewComponent,
+    BatchRunViewComponent,
+    RunActivityComponent,
+    RunHistoryComponent,
+    StatusBadgeComponent,
+    WorkspacePanelsComponent,
+    WorkflowCanvasComponent,
+    AssetsViewComponent,
+    NodeSettingsComponent,
+    NameDialogComponent,
+    ReportFoldersComponent,
+    ReportOutputSettingsComponent,
+    FocusHeadingDirective,
+  ],
+  host: {
+    '(window:beforeunload)': 'beforeUnload($event)',
+  },
+})
+export class AppComponent implements AfterViewInit, DoCheck, OnDestroy {
+  private readonly documentTitle = inject(Title);
+  private previousTitle = '';
+  workbench = createWorkbench();
+
+  model = this.workbench.state;
+
+  batches = createBatchRuns();
+
+  batchState = this.batches.state;
+
+  get dirtyReport() {
+    return this.model.dirty ? { id: this.model.reportId, location: this.model.reportLocation } : null;
+  }
+
+  get dirtyReview() {
+    return (
+      this.dirtyReport &&
+      this.batchState.review?.reports.some(
+        ({ report_id, location }) =>
+          report_id === this.dirtyReport.id && location === this.dirtyReport.location,
+      )
+    );
+  }
+
+  theme = loadTheme();
+
+  get selectedNode() {
+    return this.workbench.nodes.find((node) => node.id === this.model.selected);
+  }
+
+  get defaultDbtModelNames() {
+    return this.workbench.nodes
+      .filter(
+        (node) =>
+          node.type === 'dbt_table' &&
+          (!node.settings.project_dir || node.settings.project_dir === 'dbt') &&
+          typeof node.settings.dbt_model === 'string',
+      )
+      .map((node) => node.settings.dbt_model);
+  }
+
+  get latest() {
+    return this.workbench.currentRun;
+  }
+
+  reportOutputOpen = false;
+
+  private cleanup?: () => void;
+  ngAfterViewInit() {
+    queueMicrotask(() => {
+      this.cleanup = this.mount() || undefined;
+    });
+  }
+  ngOnDestroy() {
+    this.cleanup?.();
+  }
+  private mount(): void | (() => void) {
+    setTheme(this.theme);
+    this.workbench.init();
+    this.batches.poll();
+    const polling = setInterval(() => Promise.all([this.workbench.poll(), this.batches.poll()]), 2000);
+    return () => {
+      clearInterval(polling);
+      this.workbench.destroy();
+    };
+  }
+
+  ngDoCheck(): void {
+    const page =
+      this.model.view === 'catalog'
+        ? 'Reports'
+        : this.model.view === 'run-history'
+          ? 'Run history'
+          : title(this.model.reportId);
+    if (page === this.previousTitle) return;
+    this.previousTitle = page;
+    this.documentTitle.setTitle(page + ' · Report Workbench');
+  }
+
+  changeTheme() {
+    this.theme = toggleTheme(this.theme);
+    setTheme(this.theme);
+  }
+
+  duplicate() {
+    this.workbench.copyReport();
+  }
+
+  async submitBatch() {
+    if (this.dirtyReview) return;
+    const accepted = await this.batches.submit();
+    if (accepted) {
+      this.batches.closeRun();
+      this.model.view = 'run-history';
+    }
+  }
+
+  retryBatch(items: any, month: any) {
+    this.batches.beginReview(
+      items.map(({ report_id, location }) => ({ id: report_id, location })),
+      month,
+    );
+    this.model.view = 'catalog';
+  }
+
+  moveNode(id: any, position: any) {
+    this.model.layout[id] = position;
+    this.workbench.changed();
+  }
+
+  updateSql(id: any, text: any) {
+    this.model.sql[id] = text;
+    this.workbench.changed();
+  }
+
+  beforeUnload(event: any) {
+    if (this.model.dirty) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+  }
+
+  readonly title = title;
+
+  readonly Boolean = Boolean;
+
+  selectReportForView = this.workbench.selectReport.bind(this.workbench);
+
+  handleSidebarView = (view: any) => {
+    this.model.view = view;
+  };
+
+  createReportForView = this.workbench.createReport.bind(this.workbench);
+
+  forwardDuplicate = this.duplicate.bind(this);
+
+  forwardChangeTheme = this.changeTheme.bind(this);
+
+  handleSidebarFolders = () => {
+    this.workbench.notify();
+    this.model.foldersOpen = true;
+  };
+
+  handleReportsViewSelect = (reports: any) => {
+    this.batchState.selectedReports = reports;
+  };
+
+  handleReportsViewPeriod = (month: any) => {
+    this.batchState.month = month;
+  };
+
+  handleReportsViewReview = () => {
+    return this.batches.beginReview();
+  };
+
+  handleBatchRunViewSelect = (id: any) => {
+    return this.batches.select(id);
+  };
+
+  resumeForView = this.batches.resume.bind(this.batches);
+
+  forwardRetryBatch = this.retryBatch.bind(this);
+
+  openRunForView = this.batches.openRun.bind(this.batches);
+
+  closeRunForView = this.batches.closeRun.bind(this.batches);
+
+  handleRunHistorySelect = (run: any) => {
+    return this.batches.openRun(run.id);
+  };
+
+  handleReportOutputSettingsClick() {
+    this.reportOutputOpen = true;
+  }
+
+  handleButtonClick(view: any) {
+    this.model.view = view;
+  }
+
+  handleWorkflowCanvasSelect = (id: any) => {
+    this.model.selected = id;
+  };
+
+  forwardMoveNode = this.moveNode.bind(this);
+
+  changeConnectionForView = this.workbench.changeConnection.bind(this.workbench);
+
+  handleWorkflowCanvasDisconnect = (source: any, target: any) => {
+    return this.workbench.changeConnection(source, target, false);
+  };
+
+  handleWorkflowCanvasAdd = (type: any) => {
+    this.model.dialog = { action: 'add', type };
+  };
+
+  handleWorkflowCanvasArrange = () => {
+    this.model.layout = {};
+    this.workbench.changed();
+  };
+
+  toastForView = this.workbench.toast.bind(this.workbench);
+
+  selectRunForView = this.workbench.selectRun.bind(this.workbench);
+
+  updateBindingsForView = this.workbench.updateBindings.bind(this.workbench);
+
+  updateFieldForView = this.workbench.updateField.bind(this.workbench);
+
+  forwardUpdateSql = this.updateSql.bind(this);
+
+  renameForView = this.workbench.rename.bind(this.workbench);
+
+  removeForView = this.workbench.remove.bind(this.workbench);
+
+  runAssetForView = this.workbench.runAsset.bind(this.workbench);
+
+  cancelRunForView = this.workbench.cancelRun.bind(this.workbench);
+
+  handleRunActivityToggle = () => {
+    this.model.activityOpen = !this.model.activityOpen;
+  };
+
+  existingNamesValue() {
+    return this.workbench.nodes
+      .filter((node) => this.model.dialog.action !== 'rename' || node.id !== this.model.dialog.nodeId)
+      .map((node) => node.name);
+  }
+
+  submitNameForView = this.workbench.submitName.bind(this.workbench);
+
+  handleNameDialogCancel = () => {
+    this.model.dialog = null;
+  };
+
+  outputFilenameValue() {
+    return Object.values<{ type: string; output_filename?: string }>(this.model.config?.steps || {}).find(
+      (step) => step.type === 'excel_report',
+    )?.output_filename;
+  }
+
+  configureFoldersForView = this.workbench.configureFolders.bind(this.workbench);
+
+  handleReportFoldersCancel = () => {
+    this.model.foldersOpen = false;
+  };
+
+  handleReportOutputSettingsApply = (storage: any) => {
+    if (Object.keys(storage).length || this.model.config.storage_path)
+      this.model.config.output_storage = storage;
+    else delete this.model.config.output_storage;
+    this.reportOutputOpen = false;
+    this.workbench.changed();
+  };
+
+  handleReportOutputSettingsCancel = () => {
+    this.reportOutputOpen = false;
+  };
+}

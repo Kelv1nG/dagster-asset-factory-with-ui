@@ -1,0 +1,563 @@
+/* Theme tokens: components use these names instead of individual color values. */
+
+wb-sidebar,
+wb-reports-view,
+wb-batch-run-view,
+wb-run-history,
+wb-run-activity,
+wb-workspace-panels,
+wb-workflow-canvas,
+wb-assets-view,
+wb-node-settings,
+wb-name-dialog,
+wb-report-folders,
+wb-report-output-settings,
+wb-resize-handle,
+wb-report-bindings,
+wb-setting-field,
+wb-status-badge {
+  display: contents;
+}
+wb-icon {
+  display: inline-flex;
+  flex: none;
+}
+
+:root {
+  font-family: Inter, 'Segoe UI', Arial, sans-serif;
+  font-size: 16px;
+  font-synthesis: none;
+  --mono: Consolas, 'Liberation Mono', monospace;
+  --sidebar-width: 224px;
+  color-scheme: dark;
+  --background: #111821;
+  --surface: #19222e;
+  --surface-raised: #202c3a;
+  --text: #e0e8f1;
+  --muted: #9bacc0;
+  --border: #2d3b4c;
+  --accent: #6bd3b4;
+  --accent-soft: #1c3e38;
+  --primary: #167b60;
+  --canvas: #141d28;
+  --grid: #2b3c50;
+  --edge: #7b91aa;
+  --node-border: #42546b;
+  --node-shadow: 0 3px 12px #030b162b;
+  --shadow: 0 12px 40px #030a1566;
+  --success: #7dd4ac;
+  --danger: #f2a3a5;
+  --danger-soft: #462b36;
+  --warning: #e8c287;
+  --warning-soft: #453c2a;
+  --blue-text: #a2c6f2;
+  --blue-soft: #20364e;
+  --purple-text: #c2b0f2;
+  --purple-soft: #352c4e;
+  --orange-text: #efbf8b;
+  --orange-soft: #44362a;
+  --sidebar: #0d141d;
+  --sidebar-raised: #192534;
+  --sidebar-text: #e4ecf5;
+  --sidebar-muted: #a0b2c7;
+  --sidebar-border: #29394b;
+  --sidebar-active: #1a3835;
+  --log-background: #0d141e;
+  --log-text: #b9cbe0;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  --background: #f4f7fb;
+  --surface: #ffffff;
+  --surface-raised: #f1f5f9;
+  --text: #26394d;
+  --muted: #64778b;
+  --border: #dce4ee;
+  --accent: #12765a;
+  --accent-soft: #e3f4ed;
+  --primary: #13795e;
+  --canvas: #f9fbfe;
+  --grid: #d1dce9;
+  --edge: #8297af;
+  --node-border: #c7d3e1;
+  --node-shadow: 0 3px 12px #25364e0d;
+  --shadow: 0 12px 40px #182c4526;
+  --success: #29734f;
+  --danger: #a94953;
+  --danger-soft: #fbecef;
+  --warning: #8e661e;
+  --warning-soft: #fcf3df;
+  --blue-text: #3d679b;
+  --blue-soft: #e8f1fd;
+  --purple-text: #7960a9;
+  --purple-soft: #f0eafa;
+  --orange-text: #956329;
+  --orange-soft: #fcf0e2;
+}
+
+/* Shared elements and focus behavior. */
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--text);
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+  color: inherit;
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+button:focus-visible,
+a:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+
+a {
+  color: var(--accent);
+}
+
+code {
+  font-family: var(--mono);
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.local-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #68d3ae;
+  flex-shrink: 0;
+}
+
+/* Buttons used across screens. */
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 13px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.button.primary {
+  background: var(--primary);
+  color: white;
+}
+
+.button.primary:hover:not(:disabled) {
+  filter: brightness(1.12);
+}
+
+.button.secondary {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--border);
+}
+
+.button.secondary:hover:not(:disabled) {
+  background: var(--surface-raised);
+}
+
+.button.small {
+  padding: 7px 10px;
+}
+
+.icon-button {
+  display: grid;
+  place-items: center;
+  padding: 8px;
+  background: var(--surface);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}
+
+.link-button,
+.text-danger {
+  border: 0;
+  background: none;
+  padding: 3px;
+  font-size: 13px;
+}
+
+.link-button {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.text-danger {
+  color: var(--danger);
+}
+
+/* Forms. Settings stay readable without a separate component for every field. */
+
+.field {
+  display: block;
+  margin-bottom: 18px;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.field input,
+.field textarea,
+.field select {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.5;
+  outline: none;
+}
+
+.field textarea {
+  min-height: 74px;
+  resize: vertical;
+  font-family: var(--mono);
+  font-size: 13px;
+  tab-size: 2;
+}
+
+.field .sql-input {
+  min-height: 220px;
+  background: var(--canvas);
+  white-space: pre;
+}
+
+.field input:focus,
+.field textarea:focus,
+.field select:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.field [aria-invalid='true'] {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.field small {
+  display: block;
+  margin-top: 7px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.6;
+}
+
+input[type='checkbox'] {
+  accent-color: var(--primary);
+}
+
+.section-label {
+  margin: 0 0 18px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 1.2px;
+}
+
+/* Node types and statuses have the same meaning in both themes. */
+
+.type-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+
+.blue {
+  background: var(--blue-soft);
+  color: var(--blue-text);
+}
+
+.teal {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.purple {
+  background: var(--purple-soft);
+  color: var(--purple-text);
+}
+
+.orange {
+  background: var(--orange-soft);
+  color: var(--orange-text);
+}
+
+.status,
+.count-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: var(--surface-raised);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.status[data-status='success'] {
+  background: var(--accent-soft);
+  color: var(--success);
+}
+
+.status[data-status='running'],
+.status[data-status='queued'] {
+  background: var(--blue-soft);
+  color: var(--blue-text);
+}
+
+.status[data-status='failure'] {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.status[data-status='interrupted'],
+.status[data-status='skipped'] {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+/* Asset and run tables. */
+
+.section-card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.section-card-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.section-card-heading h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.section-card-heading p {
+  margin: 7px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.table-scroll {
+  overflow: auto;
+}
+
+table {
+  width: 100%;
+  min-width: 560px;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+th {
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-raised);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 550;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+}
+
+td {
+  padding: 17px 20px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 14px;
+}
+
+td strong {
+  color: var(--text);
+  font-weight: 550;
+}
+
+tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+tbody tr.selected {
+  background: var(--accent-soft);
+}
+
+.table-node {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+
+.table-node small {
+  display: block;
+  margin-top: 5px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 55px 20px;
+  color: var(--muted);
+  text-align: center;
+  font-size: 14px;
+}
+
+.empty-state strong {
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.empty-state p {
+  margin: 0;
+}
+
+.notice {
+  max-height: 160px;
+  overflow: auto;
+  margin-top: 16px;
+  padding: 13px 16px;
+  border: 1px solid var(--danger);
+  border-radius: 6px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 14px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.notice.info {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+@media (max-width: 820px) {
+  wb-sidebar,
+  wb-reports-view,
+  wb-batch-run-view,
+  wb-run-history,
+  wb-run-activity,
+  wb-workspace-panels,
+  wb-workflow-canvas,
+  wb-assets-view,
+  wb-node-settings,
+  wb-name-dialog,
+  wb-report-folders,
+  wb-report-output-settings,
+  wb-resize-handle,
+  wb-report-bindings,
+  wb-setting-field,
+  wb-status-badge {
+    display: contents;
+  }
+  wb-icon {
+    display: inline-flex;
+    flex: none;
+  }
+
+  :root {
+    --sidebar-width: 66px;
+  }
+}
+
+/* Layout rules that cross component hosts. */
+wb-workspace-panels .editor-pane .canvas-panel {
+  height: 100%;
+  min-height: 0;
+}
+
+wb-workspace-panels .settings-pane .inspector {
+  height: 100%;
+  max-height: none;
+  min-height: 0;
+}
+
+wb-workspace-panels .activity-pane .activity-panel {
+  height: 100%;
+  min-height: 0;
+  margin-top: 0;
+}
+
+wb-workspace-panels .panels.collapsed .activity-pane .activity-panel {
+  height: auto;
+}
+
+wb-workspace-panels .stacked .settings-pane .inspector {
+  height: auto;
+}
+
+wb-node-settings .excel-settings .inspector-content > .field,
+wb-node-settings .excel-settings .inspector-content > wb-setting-field > .field {
+  margin-bottom: 12px;
+}
+
+wb-node-settings .excel-source-row .field {
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+wb-node-settings .excel-settings .settings-group-content > .field,
+wb-node-settings .excel-settings .settings-group-content > wb-setting-field > .field {
+  margin-bottom: 10px;
+}
+
+wb-node-settings .excel-settings .settings-group-content > wb-setting-field:last-child .field,
+wb-node-settings .excel-settings .settings-group-content > .field:last-child {
+  margin-bottom: 0;
+}

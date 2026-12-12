@@ -125,7 +125,7 @@ have a compatibility adapter; nothing is moved automatically.
 
 | File | Responsibility |
 | --- | --- |
-| [workbench.svelte.js](../frontend/src/lib/workbench.svelte.js) | Browser draft, run/rerun/cancel actions and polling. |
+| [workbench.js](../frontend/src/lib/workbench.js) | Browser draft, run/rerun/cancel actions and polling. |
 | [api/runs.py](../src/report_workbench/api/runs.py) | Typed REST routes for runs and cancellation. |
 | [workspace.py](../src/report_workbench/workspace.py) | Report editing, file access and the execution facade. |
 | [dagster_backend/execution.py](../src/report_workbench/dagster_backend/execution.py) | Submission journal, cancellation and reconciliation. |

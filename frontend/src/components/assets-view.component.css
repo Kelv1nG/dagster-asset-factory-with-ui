@@ -1,0 +1,42 @@
+.assets-heading {
+  align-items: flex-start;
+}
+.assets-heading > div {
+  min-width: 0;
+}
+.folder-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-top: 8px;
+  font-size: 13px;
+}
+.folder-line code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.file-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+.open-file {
+  padding: 0;
+  font-size: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.file-folder {
+  max-width: 440px;
+  margin-top: 5px;
+}
+.output-path {
+  display: block;
+  margin-top: 5px;
+  max-width: 440px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}

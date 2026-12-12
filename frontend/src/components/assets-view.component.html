@@ -1,0 +1,96 @@
+<section class="section-card" id="assets-view" aria-label="Report assets">
+  <header class="section-card-heading assets-heading">
+    <div>
+      <h2>Report assets</h2>
+      <p>Outputs for {{ month }} · Status reflects the latest run for this month.</p>
+      @if (featuredFolder) {
+        <div class="folder-line">
+          <span>{{ folders.size > 1 ? 'Report output folder' : 'Output folder' }}</span>
+          <code>{{ featuredFolder }}</code>
+          <button class="button small secondary" type="button" (click)="copyFolder(featuredFolder)"
+            >Copy path</button
+          >
+        </div>
+      } @else {
+        @if (folders.size > 1) {
+          <p>Outputs are in multiple folders. Copy a folder path from the file list.</p>
+        } @else {
+          <p>No published output folders available for this period.</p>
+        }
+      }
+    </div>
+    <span class="count-tag">{{ nodes.length }} assets</span>
+  </header>
+  <div class="table-scroll">
+    <table>
+      <thead
+        ><tr><th>Asset</th><th>Depends on</th><th>Latest run</th><th>Published file</th></tr></thead
+      >
+      <tbody>
+        @for (item1 of assets; track item1.node.id) {
+          @let node = item1.node;
+          @let file = item1.file;
+          @let folder = item1.folder;
+          @let type = TYPES[node.type];
+          @let parents = parentsForRow(node);
+          <tr>
+            <td>
+              <div class="table-node">
+                <span class="type-icon {{ type.color }}"
+                  ><wb-icon [name]="type.symbol" [size]="16"></wb-icon
+                ></span>
+                <div
+                  ><strong>{{ node.name }}</strong
+                  ><small>{{ type.label }}</small></div
+                >
+              </div>
+            </td>
+            <td>{{ parents.join(', ') || '—' }}</td>
+            <td><wb-status-badge [status]="statuses[node.id]"></wb-status-badge></td>
+            <td>
+              @if (file) {
+                <div class="file-actions">
+                  @if (file.open_url) {
+                    <button
+                      class="link-button open-file"
+                      type="button"
+                      [title]="file.open_path || file.path"
+                      [disabled]="opening[file.open_url]"
+                      (click)="openWorkbook(file)"
+                      >{{ file.name }}</button
+                    >
+                    @if (file.available !== false) {
+                      <a [href]="file.url" download [attr.aria-label]="'Download ' + file.name">Download</a>
+                    }
+                  } @else {
+                    @if (file.available !== false) {
+                      <a [href]="file.url" download [title]="file.path">{{ file.name }}</a>
+                    } @else {
+                      <span class="muted">File unavailable</span>
+                    }
+                  }
+                </div>
+                @if (folders.size > 1 && folder) {
+                  <div class="folder-line file-folder">
+                    <code>{{ folder }}</code>
+                    <button
+                      class="link-button"
+                      type="button"
+                      [attr.aria-label]="'Copy folder path for ' + node.name"
+                      (click)="copyFolder(folder)"
+                      >Copy folder path</button
+                    >
+                  </div>
+                } @else {
+                  <small class="output-path">{{ file.path }}</small>
+                }
+              } @else {
+                <span class="muted">No file yet</span>
+              }
+            </td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  </div>
+</section>

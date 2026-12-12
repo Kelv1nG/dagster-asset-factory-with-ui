@@ -1,0 +1,79 @@
+<aside class="sidebar">
+  <div class="workspace-badge">
+    <wb-icon name="folder"></wb-icon>
+    <div>
+      <strong>{{ workspace?.name || 'Your sandbox' }}</strong>
+      <span>Personal workspace</span>
+    </div>
+    <span class="local-dot" title="Local workspace"></span>
+  </div>
+
+  <p class="nav-label">WORKSPACE</p>
+  <button
+    class="nav-button"
+    [class.active]="view === 'catalog'"
+    [attr.aria-current]="view === 'catalog' ? 'page' : undefined"
+    (click)="onview('catalog')"
+    title="Reports"
+    aria-label="Reports"
+  >
+    <wb-icon name="workflow"></wb-icon><span>Reports</span><small>{{ workspace?.reports.length || 0 }}</small>
+  </button>
+  <button
+    class="nav-button"
+    [class.active]="view === 'run-history'"
+    [attr.aria-current]="view === 'run-history' ? 'page' : undefined"
+    (click)="onview('run-history')"
+    title="Run history"
+    aria-label="Run history"
+  >
+    <wb-icon name="history"></wb-icon><span>Run history</span>
+  </button>
+
+  <p class="nav-label">YOUR REPORTS</p>
+  <div class="report-list">
+    @for (report of workspace?.reports || []; track `${report.location || 'local'}/${report.id}`) {
+      <button
+        class="report-item"
+        [class.active]="reportView &amp;&amp; report.id === reportId &amp;&amp; (report.location || 'local') === reportLocation"
+        [disabled]="working"
+        [attr.data-report]="report.id"
+        [attr.data-location]="report.location || 'local'"
+        (click)="onreport(report.id, report.location || 'local')"
+      >
+        <wb-icon name="workflow" [size]="16"></wb-icon
+        ><span
+          >{{ title(report.id) }}<small>{{ title(report.location || 'local') }}</small></span
+        >
+      </button>
+    }
+    <button id="create-report" class="sidebar-add" [disabled]="createBusy" (click)="oncreate($event)">
+      <wb-icon name="plus" [size]="16"></wb-icon>Create report
+    </button>
+    <button class="sidebar-add" [disabled]="busy" (click)="onduplicate($event)">
+      <wb-icon name="copy" [size]="16"></wb-icon>Save a report copy
+    </button>
+  </div>
+
+  <div class="sidebar-footer">
+    <button
+      class="theme-toggle"
+      id="report-folders"
+      [disabled]="busy"
+      (click)="onfolders($event)"
+      title="Report folders"
+    >
+      <wb-icon name="folder"></wb-icon><span>Report folders</span>
+    </button>
+    <button
+      class="theme-toggle"
+      id="theme-toggle"
+      (click)="ontheme($event)"
+      [attr.aria-label]="`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`"
+    >
+      <wb-icon [name]="theme === 'dark' ? 'sun' : 'moon'"></wb-icon>
+      <span>{{ theme === 'dark' ? 'Light appearance' : 'Dark appearance' }}</span>
+    </button>
+    <code [title]="workspace?.path">{{ workspace?.path || 'Opening workspace…' }}</code>
+  </div>
+</aside>

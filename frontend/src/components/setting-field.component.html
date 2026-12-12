@@ -1,0 +1,61 @@
+<label [class]="field.key === 'columns' ? 'field column-headers-field' : 'field'">
+  <span>{{ field.label }}</span>
+  @if (field.kind === 'source') {
+    <select
+      [attr.data-field]="field.key"
+      [disabled]="disabled"
+      [ngModelOptions]="{ standalone: true }"
+      [ngModel]="value"
+      (change)="onchange(field.key, $any($event).currentTarget.value)"
+    >
+      <option value="">Choose a workbook</option>
+      @for (name of Object.keys(sources || {}); track $index) {
+        <option [value]="name">{{ name }}</option>
+      }
+    </select>
+  } @else {
+    @if (field.kind === 'json') {
+      <textarea
+        [attr.data-field]="field.key"
+        [disabled]="disabled"
+        [value]="value"
+        [attr.rows]="field.key.includes('bindings') ? 4 : 3"
+        [fitColumns]="value"
+        spellcheck="false"
+        [attr.aria-invalid]="invalid"
+        (change)="onchange(field.key, $any($event).currentTarget.value)"
+      ></textarea>
+    } @else {
+      <input
+        [attr.data-field]="field.key"
+        [disabled]="disabled"
+        [value]="value"
+        [required]="field.required"
+        spellcheck="false"
+        (input)="onchange(field.key, $any($event).currentTarget.value)"
+      />
+    }
+  }
+  @if (field.key === 'path' || field.key === 'source_path') {
+    <small
+      >A local file or network path accessible from your computer. Dates use the same rules as column headers:
+      {{ '{{ reporting_period.calendar_end:MMDD }}' }}, {{ '{{ reporting_period.business_end:MMDDYYYY }}' }},
+      or {{ '{{ (reporting_period - 1M).calendar_end:MMDDYYYY }}' }}.</small
+    >
+  } @else {
+    @if (field.key === 'columns') {
+      <small
+        >Use the column names from Excel. Dates can use {{ '{{ reporting_period.business_end:MMDDYYYY }}' }}
+        or {{ '{{ (reporting_period - 1M).calendar_end:MMDDYYYY }}' }}.</small
+      >
+    } @else {
+      @if (field.key === 'column_types') {
+        <small>Optional. Leave {{ '{}' }} to infer column types.</small>
+      } @else {
+        @if (field.key === 'stop_at') {
+          <small>The marker row is included in the imported table.</small>
+        }
+      }
+    }
+  }
+</label>
