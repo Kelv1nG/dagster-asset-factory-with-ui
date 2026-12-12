@@ -3,7 +3,7 @@
 import json
 import re
 import time
-from datetime import date, datetime
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 from uuid import uuid4
@@ -20,6 +20,7 @@ from report_workbench.period_headers import (
     resolve_raw_period_path,
     resolve_report_filename,
 )
+from report_workbench.periods import ReportPeriod
 from report_workbench.report_library import atomic_text
 
 
@@ -327,7 +328,7 @@ class ArtifactStore:
                     from report_workbench.report_sources import ReportSource
 
                     try:
-                        period = date.fromisoformat(entry["month"] + "-01")
+                        period = ReportPeriod.parse(entry["month"])
                         filename = ReportSource(
                             **{
                                 **source_config,
@@ -351,7 +352,7 @@ class ArtifactStore:
                     outputs.append(("processed", asset + ".xlsx"))
                 elif step["type"] == "excel_report":
                     try:
-                        period = date.fromisoformat(entry["month"] + "-01")
+                        period = ReportPeriod.parse(entry["month"])
                         filename = resolve_report_filename(
                             step["output_filename"], period
                         )

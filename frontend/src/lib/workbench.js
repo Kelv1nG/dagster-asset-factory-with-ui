@@ -1,6 +1,7 @@
 import { addonDefaults, addonFor, parseAddonField, validateAddonSettings } from './addons.mjs';
 import { api, outputsUrl, reportUrl } from './api.js';
 import { connect, disconnect, nodesFor, edgesFor, removeNode, renameNode } from './graph.mjs';
+import { periodFor } from './periods.mjs';
 import { FIELD_LABELS, bindingEntries, bindingNameError, bindingsFromYaml, bindingTypes, excelSelectionMode, parseSetting, stopBodyMode } from './settings.js';
 
 export function createWorkbench() {
@@ -111,6 +112,7 @@ export function createWorkbench() {
     model.workspace = workspace;
     bindingDrafts.clear();
     model.config = report.configuration;
+    model.month = periodFor(report.configuration.period_type || 'monthly', model.month);
     model.sql = report.sql;
     model.layout = report.layout;
     model.selected = report.configuration.steps.raw ? 'raw' : Object.keys(report.configuration.steps)[0];
@@ -527,7 +529,7 @@ export function createWorkbench() {
         if (model.selectedRun === run.id) model.historyOutputs = files;
       } catch (error) { notify(error.message); }
     },
-    submitName(name, location = 'local') {
+    submitName(name, location = 'local', periodType = 'monthly') {
       const { action, type, nodeId } = model.dialog;
       if (action === 'create' && model.dirty
         && !confirm('Discard your unsaved changes and create a new report?')) return;
@@ -567,7 +569,7 @@ export function createWorkbench() {
       }
       return perform(async () => {
         if (action === 'create') {
-          await api('/api/reports/create', 'POST', { report_id: name, location });
+          await api('/api/reports/create', 'POST', { report_id: name, location, period_type: periodType });
         } else {
           await api('/api/reports', 'POST', {
             report_id: name, copy_from: model.reportId,

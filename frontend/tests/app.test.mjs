@@ -91,6 +91,7 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
   }
   if (options.emptyReports) reports.clear();
   let report = reports.get('local/monthly_sales');
+  if (options.periodType) report.configuration.period_type = options.periodType;
   if (options.directSourcePath) {
     report.configuration.steps.raw.source_path = options.directSourcePath;
     delete report.configuration.steps.raw.source;
@@ -142,7 +143,7 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
     if (url === '/api/workspace') {
       const entries = [...reports.entries()]
         .filter(([key]) => settings.shared_reports_path || key.startsWith('local/'))
-        .map(([key, value]) => ({ id: value.configuration.report_id, location: key.split('/')[0], steps: Object.keys(value.configuration.steps).length }));
+        .map(([key, value]) => ({ id: value.configuration.report_id, location: key.split('/')[0], steps: Object.keys(value.configuration.steps).length, period_type: value.configuration.period_type }));
       entries.sort((a, b) => Number(b.location === settings.default_location) - Number(a.location === settings.default_location));
       result = { name: 'analyst-sandbox', path: '/sandbox', reports: entries, report_settings: settings, warnings: [], build_id: buildId, addons, addons_digest: addonsDigest };
     } else if (url === '/api/output-preview') {
@@ -185,6 +186,7 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
       reports.set(`${location}/${created.report_id}`, {
         configuration: {
           report_id: created.report_id, storage_path: null,
+          period_type: created.period_type,
           sources: { workbook: { path: 'source.xlsx' } },
           steps: {
             raw: { type: 'excel_table', source: 'workbook', sheet: 'Sheet1', columns: ['Column1'], target_table: 'inputs.data' },
@@ -292,6 +294,46 @@ test('Reports search preserves selections across filters and opens the correct r
   } finally { app.close(); }
 });
 
+test('a daily report submits the selected date as its period', async () => {
+  const app = await openApp(undefined, undefined, undefined, { periodType: 'daily' });
+  try {
+    assert.equal(app.byId('month').type, 'date');
+    await editInput(app, '#month', '2026-10-03', 'change');
+    await app.click('#run');
+    await waitFor(() => app.calls.some(({ url, options }) => url === '/api/runs' && options.method === 'POST'));
+    const { options } = app.calls.find(({ url, options }) => url === '/api/runs' && options.method === 'POST');
+    assert.equal(JSON.parse(options.body).month, '2026-10-03');
+  } finally { app.close(); }
+});
+
+test('Create report persists a quarterly choice and opens the quarter picker', async () => {
+  const app = await openApp();
+  try {
+    await app.click('#create-report');
+    await editInput(app, '#new-name', 'quarterly_summary', 'input');
+    await editInput(app, '#create-report-period-type', 'quarterly', 'change');
+    await app.click('#name-form button[type="submit"]');
+    await waitFor(() => app.reports.has('local/quarterly_summary'));
+    assert.equal(app.reports.get('local/quarterly_summary').configuration.period_type, 'quarterly');
+    await waitFor(() => app.byId('month')?.tagName === 'SELECT');
+    assert.equal(app.byId('month').value, '2026-Q4');
+  } finally { app.close(); }
+});
+
+test('batch review uses the selected period type and rejects mixed periods', async () => {
+  const app = await openApp(undefined, undefined, undefined, { periodType: 'annual', extraReports: ['other'] });
+  try {
+    await app.click('.nav-button[title="Reports"]');
+    await app.click('[data-report-select="monthly_sales"][data-location="local"]');
+    assert.equal(app.byId('batch-period').tagName, 'SELECT');
+    assert.equal(app.byId('batch-period').value, '2026');
+    assert.equal(app.byId('review-batch').disabled, false);
+    await app.click('[data-report-select="other"][data-location="local"]');
+    assert.equal(app.byId('review-batch').disabled, true);
+    assert.match(app.byId('batch-mixed-periods').textContent, /same reporting period type/);
+  } finally { app.close(); }
+});
+
 async function editInput(app, selector, value, event = 'input') {
   const input = app.document.querySelector(selector);
   input.value = value;
@@ -371,7 +413,7 @@ test('Create report opens an independent starter without copying the selected dr
     app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
     await waitFor(() => app.document.querySelectorAll('.node').length === 3);
     const request = app.calls.find(({ url }) => url === '/api/reports/create');
-    assert.deepEqual(JSON.parse(request.options.body), { report_id: 'new_report', location: 'local' });
+  assert.deepEqual(JSON.parse(request.options.body), { report_id: 'new_report', location: 'local', period_type: 'monthly' });
     assert.equal(app.calls.filter(({ url, options }) => options.method === 'PUT' || url === '/api/reports').length, 0);
     assert.equal(app.byId('draft-state').textContent, 'All changes saved');
     assert.ok(app.document.querySelector('[data-report="new_report"].active'));
@@ -511,7 +553,7 @@ test('Create report uses the shared default and checks names in the chosen desti
     name.dispatchEvent(new app.window.Event('input', { bubbles: true }));
     app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
     await waitFor(() => app.document.querySelector('[data-report="team_report"]'));
-    assert.deepEqual(JSON.parse(app.calls.find(({ url }) => url === '/api/reports/create').options.body), { report_id: 'team_report', location: 'shared' });
+    assert.deepEqual(JSON.parse(app.calls.find(({ url }) => url === '/api/reports/create').options.body), { report_id: 'team_report', location: 'shared', period_type: 'monthly' });
     assert.match(app.byId('report-location').textContent, /Shared/);
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }

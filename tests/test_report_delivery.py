@@ -347,6 +347,14 @@ class ReportDeliveryTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "absolute"):
             resolve_delivery_path("relative", "2026-12", "sales.xlsx")
 
+    def test_quarterly_output_directory_is_managed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            policy = OutputPolicy(Path(directory))
+            path = policy.file_path("sales", "2027-Q1", "reports", "sales.xlsx")
+            self.assertTrue(
+                report_delivery._is_managed_stage(path, policy, "sales", "local")
+            )
+
     @unittest.skipUnless(os.name == "nt", "UNC paths use Windows path semantics")
     def test_windows_unc_destination_expands_only_a_final_period_folder(self):
         self.assertEqual(

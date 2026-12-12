@@ -7,7 +7,6 @@ import re
 import stat
 import tempfile
 from collections import deque
-from datetime import date
 from pathlib import Path
 from uuid import uuid4
 
@@ -27,6 +26,7 @@ from report_workbench.period_headers import (
     resolve_raw_period_path,
     resolve_report_filename,
 )
+from report_workbench.periods import ReportPeriod
 from report_workbench.report_library import (
     ReportLibrary,
     atomic_text,
@@ -37,9 +37,7 @@ from report_workbench.windows_dfs import cached_dfs_targets
 
 
 def resolve_delivery_path(folder: str, period: str, filename: str) -> Path:
-    if not re.fullmatch(r"\d{4}-\d{2}", period):
-        raise ValueError("Delivery period must use YYYY-MM")
-    reporting_period = date.fromisoformat(period + "-01")
+    reporting_period = ReportPeriod.parse(period)
     filename = resolve_report_filename(filename, reporting_period)
     path = Path(folder.strip())
     if not path.is_absolute() or path.drive.startswith(("\\\\?\\", "\\\\.\\")):
@@ -250,7 +248,9 @@ def _is_managed_stage(
         return False
     for token, segment in zip(layout, relative.parts):
         if token == "{period}":
-            if not re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", segment):
+            try:
+                ReportPeriod.parse(segment.upper())
+            except ValueError:
                 return False
         elif token == "{stage}":
             if segment not in STAGES:
@@ -397,10 +397,13 @@ class DeliveryStore:
                 raise ValueError(
                     "Choose a destination outside the managed output folders"
                 )
-        reporting_period = date.fromisoformat(period + "-01")
+        delivery_period = ReportPeriod.parse(period)
         for location, root in roots:
             for definition in root.glob("*/defs.yaml"):
                 config = read_configuration(definition.parent)
+                reporting_period = ReportPeriod.containing(
+                    delivery_period.start, config.get("period_type", "monthly")
+                )
                 policy = effective_output_policy(
                     self.sandbox,
                     library.settings,

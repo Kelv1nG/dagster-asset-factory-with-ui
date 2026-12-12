@@ -1,4 +1,4 @@
-"""Partial runs retain monthly asset state and reject known interrupted inputs."""
+"""Partial runs retain period-specific asset state and reject interrupted inputs."""
 
 import tempfile
 import unittest
@@ -37,9 +37,9 @@ class RunProjectionTest(unittest.TestCase):
         self.projection = RunProjection(self.root)
         self.config = {
             "steps": {
-                "raw": {},
-                "summary": {"depends_on": ["raw"]},
-                "report": {"depends_on": ["summary"]},
+                "raw": {"type": "excel_table"},
+                "summary": {"type": "dbt_table", "depends_on": ["raw"]},
+                "report": {"type": "excel_report", "depends_on": ["summary"]},
             }
         }
 
@@ -87,6 +87,19 @@ class RunProjectionTest(unittest.TestCase):
         reopened.assert_reusable("sales", "local", "2026-10", self.config, "raw")
         reopened.record(self.entry("raw", "SUCCESS"), [self.event("raw", "SUCCESS", 4)])
         reopened.assert_reusable("sales", "local", "2026-10", self.config, "report")
+
+    def test_failed_daily_asset_does_not_invalidate_the_following_day(self):
+        failed = {**self.entry("raw", "FAILURE"), "month": "2026-10-02"}
+        self.projection.record(
+            failed, [self.event("raw", "START", 1), self.event("raw", "FAILURE", 2)]
+        )
+        with self.assertRaises(UpstreamRebuildRequired):
+            self.projection.assert_reusable(
+                "sales", "local", "2026-10-02", self.config, "report"
+            )
+        self.projection.assert_reusable(
+            "sales", "local", "2026-10-03", self.config, "report"
+        )
 
     def test_canceled_started_asset_is_marked_canceled_but_unstarted_nodes_are_untouched(
         self,

@@ -2,6 +2,7 @@
 type: my_project.components.report.ReportComponent
 attributes:
   report_id: single_row_report
+  period_type: monthly
   storage_path: null
   sources:
     region_metrics:

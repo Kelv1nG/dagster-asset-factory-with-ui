@@ -11,7 +11,7 @@ from report_workbench.dagster_backend.execution import (
     TERMINAL,
     ExecutionService,
     RunSlotBusy,
-    validate_run_month,
+    validate_run_period,
 )
 from report_workbench.report_library import atomic_text
 
@@ -88,7 +88,6 @@ class BatchRuns:
                 return existing
             if len(identities) != len(set(identities)):
                 raise ValueError("Remove duplicate reports before starting the batch.")
-            validate_run_month(month)
             if self._unfinished():
                 raise BatchConflict(
                     "Finish the current report batch before starting another."
@@ -97,6 +96,9 @@ class BatchRuns:
             for report_id, location in identities:
                 try:
                     saved = self.execution.library.read(report_id, location)
+                    validate_run_period(
+                        month, saved["configuration"].get("period_type", "monthly")
+                    )
                 except (ValueError, OSError) as error:
                     raise ValueError(f"{report_id} ({location}): {error}") from error
                 items.append(

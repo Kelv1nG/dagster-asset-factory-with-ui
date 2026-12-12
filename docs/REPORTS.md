@@ -10,6 +10,7 @@ and older releases. New application code imports `report_workbench`.
 type: my_project.components.report.ReportComponent
 attributes:
   report_id: monthly_sales
+  period_type: monthly
   storage_path: null
   sources:
     sales_pack:
@@ -65,13 +66,32 @@ attributes:
         monthly_target: DECIMAL(18,2)
 ```
 
+## Reporting periods
+
+Set `period_type` on the report. Every step in the report uses the same calendar
+period. Choose a period when launching a run.
+
+| `period_type` | Period key | Example window |
+| --- | --- | --- |
+| `daily` | `2027-01-02` | Jan 2 through the start of Jan 3 |
+| `monthly` | `2027-01` | Jan 1 through the start of Feb 1 |
+| `quarterly` | `2027-Q1` | Jan 1 through the start of Apr 1 |
+| `annual` | `2027` | Jan 1 through the start of the following year |
+
+SQL receives an inclusive `partition_start` and an exclusive `partition_end`.
+`calendar_end` uses the last day of the selected period. `business_end` uses the
+last business day on or before that date. Nonzero month offsets are relative
+to the period's closing month.
+Each period gets a separate DuckDB database and output folder. Reruns within
+the same period can use the tables already materialized for that period.
+
 ## Identity and execution context
 
 `report_id` is an identifier for asset keys, asset grouping, and workspace paths.
 Step keys (`raw`, `summary`, and `report` here) provide the asset names. The
 resulting asset keys remain `monthly_sales/raw`, `monthly_sales/summary`, and
-`monthly_sales/report`. All steps use the shared monthly partition definition and
-the same `workspaces/<report_id>/<month>/data.duckdb` database. Named sources add fetch
+`monthly_sales/report`. All steps use the report's partition definition and
+the same `workspaces/<report_id>/<period>/data.duckdb` database. Named sources add fetch
 assets such as `monthly_sales/sources/sales_pack` in the same group and partitions.
 
 Report and step identifiers must match `[A-Za-z_][A-Za-z0-9_]*`. A report must have
@@ -95,7 +115,7 @@ reporting-period date expressions as Excel column headers. For example,
 `\\server\share\{{ reporting_period.calendar_end:MMDD }}\sales.xlsx` selects a
 month-specific folder, and `sales_{{ reporting_period.business_end:MMDDYYYY }}.xlsx`
 selects a month-specific filename. Both named `sources.<name>.path` and direct
-`source_path` resolve using the selected run month. The grammar is documented in
+`source_path` resolve using the selected reporting period. The grammar is documented in
 [Excel ingestion](INGESTION.md); bare `{{ reporting_period:MMDD }}` is invalid.
 
 `sources` maps a source name to its original workbook `path`. An `excel_table` step
@@ -119,7 +139,7 @@ workbook copies; inputs holds extracted inspection workbooks; processed holds db
 inspection exports; reports holds finished workbooks. Database/dbt runtime files
 remain in the local workspace. Path validation keeps published files inside the
 configured report folder.
-Generated stage/month directories cannot be redirected through symbolic links.
+Generated stage and period directories cannot be redirected through symbolic links.
 Before publishing, each report asset checks that generated workbook destinations
 are distinct and do not overlap original sources or authored templates. Source
 and step names must also be unique ignoring case so configurations remain safe to

@@ -4,6 +4,8 @@ from typing import Any, Literal
 
 from pydantic import UUID4, BaseModel, Field
 
+from report_workbench.periods import PERIOD_PATTERN, PeriodType
+
 Location = Literal["local", "shared"]
 
 
@@ -16,7 +18,9 @@ class FolderSettings(BaseModel):
 
 class OutputPreview(FolderSettings):
     report_id: str = "monthly_sales"
-    month: str = Field(pattern=r"^\d{4}-\d{2}$", default="2026-12")
+    month: str = Field(
+        pattern=PERIOD_PATTERN, default="2026-12", description="Report period key"
+    )
     location: Location = "local"
     output_filename: str = "report.xlsx"
     report_storage: dict[str, str | None] | None = None
@@ -33,6 +37,7 @@ class ReportDraft(BaseModel):
 class CreateReportRequest(BaseModel):
     report_id: str = Field(min_length=1, description="ID for the new starter report")
     location: Location = "local"
+    period_type: PeriodType = "monthly"
 
 
 class CopyReportRequest(BaseModel):
@@ -45,7 +50,9 @@ class CopyReportRequest(BaseModel):
 
 class RunRequest(BaseModel):
     report_id: str = Field(min_length=1, examples=["monthly_sales"])
-    month: str = Field(pattern=r"^\d{4}-\d{2}$", examples=["2026-10"])
+    month: str = Field(
+        pattern=PERIOD_PATTERN, examples=["2026-10"], description="Report period key"
+    )
     location: Location = "local"
     revision: str | None = Field(default=None, description="Report revision to run")
     asset_id: str | None = Field(
@@ -62,5 +69,5 @@ class BatchReport(BaseModel):
 
 class BatchRunRequest(BaseModel):
     request_id: UUID4
-    month: str = Field(pattern=r"^\d{4}-\d{2}$")
+    month: str = Field(pattern=PERIOD_PATTERN, description="Shared report period key")
     reports: list[BatchReport] = Field(min_length=1)

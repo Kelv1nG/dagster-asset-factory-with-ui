@@ -102,6 +102,7 @@ class ReportSourceTest(unittest.TestCase):
     def test_resolved_original_cannot_overlap_another_generated_workbook(self):
         from datetime import UTC, datetime
 
+        from report_workbench.addons import load_registry
         from report_workbench.components.excel_table import ExcelTableStep
         from report_workbench.components.report import ReportComponent
         from report_workbench.report_sources import ReportSource
@@ -145,7 +146,7 @@ class ReportSourceTest(unittest.TestCase):
             with self.assertRaisesRegex(
                 ValueError, "Original workbook conflicts with a generated path"
             ):
-                component._validate_paths(target, root)
+                component._validate_paths(target, root, load_registry())
 
     def test_source_filename_settings_reject_invalid_output_names(self):
         from report_workbench.report_sources import ReportSource

@@ -1,5 +1,6 @@
 import { AfterViewInit, Component, ElementRef, Input, OnDestroy, ViewChild } from '@angular/core';
 import { stepAppearance } from '../lib/addons.mjs';
+import { PERIOD_TYPES } from '../lib/periods.mjs';
 import { IconComponent } from './icon.component';
 import { FormsModule } from '@angular/forms';
 
@@ -41,6 +42,8 @@ export class NameDialogComponent implements AfterViewInit, OnDestroy {
   }
 
   destination = 'local';
+  periodType = 'monthly';
+  readonly periodTypes = PERIOD_TYPES;
 
   get duplicate() {
     return this.request.action === 'copy';
@@ -95,7 +98,7 @@ export class NameDialogComponent implements AfterViewInit, OnDestroy {
       this.nameInput.reportValidity();
       return;
     }
-    this.onsubmit(this.name.trim(), this.destination);
+    this.onsubmit(this.name.trim(), this.destination, this.periodType);
   }
 
   label(type: string): string { return stepAppearance(type, this.addons).label; }

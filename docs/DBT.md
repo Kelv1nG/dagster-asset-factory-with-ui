@@ -79,13 +79,13 @@ destination, other declared report outputs, and other SQL models before
 materialization. It then
 waits for dbt to finish, verifies the resulting manifest, and exports the rows
 to the report storage folder's
-`processed/<month>/<asset_name>.xlsx`. dbt owns model
+`processed/<period>/<asset_name>.xlsx`. dbt owns model
 replacement. Python handles ingestion, inspection exports, and report rendering.
 Excel extraction also checks an existing destination against the report's dbt
 models before replacing that table.
 
 Manifests, run results, and logs go to a unique
-`workspaces/<report>/<month>/dbt/<invocation>/` directory. They are runtime artifacts,
+`workspaces/<report>/<period>/dbt/<invocation>/` directory. They are runtime artifacts,
 not author-maintained configuration. No manifest generation is needed to load the
 report's Dagster asset graph.
 

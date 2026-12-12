@@ -11,6 +11,7 @@ from pathlib import Path
 import dagster as dg
 
 from report_workbench.addons import allow_unavailable_addons, load_registry
+from report_workbench.periods import ReportPeriod
 
 
 def load_report(folder: Path, *, allow_unavailable: bool = False) -> dg.Definitions:
@@ -65,7 +66,7 @@ def main() -> None:
         with dg.DagsterInstance.from_config(str(root / "state")) as instance:
             result = dg.materialize(
                 assets,
-                partition_key=request["month"] + "-01",
+                partition_key=ReportPeriod.parse(request["month"]).start.isoformat(),
                 instance=instance,
                 tags={"analyst_launch": request["id"]},
                 raise_on_error=False,

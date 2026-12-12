@@ -8,6 +8,7 @@ import shutil
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from copy import deepcopy
+from datetime import date
 from pathlib import Path
 from uuid import uuid4
 
@@ -15,6 +16,7 @@ import yaml
 
 from report_workbench.addons import AddOnRegistry, load_registry
 from report_workbench.output_layout import DEFAULT_TEMPLATE
+from report_workbench.periods import PeriodType, ReportPeriod
 from report_workbench.report_workspace import identifier, table_identifier
 
 IGNORED = {"target", "logs", "__pycache__", ".git"}
@@ -780,6 +782,7 @@ class ReportLibrary:
                             "id": path.parent.name,
                             "location": location,
                             "steps": len(configuration["steps"]),
+                            "period_type": configuration.get("period_type", "monthly"),
                         }
                     )
             except (OSError, ValueError, KeyError, yaml.YAMLError) as error:
@@ -824,13 +827,19 @@ class ReportLibrary:
         return result
 
     def create(
-        self, report_id: str, location: str, validate: Callable[[dict], None]
+        self,
+        report_id: str,
+        location: str,
+        validate: Callable[[dict], None],
+        *,
+        period_type: PeriodType = "monthly",
     ) -> dict:
         """Publish a configurable starter without inheriting an existing bundle."""
         identifier(report_id)
         destination = self.root(location) / report_id
         configuration = {
             "report_id": report_id,
+            "period_type": period_type,
             "storage_path": None,
             "sources": {
                 "workbook": {"path": "source.xlsx", "filename_mode": "original"}
@@ -902,7 +911,10 @@ class ReportLibrary:
             validate(configuration)
             from report_workbench.report_delivery import delivery_destinations
 
-            delivery_destinations(configuration, "2026-12", None)
+            sample_period = ReportPeriod.containing(
+                date(2026, 12, 1), configuration.get("period_type", "monthly")
+            ).key
+            delivery_destinations(configuration, sample_period, None)
             if (
                 configuration.get("output_storage") is not None
                 or saved.get("output_storage") is not None
@@ -912,6 +924,7 @@ class ReportLibrary:
                 validate_policy(
                     self,
                     self.settings,
+                    (sample_period,),
                     focus=(report_id, location),
                     draft=configuration,
                 )

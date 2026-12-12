@@ -2,6 +2,7 @@
 type: my_project.components.report.ReportComponent
 attributes:
   report_id: monthly_sales
+  period_type: monthly
   # Local default: resources/<report_id>. Set a complete report folder to override.
   storage_path: null
   sources:

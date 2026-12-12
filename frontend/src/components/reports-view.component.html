@@ -57,30 +57,28 @@
         }
       </div>
       <div class="batch-controls">
-        <label class="field" for="batch-period">
-          Report period
-          <input
-            id="batch-period"
-            type="month"
-            min="2026-10"
-            [value]="month"
-            [disabled]="working"
-            (change)="changePeriod($event)"
-          />
-        </label>
+        <wb-period-picker controlId="batch-period" [stacked]="true" [periodType]="periodType"
+                          [value]="month" [disabled]="working || mixedPeriodTypes"
+                          [selected]="onperiod"></wb-period-picker>
         <button
           id="review-batch"
           class="button primary"
           type="button"
-          [disabled]="!selected.length || !month || working || dirtySelected || busyBatch"
+          [disabled]="!selected.length || !month || working || dirtySelected || busyBatch || mixedPeriodTypes"
           [attr.aria-describedby]="
-            dirtySelected ? 'batch-dirty-report' : busyBatch ? 'batch-already-active' : undefined
+            mixedPeriodTypes ? 'batch-mixed-periods' : dirtySelected ? 'batch-dirty-report' : busyBatch ? 'batch-already-active' : undefined
           "
           (click)="onreview($event)"
           >Review {{ selected.length }} {{ selected.length === 1 ? 'report' : 'reports' }}</button
         >
       </div>
     </div>
+
+    @if (mixedPeriodTypes) {
+      <p class="selection-notice" id="batch-mixed-periods" role="status">
+        Select reports with the same reporting period type for this batch.
+      </p>
+    }
 
     @if (dirtySelected) {
       <div class="selection-notice" role="status">

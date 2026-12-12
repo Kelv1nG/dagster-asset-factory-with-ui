@@ -37,7 +37,7 @@ A conflict preserves your browser draft so you can reload or save a local copy.
 ## When you run a report or one asset
 
 1. **The UI saves a changed draft**, then calls `POST /api/runs` with the report,
-   month, location and revision. Run this asset also supplies its `asset_id`.
+   period, location and revision. Run this asset also supplies its `asset_id`.
 2. **Workspace delegates to the execution service.** It checks the request and
    prepares an immutable snapshot of configuration, SQL and templates. Unchanged
    report revisions reuse a cached snapshot. Source workbook references are read
@@ -45,7 +45,7 @@ A conflict preserves your browser draft so you can reload or save a local copy.
 3. **The execution service prepares Dagster.** A changed snapshot is loaded into
    the managed code location. The snapshot is pinned until the execution ends.
 4. **FastAPI's backend submits through GraphQL.** Dagster receives the named job,
-   month and selected asset keys, then launches its run worker. Run report selects
+   period and selected asset keys, then launches its run worker. Run report selects
    the full graph; Run this asset selects just that node.
 5. **The worker executes the asset functions.** Our code reads Excel, operates on
    DuckDB, invokes dbt and renders workbooks. Dagster controls dependency order and
@@ -54,9 +54,9 @@ A conflict preserves your browser draft so you can reload or save a local copy.
    from Dagster's API and translates them into the existing activity display.
    Generated Excel files are downloaded through FastAPI.
 
-Rerunning an asset creates a new materialization for the selected month. Its
+Rerunning an asset creates a new materialization for the selected period. Its
 upstream assets do not run automatically: their saved data must be available.
-For example, rerunning `summary` reuses that month's extracted tables. Rerunning
+Rerunning `summary` reuses the selected period's extracted tables. Rerunning
 `report` renders Excel from existing transformed tables.
 
 If an input asset started and then failed or was canceled, run it successfully
@@ -64,7 +64,7 @@ again before running dependent assets. The app remembers this across restarts.
 A full report run can rebuild the prerequisites as well. Only one execution is
 allowed per sandbox, protecting its working database.
 
-The canvas shows the latest known activity of each asset for the selected month;
+The canvas shows the latest known activity of each asset for the selected period;
 running one asset does not erase the other nodes' history. Run activity describes
 the selected individual run.
 
@@ -92,7 +92,7 @@ submitted again.
 reports/                         Local definitions and templates
 execution/snapshots/<key>/report/ Cached immutable report revisions
 execution/sessions/              Service ownership and recovery records
-execution/projections/           Rebuildable per-month asset status
+execution/projections/           Rebuildable per-period asset status
 runs/<id>.json                   Launch journal and native run identity
 state/                           Dagster runs, events and captured logs
 state/output-artifacts/          Durable workbook publication receipts

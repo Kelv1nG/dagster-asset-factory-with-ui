@@ -20,9 +20,10 @@ from report_workbench.dagster_backend.runtime import DagsterRuntime
 from report_workbench.dagster_backend.snapshots import SnapshotCatalog
 from report_workbench.output_artifacts import ArtifactStore
 from report_workbench.output_settings import validate_policy
+from report_workbench.periods import PeriodType, ReportPeriod
 from report_workbench.report_delivery import DeliveryStore, delivery_destinations
 from report_workbench.report_library import ReportConflict, ReportLibrary, atomic_text
-from report_workbench.report_workspace import REPORT_PARTITIONS
+from report_workbench.report_workspace import PERIOD_PARTITIONS
 
 TERMINAL = {"SUCCESS", "FAILURE", "CANCELED", "INTERRUPTED"}
 STATUS = {
@@ -37,12 +38,12 @@ class RunSlotBusy(ValueError):
     """Another execution already owns the workspace slot."""
 
 
-def validate_run_month(month: str) -> None:
-    if (
-        not re.fullmatch(r"\d{4}-\d{2}", month)
-        or month + "-01" not in REPORT_PARTITIONS.get_partition_keys()
-    ):
-        raise ValueError("Choose an available month from October 2026 onward")
+def validate_run_period(key: str, period_type: PeriodType) -> None:
+    period = ReportPeriod.parse(key)
+    if period.period_type != period_type or not PERIOD_PARTITIONS[
+        period_type
+    ].has_partition_key(period.start.isoformat()):
+        raise ValueError(f"Choose an available {period_type} report period")
 
 
 class ExecutionService:
@@ -137,13 +138,13 @@ class ExecutionService:
         revision: str | None,
         asset_id: str | None,
     ) -> tuple[dict, dict, dict]:
-        validate_run_month(month)
         report = self.library.read(report_id, location)
         if revision is not None and report["revision"] != revision:
             raise ReportConflict(
                 "The report changed before the run started. Reload and try again."
             )
         config = report["configuration"]
+        validate_run_period(month, config.get("period_type", "monthly"))
         if (
             config.get("storage_path") is not None
             and config.get("output_storage") is None

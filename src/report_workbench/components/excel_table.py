@@ -178,9 +178,7 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
         destination = table_identifier(self.target_table)
         if self.source is not None:
             filename = (
-                source_definition.filename_for(
-                    self.source, workspace.partition_start.date()
-                )
+                source_definition.filename_for(self.source, workspace.period)
                 if source_definition is not None
                 else source_filename
             )
@@ -190,7 +188,7 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
         else:
             assert self.source_path is not None  # Enforced by validate_source.
             source = project_path(
-                resolve_period_path(self.source_path, workspace.partition_start.date()),
+                resolve_period_path(self.source_path, workspace.period),
                 base_path,
             )
             if source == (workspace.inputs_dir / f"{asset_name}.xlsx").resolve():
@@ -205,16 +203,14 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
             if columns is not None:
                 resolved: list[str] = []
                 for header in columns:
-                    name = resolve_period_header(
-                        header, workspace.partition_start.date()
-                    )
+                    name = resolve_period_header(header, workspace.period)
                     if name in resolved:
                         raise ValueError(f"Duplicate resolved column header: {name!r}")
                     resolved.append(name)
                 columns = resolved
             column_types: dict[str, str] = {}
             for header, kind in self.column_types.items():
-                name = resolve_period_header(header, workspace.partition_start.date())
+                name = resolve_period_header(header, workspace.period)
                 if name in column_types:
                     raise ValueError(f"Duplicate resolved type override: {name!r}")
                 column_types[name] = kind

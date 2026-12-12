@@ -19,6 +19,7 @@ from report_workbench.period_headers import (
     resolve_raw_period_path,
     resolve_report_filename,
 )
+from report_workbench.periods import PeriodType, ReportPeriod
 from report_workbench.report_sources import ReportSource
 
 if TYPE_CHECKING:
@@ -53,7 +54,7 @@ def validate_policy(
         protected.append(shared)
     protected = [path.resolve() for path in protected]
     reports = []
-    originals: list[tuple[Path, str, bool]] = []
+    originals: list[tuple[Path, str, bool, PeriodType]] = []
     for location, root in roots:
         for definition in sorted(root.glob("*/defs.yaml")):
             identity = (definition.parent.name, location)
@@ -88,15 +89,20 @@ def validate_policy(
             if identity == focus:
                 selected = policy
             reports.append((*identity, config, policy, active))
+            period_type = config.get("period_type", "monthly")
             originals.extend(
-                (definition.parent, source["path"], True)
+                (definition.parent, source["path"], True, period_type)
                 for source in config.get("sources", {}).values()
             )
             for step in config["steps"].values():
                 if step["type"] == "excel_table" and step.get("source_path"):
-                    originals.append((definition.parent, step["source_path"], True))
+                    originals.append(
+                        (definition.parent, step["source_path"], True, period_type)
+                    )
                 elif step["type"] == "excel_report" and step.get("template_path"):
-                    originals.append((definition.parent, step["template_path"], False))
+                    originals.append(
+                        (definition.parent, step["template_path"], False, period_type)
+                    )
     destinations = {}
     for policy in {
         selected,
@@ -115,21 +121,34 @@ def validate_policy(
             )
     registered = ArtifactStore(library.workspace).entries()
     known_paths = {Path(item["path"]) for item in registered}
-    periods = tuple(sorted(set(periods) | {item["period"] for item in registered}))
+    keys = set(periods) | {item["period"] for item in registered}
+    if focus is None:
+        keys.update(
+            ReportPeriod.containing(
+                date(2026, 12, 1), config.get("period_type", "monthly")
+            ).key
+            for _, _, config, _, _ in reports
+        )
     for journal in (library.workspace / "runs").glob("*.json"):
         data = json.loads(journal.read_text(encoding="utf-8"))
-        if data.get("month") and data["month"] not in periods:
-            periods = (*periods, data["month"])
-    for period in periods:
-        reporting_period = date.fromisoformat(period + "-01")
+        if data.get("month"):
+            keys.add(data["month"])
+    for period in sorted(keys):
+        reporting_period = ReportPeriod.parse(period)
         resolved_originals = [
             reference_path(
                 folder,
-                resolve_raw_period_path(value, reporting_period) if workbook else value,
+                resolve_raw_period_path(
+                    value, ReportPeriod.containing(reporting_period.start, kind)
+                )
+                if workbook
+                else value,
             )
-            for folder, value, workbook in originals
+            for folder, value, workbook, kind in originals
         ]
         for report, location, config, policy, active in reports:
+            if config.get("period_type", "monthly") != reporting_period.period_type:
+                continue
             for stage in STAGES:
                 path = policy.directory(
                     report, period, stage, location, check_filesystem=active
@@ -234,7 +253,7 @@ def preview(
     report_storage: dict | None = None,
 ) -> dict:
     validate_identity(report, period, location)
-    filename = resolve_report_filename(filename, date.fromisoformat(period + "-01"))
+    filename = resolve_report_filename(filename, ReportPeriod.parse(period))
     merged = {**library.settings, **settings}
     if settings:
         default_policy = validate_policy(library, merged, (period,))

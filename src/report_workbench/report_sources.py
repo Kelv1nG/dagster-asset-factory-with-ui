@@ -11,6 +11,7 @@ from pydantic import Field, model_validator
 from report_workbench.inspection_exports import atomic_output
 from report_workbench.output_layout import validate_workbook_filename
 from report_workbench.period_headers import resolve_path_template, resolve_period_path
+from report_workbench.periods import ReportPeriod
 from report_workbench.report_workspace import (
     PROJECT_ROOT,
     ReportWorkspace,
@@ -66,7 +67,7 @@ class ReportSource(dg.Model, dg.Resolvable):
         return self
 
     def filename_for(
-        self, source_name: str, reporting_period: date | None = None
+        self, source_name: str, reporting_period: date | ReportPeriod | None = None
     ) -> str:
         """Resolve the published name without changing the source asset identity."""
         if self.filename_mode == "original":
@@ -100,7 +101,7 @@ class ReportSource(dg.Model, dg.Resolvable):
             Original and snapshot paths plus the copied file size for inspection.
         """
         workspace.create()
-        reporting_period = workspace.partition_start.date()
+        reporting_period = workspace.period
         original = project_path(
             resolve_period_path(self.path, reporting_period), base_path
         )

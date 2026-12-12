@@ -52,6 +52,16 @@
         }}</small>
       </label>
     }
+    @if (creating) {
+      <label class="field">
+        Reporting period type
+        <select id="create-report-period-type" [(ngModel)]="periodType" [ngModelOptions]="{ standalone: true }">
+          @for (option of periodTypes; track option[0]) {
+            <option [value]="option[0]">{{ option[1] }}</option>
+          }
+        </select>
+      </label>
+    }
     <div class="dialog-actions">
       <button type="button" class="button secondary" (click)="oncancel($event)">Cancel</button>
       <button type="submit" class="button primary">{{

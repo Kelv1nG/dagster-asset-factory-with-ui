@@ -1,6 +1,6 @@
 # Workbench architecture
 
-Report Workbench is a local application for building and running recurring Excel reports. An analyst edits a report in Angular and chooses a reporting month. FastAPI saves the report and submits runs to a private Dagster service. Dagster runs the report's assets in dependency order, using DuckDB for working tables and Excel files for inputs and published outputs.
+Report Workbench is a local application for building and running recurring Excel reports. An analyst edits a report in Angular and chooses a reporting period. FastAPI saves the report and submits runs to a private Dagster service. Dagster runs the report's assets in dependency order, using DuckDB for working tables and Excel files for inputs and published outputs.
 
 ```mermaid
 flowchart LR
@@ -10,7 +10,7 @@ flowchart LR
     WS <--> EXEC[Execution service]
     EXEC <-->|Private GraphQL| DAG[Dagster service]
     DAG --> RUN[One worker per run]
-    RUN --> DATA[(Monthly DuckDB database)]
+    RUN --> DATA[(DuckDB database for the report period)]
     RUN --> FILES[Published Excel workbooks]
 ```
 
@@ -33,9 +33,9 @@ The Python implementation lives under `src/report_workbench/`. The `src/my_proje
 
 A report folder contains `defs.yaml`, with a stable `report_id`, named sources, and steps. Step names become Dagster asset names. The `depends_on` lists define execution order, and a named workbook source can feed several extraction steps. The folder can also hold a dbt project, SQL models, and Excel templates. Relative file references resolve from the report folder. [Report configuration](REPORTS.md)
 
-1. A source asset copies an Excel workbook into the reporting month's published source folder.
+1. A source asset copies an Excel workbook into the selected period's published source folder.
 2. An Excel ingestion step reads a table or worksheet range, writes a DuckDB table, and exports an inspection workbook.
-3. A dbt step selects a model from the configured dbt project and runs its SQL against the month's DuckDB database. A workplace step can also process data at this stage.
+3. A dbt step selects a model from the configured dbt project and runs its SQL against the period's DuckDB database. A workplace step can also process data at this stage.
 4. A render step evaluates table and scalar bindings against DuckDB and fills an Excel template. Workbench publishes the resulting workbook and can deliver it to a configured folder.
 
 DuckDB carries data between steps. The inspection workbooks show intermediate results in Assets. [Excel ingestion](INGESTION.md) · [dbt integration](DBT.md)
@@ -47,7 +47,7 @@ DuckDB carries data between steps. The inspection workbooks show intermediate re
 - **Execute.** FastAPI submits the job to Dagster. The `in_process_executor` runs the selected assets inside one Dagster worker process per run. dbt uses child processes for its CLI operations and can reuse eligible preflight manifests within that run.
 - **Track.** Angular polls FastAPI for status and logs. Dagster records execution events, and Workbench keeps a launch journal and publication records so history and file access survive a restart.
 
-FastAPI and Dagster stay up for the workspace session. The worker exits when its run ends. A sandbox allows one active run at a time, so a batch submits its reports in sequence. Separate sandboxes can run independently. A single-asset rerun uses that month's existing upstream results and requires those results to be usable. [Execution and recovery](HOW_IT_WORKS.md)
+FastAPI and Dagster stay up for the workspace session. The worker exits when its run ends. A sandbox allows one active run at a time, so a batch submits its reports in sequence. Separate sandboxes can run independently. A single-asset rerun uses existing upstream results from the selected period and requires those results to be usable. [Execution and recovery](HOW_IT_WORKS.md)
 
 ## Sandbox, shared folders, and outputs
 
@@ -55,7 +55,7 @@ FastAPI and Dagster stay up for the workspace session. The worker exits when its
 | --- | --- |
 | `reports/` or a configured shared report folder | Editable report definitions, SQL, and templates. |
 | `settings.json` | The analyst's report-folder and output preferences. |
-| `workspaces/` | Working DuckDB databases and dbt artifacts, organized by report and month. |
+| `workspaces/` | Working DuckDB databases and dbt artifacts, organized by report and period. |
 | `execution/`, `runs/`, and `state/` | Cached report snapshots, launch journals, Dagster history, batch state, and published-file records. |
 | `output/<report>/<period>/<stage>/` by default | Fetched sources, input and processing previews, and final reports. The output root and layout can be configured separately from the report folder. |
 

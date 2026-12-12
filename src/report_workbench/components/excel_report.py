@@ -35,8 +35,8 @@ class ExcelReportStep(dg.Model, dg.Resolvable):
         row_bindings: Context names mapped to SELECTs returning one row as a mapping.
         scalar_bindings: Context names mapped to SELECTs returning one row and column.
 
-    The template also receives report_name and partition (YYYY-MM). Queries can
-    bind $partition_start and $partition_end for the inclusive/exclusive month bounds.
+    The template also receives report_name and the period key as partition.
+    Queries can bind $partition_start and $partition_end for the period bounds.
     """
 
     type: Literal["excel_report"] = "excel_report"
@@ -62,7 +62,7 @@ class ExcelReportStep(dg.Model, dg.Resolvable):
         """Resolve read-only bindings and publish a complete rendered report.
 
         Args:
-            workspace: The selected report/month's database and output directories.
+            workspace: The selected report period's database and output directories.
             asset_name: Step name supplied by the containing report.
             base_path: Report configuration folder for resolving the template path.
 
@@ -74,9 +74,7 @@ class ExcelReportStep(dg.Model, dg.Resolvable):
         identifier(asset_name)
         template = project_path(self.template_path, base_path)
         output = workspace.report_path(
-            resolve_report_filename(
-                self.output_filename, workspace.partition_start.date()
-            )
+            resolve_report_filename(self.output_filename, workspace.period)
         )
         if template == output.resolve():
             raise ValueError("The report output must be different from its template")
@@ -95,7 +93,7 @@ class ExcelReportStep(dg.Model, dg.Resolvable):
             )
         context = {
             "report_name": workspace.report_name,
-            "partition": workspace.partition_start.strftime("%Y-%m"),
+            "partition": workspace.period.key,
         }
         with duckdb.connect(str(workspace.database_path), read_only=True) as connection:
             for name, sql in self.table_bindings.items():

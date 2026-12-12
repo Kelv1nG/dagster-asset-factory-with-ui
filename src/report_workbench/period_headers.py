@@ -8,6 +8,7 @@ import dagster as dg
 
 from report_workbench.business_calendar import BusinessCalendar
 from report_workbench.output_layout import validate_workbook_filename
+from report_workbench.periods import ReportPeriod
 
 _PLACEHOLDER = re.compile(r"\{\{(.*?)\}\}", re.DOTALL)
 _RUNTIME_PLACEHOLDER = re.compile(r"\{\{\s*\(?\s*reporting_period\b.*?\}\}", re.DOTALL)
@@ -65,10 +66,10 @@ def resolve_header_templates(
 
 def resolve_period_header(
     header: str,
-    reporting_period: date,
+    reporting_period: date | ReportPeriod,
     calendar: BusinessCalendar | None = None,
 ) -> str:
-    """Inject formatted month-end dates relative to the selected report period.
+    """Inject formatted end dates relative to the selected report period.
 
     The grammar only permits reporting_period, an optional signed month offset,
     an end-date rule, and date-format tokens. It never evaluates expression code.
@@ -78,25 +79,29 @@ def resolve_period_header(
 
 def resolve_period_path(
     path: str,
-    reporting_period: date,
+    reporting_period: date | ReportPeriod,
     calendar: BusinessCalendar | None = None,
 ) -> str:
     """Apply the same restricted date language to an original workbook path."""
     return _resolve_period_text(path, reporting_period, calendar, "workbook path")
 
 
-def resolve_raw_period_path(path: str, reporting_period: date) -> str:
+def resolve_raw_period_path(path: str, reporting_period: date | ReportPeriod) -> str:
     """Resolve path dates in stored YAML before Dagster resolves scoped values."""
     return _resolve_raw_period_text(path, reporting_period, "workbook path")
 
 
-def resolve_report_filename(filename: str, reporting_period: date) -> str:
+def resolve_report_filename(
+    filename: str, reporting_period: date | ReportPeriod
+) -> str:
     """Resolve the report date before validating the final workbook basename."""
     resolved = _resolve_raw_period_text(filename, reporting_period, "output filename")
     return validate_workbook_filename(resolved)
 
 
-def _resolve_raw_period_text(value: str, reporting_period: date, label: str) -> str:
+def _resolve_raw_period_text(
+    value: str, reporting_period: date | ReportPeriod, label: str
+) -> str:
 
     def resolve(match: re.Match[str]) -> str:
         token = match[0]
@@ -117,11 +122,20 @@ def _resolve_raw_period_text(value: str, reporting_period: date, label: str) -> 
 
 def _resolve_period_text(
     value: str,
-    reporting_period: date,
+    reporting_period: date | ReportPeriod,
     calendar: BusinessCalendar | None,
     label: str,
 ) -> str:
     calendar = calendar if calendar is not None else BusinessCalendar()
+    closing_day = (
+        reporting_period.last_day
+        if isinstance(reporting_period, ReportPeriod)
+        else date(
+            reporting_period.year,
+            reporting_period.month,
+            monthrange(reporting_period.year, reporting_period.month)[1],
+        )
+    )
 
     def fail(reason: str) -> ValueError:
         return ValueError(f"Invalid {label} {value!r}: {reason}")
@@ -148,13 +162,11 @@ def _resolve_period_text(
         if len(digits) > 6:
             raise fail(f"month offset is outside years 1–9999 in {placeholder[0]!r}")
         offset = int(digits) * (-1 if expression["sign"] == "-" else 1)
-        month_index = (
-            (reporting_period.year - 1) * 12 + reporting_period.month - 1 + offset
-        )
+        month_index = (closing_day.year - 1) * 12 + closing_day.month - 1 + offset
         if not 0 <= month_index < 9999 * 12:
             raise fail(f"month offset is outside years 1–9999 in {placeholder[0]!r}")
         year, month = month_index // 12 + 1, month_index % 12 + 1
-        end = date(year, month, monthrange(year, month)[1])
+        end = date(year, month, monthrange(year, month)[1]) if offset else closing_day
         if expression["rule"] == "business_end":
             end = calendar.on_or_before(end)
         tokens = {

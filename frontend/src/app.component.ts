@@ -4,6 +4,7 @@ import { loadTheme, setTheme, toggleTheme } from './lib/theme.js';
 import { title } from './lib/api.js';
 import { createWorkbench } from './lib/workbench.js';
 import { createBatchRuns } from './lib/batch-runs.js';
+import { periodFor } from './lib/periods.mjs';
 import { SidebarComponent } from './components/sidebar.component';
 import { IconComponent } from './components/icon.component';
 import { ReportsViewComponent } from './components/reports-view.component';
@@ -18,6 +19,7 @@ import { NodeSettingsComponent } from './components/node-settings.component';
 import { NameDialogComponent } from './components/name-dialog.component';
 import { ReportFoldersComponent } from './components/report-folders.component';
 import { ReportOutputSettingsComponent } from './components/report-output-settings.component';
+import { PeriodPickerComponent } from './components/period-picker.component';
 import { FocusHeadingDirective } from './editor-directives';
 
 @Component({
@@ -39,6 +41,7 @@ import { FocusHeadingDirective } from './editor-directives';
     NameDialogComponent,
     ReportFoldersComponent,
     ReportOutputSettingsComponent,
+    PeriodPickerComponent,
     FocusHeadingDirective,
   ],
   host: {
@@ -191,11 +194,14 @@ export class AppComponent implements AfterViewInit, DoCheck, OnDestroy {
 
   handleReportsViewSelect = (reports: any) => {
     this.batchState.selectedReports = reports;
+    this.batchState.month = periodFor(reports[0]?.period_type || 'monthly', this.batchState.month);
   };
 
   handleReportsViewPeriod = (month: any) => {
     this.batchState.month = month;
   };
+
+  selectPeriod = this.workbench.selectMonth.bind(this.workbench);
 
   handleReportsViewReview = () => {
     return this.batches.beginReview();

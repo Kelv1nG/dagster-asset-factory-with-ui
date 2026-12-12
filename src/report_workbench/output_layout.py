@@ -3,8 +3,9 @@
 import os
 import re
 from dataclasses import InitVar, dataclass
-from datetime import date
 from pathlib import Path
+
+from report_workbench.periods import ReportPeriod
 
 DEFAULT_TEMPLATE = "{report}/{period}/{stage}"
 STAGES = ("sources", "inputs", "processed", "reports")
@@ -39,12 +40,7 @@ def validate_identity(report: str, period: str, location: str) -> None:
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", report):
         raise ValueError("Invalid report identifier")
     validate_segment(report)
-    if not re.fullmatch(r"\d{4}-\d{2}", period):
-        raise ValueError("Choose a report period in YYYY-MM format")
-    try:
-        date.fromisoformat(period + "-01")
-    except ValueError as error:
-        raise ValueError("Choose a valid report period in YYYY-MM format") from error
+    ReportPeriod.parse(period)
     if location not in {"local", "shared"}:
         raise ValueError("Choose Shared or Local for the report location")
 

@@ -197,18 +197,9 @@
             </button>
           }
         </div>
-        <label class="month-picker">
-          <span>Report period</span>
-          <input
-            id="month"
-            type="month"
-            min="2026-10"
-            [value]="model.month"
-            [disabled]="model.working"
-            aria-label="Report period"
-            (change)="workbench.selectMonth($any($event).currentTarget.value)"
-          />
-        </label>
+        <wb-period-picker [periodType]="model.config?.period_type || 'monthly'"
+                          [value]="model.month" [disabled]="model.working"
+                          [selected]="selectPeriod"></wb-period-picker>
       </div>
 
       @if (model.notice) {
@@ -257,7 +248,7 @@
               <span>· {{ latest.duration }}s</span>
             }
           } @else {
-            No runs for this month yet
+            No runs for this period yet
           }
         </div>
         <span id="draft-state" class="draft-state" [class.unsaved]="model.dirty">{{

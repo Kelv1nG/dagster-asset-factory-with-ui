@@ -38,7 +38,9 @@ def save_report(
 def create_report(
     request: CreateReportRequest, workspace: WorkspaceDependency
 ) -> dict[str, Any]:
-    return workspace.create(request.report_id, request.location)
+    return workspace.create(
+        request.report_id, request.location, period_type=request.period_type
+    )
 
 
 @router.post("/reports", summary="Create an independent copy of a report")

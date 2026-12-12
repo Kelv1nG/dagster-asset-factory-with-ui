@@ -24,6 +24,7 @@ from report_workbench.components.dbt_table import (
 from report_workbench.components.excel_report import ExcelReportStep
 from report_workbench.components.excel_table import ExcelTableStep
 from report_workbench.period_headers import resolve_period_path, resolve_report_filename
+from report_workbench.periods import PeriodType
 from report_workbench.report_sources import ReportSource
 from report_workbench.report_workspace import (
     ReportWorkspace,
@@ -132,6 +133,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
     """
 
     report_id: str
+    period_type: PeriodType = "monthly"
     storage_path: Annotated[str, Field(min_length=1)] | None = None
     output_storage: ReportOutputStorage | None = None
     sources: dict[str, ReportSource] = Field(default_factory=dict)
@@ -169,7 +171,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
             workspace: Paths for the selected month, including published storage.
             base_path: Report configuration folder for original workbook paths.
         """
-        reporting_period = workspace.partition_start.date()
+        reporting_period = workspace.period
         originals = [
             project_path(resolve_period_path(source.path, reporting_period), base_path)
             for source in self.sources.values()
@@ -302,6 +304,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 partial(source.fetch, source_name=name, base_path=context.path),
                 storage_path=storage,
                 validate_paths=validate_paths,
+                period_type=self.period_type,
             )
             for name, source in self.sources.items()
         ]
@@ -356,6 +359,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                     run,
                     storage_path=storage,
                     validate_paths=validate_paths,
+                    period_type=self.period_type,
                     use_dbt_preflight=bool(dbt_models)
                     and (
                         isinstance(step, (ExcelTableStep, DbtTableStep))

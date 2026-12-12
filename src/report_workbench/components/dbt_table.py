@@ -228,7 +228,7 @@ class DbtTableStep(dg.Model, dg.Resolvable):
         if not artifacts.resolve().is_relative_to(workspace.directory.resolve()):
             raise ValueError("dbt artifact directory escapes the report workspace")
         artifacts.mkdir(parents=True)
-        # The profile uses this database; model SQL receives [start, end) month bounds.
+        # The profile uses this database, and SQL receives [start, end) period bounds.
         variables = dbt_variables(workspace)
         models = {
             asset_name: (self.dbt_model, self.project_dir, self.target_table),

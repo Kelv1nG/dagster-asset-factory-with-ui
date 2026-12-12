@@ -60,9 +60,11 @@ an automatically assigned loopback port and expose their build ID for support.
 
 ## Create a report
 
-Click **Create report** in the sidebar, enter a unique name, and choose Local or
-Shared. The report opens with **Workbook source → Import workbook data → Build
-Excel report** connected.
+Click **Create report** in the sidebar, enter a unique name, choose Local or
+Shared, and select a reporting period type. The report opens with **Workbook
+source → Import workbook data → Build Excel report** connected. To change the
+type of an existing report, edit `period_type` in its `defs.yaml` and reopen it.
+The picker offers a day, month, quarter, or year according to that setting.
 Set the workbook path, worksheet and column headers, then set the report's
 template path and bindings. Replace the starter's `Column1` header with a name
 from your workbook. You supply the workbook and template; the starter
@@ -70,7 +72,7 @@ does not include sample files. Paths can be absolute, or relative to the report
 folder shown in the header.
 Workbook paths can include the same reporting-period date expressions as Excel
 column headers, for example `\\server\share\{{ reporting_period.calendar_end:MMDD }}\sales.xlsx`.
-The selected run month determines the path.
+The selected reporting period determines the path.
 
 For a Workbook source node, **Saved copy filename** controls the workbook
 copied into the period's `sources` output folder. New nodes keep the original
@@ -255,7 +257,7 @@ must contain all required months; folder naming does not aggregate data.
   available above the lower panel tabs while execution is busy. One run is allowed
   at a time per workspace. **Run Activity** shows progress, errors, and published
   files; **Diagnostics** shows raw process output and engine warnings.
-- To run several reports for one period, open **Reports** in the sidebar.
+- To run several reports with the same period type, open **Reports** in the sidebar.
   Search by report name or ID, or filter by **Local** or **Shared**. Check the
   reports you need or choose **Select visible**. Selected reports stay checked
   when hidden by a filter. Choose the period, review the names and locations,

@@ -12,6 +12,7 @@ from report_workbench.dagster_backend.models import (
     NativeRun,
     PreparedReport,
 )
+from report_workbench.periods import ReportPeriod
 
 REPOSITORIES = """{
   repositoriesOrError {
@@ -142,7 +143,7 @@ class DagsterApi:
         asset_keys: tuple[AssetKeyPath, ...],
     ) -> str:
         tags = {
-            "dagster/partition": month + "-01",
+            "dagster/partition": ReportPeriod.parse(month).start.isoformat(),
             "analyst_launch": launch_id,
             "workbench/workspace_id": self.workspace_id,
             "workbench/service_generation": self.generation_id,

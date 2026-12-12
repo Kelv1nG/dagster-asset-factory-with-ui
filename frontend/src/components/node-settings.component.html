@@ -248,7 +248,7 @@
         }
         @if (node.type === 'excel_report' && field.key === 'output_filename') {
           <p class="group-note"
-            >Use an .xlsx filename. To include the report's business month end, enter
+            >Use an .xlsx filename. To include the report's business period end, enter
             {{ 'Sales_{{ reporting_period.business_end:YYYY-MM-DD }}.xlsx' }}.</p
           >
           @if (datedFilename && !hasDelivery) {
@@ -265,7 +265,7 @@
           @if (field.key === 'delivery_folder') {
             <p class="group-note"
               >Copy the finished workbook to a local or network folder. Add {{ '{period}' }} as the final
-              folder to keep months separate.</p
+              folder to keep periods separate.</p
             >
             @if (hasDelivery && outputError) {
               <p class="group-note" role="status">{{ outputError }}</p>
@@ -349,7 +349,7 @@
           <small>{{
             sql[node.id] === undefined
               ? 'This SQL model cannot be edited here. Edit it in its dbt project.'
-              : 'Uses the report’s monthly DuckDB database.'
+              : 'Uses the report’s DuckDB database for the selected period.'
           }}</small>
           @if (node.name !== node.settings.dbt_model) {
             <small data-model-reference>Uses SQL model: {{ node.settings.dbt_model }}</small>

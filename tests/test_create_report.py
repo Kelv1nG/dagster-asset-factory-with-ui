@@ -73,7 +73,12 @@ class CreateReportTest(unittest.TestCase):
         self.assertEqual(draft["sql"], {})
         self.assertEqual(draft["layout"], {})
         self.assertIn(
-            {"id": "new_report", "location": "local", "steps": 2},
+            {
+                "id": "new_report",
+                "location": "local",
+                "steps": 2,
+                "period_type": "monthly",
+            },
             self.workspace.overview()["reports"],
         )
         config["sources"]["workbook"]["path"] = "my_workbook.xlsx"

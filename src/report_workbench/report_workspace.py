@@ -1,4 +1,4 @@
-"""Paths and monthly partition boundaries shared by report components."""
+"""Paths and reporting period boundaries shared by report components."""
 
 import json
 import os
@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 import dagster as dg
 
 from report_workbench.output_layout import OutputPolicy, validate_workbook_filename
+from report_workbench.periods import PeriodType, ReportPeriod
 
 if TYPE_CHECKING:
     from report_workbench.components.dbt_table import DbtPreflight
@@ -20,6 +21,16 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 REPORT_PARTITIONS = dg.MonthlyPartitionsDefinition(
     start_date="2026-10-01", end_offset=1
 )
+PERIOD_PARTITIONS = {
+    "monthly": REPORT_PARTITIONS,
+    "daily": dg.DailyPartitionsDefinition(start_date="2026-10-01", end_offset=1),
+    "quarterly": dg.TimeWindowPartitionsDefinition(
+        start="2026-10-01", fmt="%Y-%m-%d", cron_schedule="0 0 1 */3 *", end_offset=1
+    ),
+    "annual": dg.TimeWindowPartitionsDefinition(
+        start="2026-01-01", fmt="%Y-%m-%d", cron_schedule="0 0 1 1 *", end_offset=1
+    ),
+}
 
 
 def identifier(value: str) -> str:
@@ -61,6 +72,7 @@ class ReportWorkspace:
     dbt_preflight: "DbtPreflight | None" = field(
         default=None, repr=False, compare=False
     )
+    period_type: PeriodType = "monthly"
 
     def __post_init__(self):
         identifier(self.report_name)
@@ -69,14 +81,20 @@ class ReportWorkspace:
             object.__setattr__(self, "storage_path", Path(self.storage_path).resolve())
         if self.partition_end <= self.partition_start:
             raise ValueError("Partition end must follow its start")
-        if self.partition_start.day != 1:
-            raise ValueError("Monthly partitions must begin on the first day")
+        if self.partition_start.date() != self.period.start:
+            raise ValueError(
+                "Partition must begin on the first day of the report period"
+            )
         if not self.directory.resolve().is_relative_to(self.root):
             raise ValueError("Report workspace escapes its root")
 
     @property
+    def period(self) -> ReportPeriod:
+        return ReportPeriod.containing(self.partition_start.date(), self.period_type)
+
+    @property
     def directory(self) -> Path:
-        return self.root / self.report_name / self.partition_start.strftime("%Y-%m")
+        return self.root / self.report_name / self.period.key
 
     @property
     def database_path(self) -> Path:
@@ -104,11 +122,11 @@ class ReportWorkspace:
         if self.output_policy is not None:
             return self.output_policy.directory(
                 self.report_name,
-                self.partition_start.strftime("%Y-%m"),
+                self.period.key,
                 stage,
                 self.report_location,
             )
-        path = self.storage_directory / stage / self.partition_start.strftime("%Y-%m")
+        path = self.storage_directory / stage / self.period.key
         if path.resolve() != path:
             raise ValueError(
                 "Output directory redirect escapes its expected stage/month"
@@ -132,7 +150,7 @@ class ReportWorkspace:
         return self._published_directory("reports")
 
     def source_path(self, name: str, filename: str | None = None) -> Path:
-        """Locate a named source snapshot within this report month's source folder.
+        """Locate a named source snapshot within the report period's source folder.
 
         Args:
             name: A source identifier from the report configuration.
@@ -145,7 +163,7 @@ class ReportWorkspace:
         if self.output_policy is not None:
             return self.output_policy.file_path(
                 self.report_name,
-                self.partition_start.strftime("%Y-%m"),
+                self.period.key,
                 "sources",
                 selected_filename,
                 self.report_location,
@@ -174,7 +192,7 @@ class ReportWorkspace:
 
             path = ArtifactStore(self.sandbox_path).source(
                 self.report_name,
-                self.partition_start.strftime("%Y-%m"),
+                self.period.key,
                 self.report_location,
                 name,
                 filename,
@@ -217,7 +235,7 @@ class ReportWorkspace:
         return ArtifactStore(self.sandbox_path).publish(
             self.output_policy,
             self.report_name,
-            self.partition_start.strftime("%Y-%m"),
+            self.period.key,
             self.report_location,
             asset_id,
             launch_id,
@@ -236,7 +254,7 @@ class ReportWorkspace:
             from report_workbench.output_artifacts import ArtifactStore
             from report_workbench.output_ownership import MARKER, claim_directory
 
-            period = self.partition_start.strftime("%Y-%m")
+            period = self.period.key
             directories = [
                 (
                     stage,
@@ -283,14 +301,16 @@ class ReportWorkspace:
         storage_path: Path | None = None,
         *,
         dbt_preflight: "DbtPreflight | None" = None,
+        period_type: PeriodType = "monthly",
     ) -> "ReportWorkspace":
         """Derive local working paths and the report's published storage folder.
 
         Args:
-            context: Asset execution context containing the selected month.
+            context: Asset execution context containing the selected period.
             report_name: Stable identity shared by the report's assets.
             storage_path: Explicit report folder, or None for the local resources root.
             dbt_preflight: Manifest cache owned by the current Dagster run.
+            period_type: Calendar period shared by the report's steps.
         """
         window = context.partition_time_window
         root = project_path(os.environ.get("REPORT_WORKSPACE_ROOT", "workspaces"))
@@ -306,6 +326,7 @@ class ReportWorkspace:
                 sandbox_path=Path(os.environ["REPORT_SANDBOX_ROOT"]),
                 report_location=os.environ["REPORT_LOCATION"],
                 dbt_preflight=dbt_preflight,
+                period_type=period_type,
             )
         if storage_path is None:
             storage_root = project_path(
@@ -323,6 +344,7 @@ class ReportWorkspace:
             window.end,
             storage_path,
             dbt_preflight=dbt_preflight,
+            period_type=period_type,
         )
 
 
@@ -336,6 +358,7 @@ def component_definitions(
     validate_paths: Callable[[ReportWorkspace], None] | None = None,
     deliver: bool = False,
     use_dbt_preflight: bool = False,
+    period_type: PeriodType = "monthly",
 ) -> dg.Definitions:
     """Give each component the same partition, workspace, and failure context."""
     identifier(report_name)
@@ -356,7 +379,7 @@ def component_definitions(
         resource_defs=resources or None,
         required_resource_keys=set(resources),
         deps=dependencies,
-        partitions_def=REPORT_PARTITIONS,
+        partitions_def=PERIOD_PARTITIONS[period_type],
         group_name=report_name,
     )
     def report_asset(context: dg.AssetExecutionContext) -> dg.MaterializeResult:
@@ -368,6 +391,7 @@ def component_definitions(
                 dbt_preflight=context.resources.dbt_preflight
                 if use_dbt_preflight
                 else None,
+                period_type=period_type,
             )
             if validate_paths is not None:
                 validate_paths(workspace)

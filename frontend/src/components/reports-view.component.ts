@@ -1,13 +1,14 @@
 import { AfterViewInit, Component, ElementRef, Input, OnDestroy, ViewChild } from '@angular/core';
 import { title } from '../lib/api.js';
 import { IconComponent } from './icon.component';
+import { PeriodPickerComponent } from './period-picker.component';
 import { FormsModule } from '@angular/forms';
 
 @Component({
   selector: 'wb-reports-view',
   templateUrl: './reports-view.component.html',
   styleUrl: './reports-view.component.css',
-  imports: [IconComponent, FormsModule],
+  imports: [IconComponent, FormsModule, PeriodPickerComponent],
 })
 export class ReportsViewComponent implements AfterViewInit, OnDestroy {
   @Input() reports: any;
@@ -87,10 +88,12 @@ export class ReportsViewComponent implements AfterViewInit, OnDestroy {
     this.onselect(this.selected.filter((entry) => this.reportKey(entry) !== key));
   }
 
-  changePeriod(event: any) {
-    const input = event.currentTarget;
-    if (input.value && input.validity.valid) this.onperiod(input.value);
-    else input.value = this.month;
+  get periodType(): string {
+    return this.selected[0]?.period_type || 'monthly';
+  }
+
+  get mixedPeriodTypes(): boolean {
+    return this.selected.some((report) => (report.period_type || 'monthly') !== this.periodType);
   }
 
   readonly title = title;

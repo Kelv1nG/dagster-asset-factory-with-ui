@@ -23,6 +23,7 @@ from report_workbench.batch_runs import BatchRuns
 from report_workbench.dagster_backend.execution import ExecutionService
 from report_workbench.output_artifacts import ArtifactStore
 from report_workbench.output_ownership import sandbox_owner
+from report_workbench.periods import PeriodType
 from report_workbench.report_library import ReportLibrary, copy_bundle
 from report_workbench.report_workspace import identifier
 from report_workbench.ui_worker import write_json
@@ -156,13 +157,21 @@ class Workspace:
                 raise ValueError("Wait for the active run to finish before saving")
             return self.library.save(report_id, data, location, self.validate)
 
-    def create(self, report_id: str, location: str = "local") -> dict:
+    def create(
+        self,
+        report_id: str,
+        location: str = "local",
+        *,
+        period_type: PeriodType = "monthly",
+    ) -> dict:
         with self.lock:
             if self.busy():
                 raise ValueError(
                     "Wait for the active run to finish before creating a report"
                 )
-            return self.library.create(report_id, location, self.validate)
+            return self.library.create(
+                report_id, location, self.validate, period_type=period_type
+            )
 
     def duplicate(
         self,
