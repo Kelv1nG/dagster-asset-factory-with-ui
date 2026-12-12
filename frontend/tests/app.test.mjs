@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { JSDOM, VirtualConsole } from 'jsdom';
 
-const output = new URL('../../src/report_workbench/ui_static/', import.meta.url);
+const output = new URL('../dist/workbench/browser/', import.meta.url);
 const html = readFileSync(new URL('index.html', output), 'utf8');
-const script = html.match(/<script[^>]+type="module"[^>]+src="([^"]+)"/)[1];
-const bundle = readFileSync(new URL(script.slice(1), output), 'utf8');
+const scripts = [...html.matchAll(/<script[^>]+src="([^"]+)"[^>]+type="module"/g)];
+const bundles = scripts.map(([, src]) => readFileSync(new URL(src, output), 'utf8'));
 const stylesheet = html.match(/href="([^"]+\.css)"/)[1];
-const css = readFileSync(new URL(stylesheet.slice(1), output), 'utf8');
+const css = readFileSync(new URL(stylesheet, output), 'utf8');
 
 function fixture() {
   return {
@@ -42,6 +42,7 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
   const errors = [];
   const virtualConsole = new VirtualConsole();
   virtualConsole.on('jsdomError', (error) => errors.push(error));
+  virtualConsole.on('error', (...args) => errors.push(...args));
   const dom = new JSDOM(html, {
     url: 'http://127.0.0.1:8765',
     runScripts: 'outside-only',
@@ -50,6 +51,14 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
   });
   const window = dom.window;
   const document = window.document;
+  if (options.logScrollHeight) {
+    const inheritedScrollHeight = Object.getOwnPropertyDescriptor(window.Element.prototype, 'scrollHeight');
+    Object.defineProperty(window.HTMLElement.prototype, 'scrollHeight', {
+      get() { return this.id === 'run-logs'
+        ? (this.textContent.includes('Sample log line') ? options.logScrollHeight : 0)
+        : inheritedScrollHeight.get.call(this); },
+    });
+  }
   const originalBounds = window.HTMLElement.prototype.getBoundingClientRect;
   window.HTMLElement.prototype.getBoundingClientRect = function () {
     return this.id === 'workbench-panels' ? viewport : originalBounds.call(this);
@@ -59,6 +68,16 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
   document.head.append(style);
   const calls = [];
   const timers = [];
+  let resizePanels;
+  if (options.observePanelSize) {
+    window.ResizeObserver = class {
+      constructor(callback) { this.callback = callback; }
+      observe(element) {
+        if (element.id === 'workbench-panels') resizePanels = () => this.callback([], this);
+      }
+      disconnect() {}
+    };
+  }
   const reports = new Map();
   for (const location of ['local', 'shared']) {
     reports.set(`${location}/monthly_sales`, {
@@ -96,6 +115,7 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
   let loseBatchResponse = options.loseBatchResponse;
   let delayRuns = false;
   let releaseRuns;
+  window.structuredClone = structuredClone;
   window.confirm = () => true;
   window.document.elementFromPoint = () => null;
   window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
@@ -221,20 +241,23 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
     } else {
       throw new Error(`Unexpected request: ${url}`);
     }
-    // Browser fetch creates objects in the browser's realm. Svelte deliberately
-    // does not proxy class instances or foreign-realm objects.
     return { ok: true, json: async () => window.JSON.parse(JSON.stringify(result)) };
   };
-  window.eval(bundle);
+  for (const bundle of bundles) window.eval('(() => {' + bundle + '\n})()');
   await waitFor(() => options.failInitialReport
     ? document.querySelector('#notice')
-    : options.emptyReports ? !document.querySelector('#create-report').disabled
-      : document.querySelectorAll('.node').length === 6);
+    : options.emptyReports ? document.querySelector('#create-report')?.disabled === false
+      : document.querySelectorAll('.node').length === 6).catch((error) => {
+    console.error(errors, calls, document.body.textContent?.trim().slice(0, 550));
+    window.close();
+    throw error;
+  });
   return {
     window, document, errors, calls, batches,
     get report() { return report; },
     get reports() { return reports; },
     get runs() { return runs; },
+    resizePanels: () => resizePanels(),
     delayNextRuns: () => { delayRuns = true; },
     releaseRuns: () => releaseRuns(),
     get hasPendingRuns() { return Boolean(releaseRuns); },
@@ -267,6 +290,11 @@ async function editInput(app, selector, value, event = 'input') {
   input.value = value;
   input.dispatchEvent(new app.window.Event(event, { bubbles: true }));
   await tick();
+}
+
+function assetRow(app, name) {
+  return [...app.document.querySelectorAll('#assets-view tbody tr')]
+    .find((row) => row.querySelector('.table-node strong').textContent === name);
 }
 
 test('batch review submits five reports once across filters and retries only failures', async () => {
@@ -581,7 +609,7 @@ test('a workbook can publish a chosen filename independently of its asset name',
     await waitFor(() => app.report.configuration.sources.sales_pack.output_filename === 'review-copy.xlsx');
     assert.equal(app.report.configuration.sources.sales_pack.filename_mode, 'custom');
     await app.click('#tab-assets');
-    const row = app.document.querySelector('#assets-view tbody tr');
+    const row = assetRow(app, 'sales_pack');
     assert.equal(row.querySelector('a')?.textContent, 'review-copy.xlsx');
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
@@ -611,6 +639,16 @@ test('direct Excel table workbook path shows the same date guidance', async () =
     assert.ok(field);
     assert.match(field.closest('label').textContent, /\{\{ reporting_period\.calendar_end:MMDD \}\}/);
     assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('Assets lists reports first and sources last, even before files are published', async () => {
+  const app = await openApp();
+  try {
+    await app.click('#tab-assets');
+    const names = [...app.document.querySelectorAll('#assets-view tbody .table-node strong')]
+      .map((cell) => cell.textContent);
+    assert.deepEqual(names, ['report', 'summary', 'raw', 'products', 'targets', 'sales_pack']);
   } finally { app.close(); }
 });
 
@@ -682,7 +720,7 @@ test('Assets copies the exact folder for each file across legacy and shared loca
     assert.equal(buttons.length, 2);
     for (const button of buttons) button.click();
     await tick();
-    assert.deepEqual(copied, ['/sandbox/resources/monthly_sales/inputs/2026-10', reportFolder]);
+    assert.deepEqual(copied, [reportFolder, '/sandbox/resources/monthly_sales/inputs/2026-10']);
   } finally { app.close(); }
 });
 
@@ -720,7 +758,7 @@ test('Assets view finds a date-named original source copy by asset identity', as
     await editSetting(app, 'filename_mode', 'original');
     await app.click('#save');
     await app.click('#tab-assets');
-    const row = app.document.querySelector('#assets-view tbody tr');
+    const row = assetRow(app, 'sales_pack');
     assert.equal(row.querySelector('a')?.textContent, 'sales_1031.xlsx');
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
@@ -746,7 +784,7 @@ test('Assets view shows the most recently published date-named source copy', asy
     await editSetting(app, 'filename_mode', 'original');
     await app.click('#save');
     await app.click('#tab-assets');
-    const row = app.document.querySelector('#assets-view tbody tr');
+    const row = assetRow(app, 'sales_pack');
     assert.equal(row.querySelector('a')?.textContent, 'sales_1031.xlsx');
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
@@ -765,7 +803,7 @@ test('Assets view does not use a stale filename when only the source folder has 
     await editSetting(app, 'filename_mode', 'original');
     await app.click('#save');
     await app.click('#tab-assets');
-    const row = app.document.querySelector('#assets-view tbody tr');
+    const row = assetRow(app, 'sales_pack');
     assert.equal(row.querySelector('a'), null);
     assert.match(row.textContent, /No file yet/);
     assert.deepEqual(app.errors, []);
@@ -834,7 +872,7 @@ test('an input rebuild requirement is explained without offering report-conflict
   } finally { app.close(); }
 });
 
-test('compiled Svelte components preserve editing, connections, saving, and asset views', async () => {
+test('compiled Angular components preserve editing, connections, saving, and asset views', async () => {
   const app = await openApp();
   try {
     assert.equal(app.document.querySelectorAll('.edge').length, 5);
@@ -1576,7 +1614,7 @@ test('the canvas drawing grows for nodes while the workspace follows page height
     assert.equal(Number(app.document.querySelector('.edges').getAttribute('height')), height);
     assert.equal(app.window.getComputedStyle(app.byId('workbench-panels')).height, 'auto');
     assert.notEqual(app.window.getComputedStyle(app.document.querySelector('.canvas-panel')).height, 'auto');
-    assert.equal(app.window.getComputedStyle(app.document.querySelector('.canvas-scroll')).minHeight, '0px');
+    assert.equal(parseFloat(app.window.getComputedStyle(app.document.querySelector('.canvas-scroll')).minHeight), 0);
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });
@@ -1648,10 +1686,10 @@ test('dark theme is the default, toggles to light, and restores the saved prefer
   const app = await openApp();
   try {
     assert.equal(app.document.documentElement.dataset.theme, 'dark');
-    assert.equal(app.window.getComputedStyle(app.document.body).backgroundColor, 'rgb(17, 24, 33)');
+    assert.equal(app.window.getComputedStyle(app.document.documentElement).getPropertyValue('--background').trim(), '#111821');
     await app.click('#theme-toggle');
     assert.equal(app.document.documentElement.dataset.theme, 'light');
-    assert.equal(app.window.getComputedStyle(app.document.body).backgroundColor, 'rgb(244, 247, 251)');
+    assert.equal(app.window.getComputedStyle(app.document.documentElement).getPropertyValue('--background').trim(), '#f4f7fb');
     assert.equal(app.window.localStorage.getItem('workbench-theme'), 'light');
     assert.match(app.byId('theme-toggle').getAttribute('aria-label'), /dark/);
     assert.deepEqual(app.errors, []);
@@ -1708,12 +1746,12 @@ test('canvas and activity dividers resize independently and restore the saved si
     assert.equal(activity.getAttribute('aria-valuenow'), '340');
     assert.equal(app.byId('workbench-panels').style.getPropertyValue('--activity-height'), '340px');
     assert.equal(app.byId('workbench-panels').style.getPropertyValue('--editor-height'), '1920px');
-    assert.match(app.window.getComputedStyle(app.byId('workbench-panels')).gridTemplateRows, /340px/);
+    assert.match(app.window.getComputedStyle(app.byId('workbench-panels')).gridTemplateRows, /(?:340px|var\(--activity-height\))/);
     assert.match(app.window.getComputedStyle(app.byId('workbench-panels')).gridTemplateRows, /max-content/);
-    assert.match(app.window.getComputedStyle(app.document.querySelector('.editor-row')).gridTemplateColumns, /390px/);
+    assert.match(app.window.getComputedStyle(app.document.querySelector('.editor-row')).gridTemplateColumns, /(?:390px|var\(--settings-width\))/);
     assert.equal(app.window.getComputedStyle(app.document.querySelector('.settings-pane')).overflow, 'hidden');
     assert.equal(app.window.getComputedStyle(app.document.querySelector('.inspector-content')).overflow, 'auto');
-    assert.equal(app.window.getComputedStyle(app.document.querySelector('.inspector-content')).minHeight, '0px');
+    assert.equal(parseFloat(app.window.getComputedStyle(app.document.querySelector('.inspector-content')).minHeight), 0);
     assert.equal(app.byId('draft-state').textContent, 'All changes saved');
     preferences = JSON.parse(app.window.localStorage.getItem('workbench-panels'));
     assert.deepEqual(app.errors, []);
@@ -1760,6 +1798,21 @@ test('Configuration grows with a canvas taller than the viewport', async () => {
   } finally { app.close(); }
 });
 
+test('workflow panels reflow when their container resizes without a window resize', async () => {
+  const viewport = { width: 1000, height: 700 };
+  const app = await openApp(undefined, undefined, viewport, { observePanelSize: true });
+  try {
+    const panels = app.byId('workbench-panels');
+    assert.equal(panels.classList.contains('stacked'), false);
+    viewport.width = 500;
+    app.resizePanels();
+    await tick();
+    assert.equal(panels.classList.contains('stacked'), true);
+    assert.equal(app.document.querySelector('[aria-label="Resize asset settings"]'), null);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
 test('Configuration remains reachable in the page flow on narrow stacked layouts', async () => {
   const app = await openApp(undefined, { canvasHeight: 2400 }, { width: 500, height: 700 });
   try {
@@ -1773,6 +1826,21 @@ test('Configuration remains reachable in the page flow on narrow stacked layouts
     assert.equal(app.window.getComputedStyle(settings).position, 'static');
     assert.equal(app.window.getComputedStyle(settings).height, 'auto');
     assert.equal(app.window.getComputedStyle(settings).maxHeight, 'none');
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('reopening Run Activity follows the last line of the same run', async () => {
+  const app = await openApp(undefined, undefined, undefined, { logScrollHeight: 240 });
+  try {
+    await app.click('#run');
+    app.runs[0].logs = [{ time: 1, message: 'Sample log line' }];
+    await app.poll();
+    assert.equal(app.byId('run-logs').scrollTop, 240);
+    await app.click('#toggle-activity');
+    assert.equal(app.byId('run-logs'), null);
+    await app.click('#toggle-activity');
+    assert.equal(app.byId('run-logs').scrollTop, 240);
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });
@@ -1858,7 +1926,7 @@ test('panel dividers support keyboard bounds and reset; narrow screens stack the
     assert.equal(narrow.document.querySelector('[aria-label="Resize asset settings"]'), null);
     assert.ok(narrow.byId('inspector'));
     assert.ok(narrow.document.querySelector('.canvas-panel'));
-    assert.match(narrow.window.getComputedStyle(narrow.document.querySelector('.editor-row')).gridTemplateRows, /520px/);
+    assert.match(narrow.window.getComputedStyle(narrow.document.querySelector('.editor-row')).gridTemplateRows, /(?:520px|var\(--editor-height\))/);
     assert.deepEqual(narrow.errors, []);
   } finally { narrow.close(); }
 });

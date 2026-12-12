@@ -1,0 +1,17 @@
+<!-- A focusable separator is the keyboard-operated WAI-ARIA window splitter. -->
+<div
+  class="resize-handle"
+  [class.dragging]="Boolean(drag)"
+  role="separator"
+  tabindex="0"
+  [attr.aria-label]="label"
+  [attr.aria-orientation]="orientation"
+  [attr.aria-valuenow]="value"
+  [attr.aria-valuemin]="min"
+  [attr.aria-valuemax]="accessibleMax"
+  [attr.aria-valuetext]="`${value} pixels`"
+  title="Drag to resize · arrow keys to adjust · double-click to reset"
+  (pointerdown)="start($event)"
+  (keydown)="keydown($event)"
+  (dblclick)="onreset($event)"
+></div>

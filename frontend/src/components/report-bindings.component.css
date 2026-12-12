@@ -1,0 +1,14 @@
+fieldset {
+  min-width: 0;
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+legend {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+p {
+  overflow-wrap: anywhere;
+}

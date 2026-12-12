@@ -1,0 +1,4 @@
+.column-headers-field textarea {
+  overflow-y: hidden;
+  resize: none;
+}

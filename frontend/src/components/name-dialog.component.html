@@ -1,0 +1,62 @@
+<dialog #dialogRef id="name-dialog" (cancel)="handleNameDialogCancel($event)">
+  <form id="name-form" (submit)="submit($event)">
+    <span class="dialog-icon"><wb-icon name="plus" [size]="22"></wb-icon></span>
+    <h2>{{
+      creating
+        ? 'Create report'
+        : duplicate
+          ? 'Save a report copy'
+          : renaming
+            ? `Rename asset: ${TYPES[request.type].label}`
+            : `Add node: ${TYPES[request.type].label}`
+    }}</h2>
+    <p>{{
+      creating
+        ? 'Start with Workbook source → Import workbook data → Build Excel report. Configure the nodes with your own workbook and template before running.'
+        : duplicate
+          ? 'Create an independent copy with its own outputs.'
+          : renaming
+            ? 'Change this asset’s name. Its connections stay linked; past runs keep the old name.'
+            : 'Choose a unique name for this node.'
+    }}</p>
+    <label class="field"
+      >Name
+      <input
+        id="new-name"
+        #nameInputRef
+        [value]="name"
+        required
+        pattern="[A-Za-z_][A-Za-z0-9_]*"
+        autocomplete="off"
+        placeholder="regional_summary"
+        (input)="name = $any($event.target).value; nameInput.setCustomValidity('')"
+      />
+      <small>Letters, numbers, and underscores. Start with a letter or underscore.</small>
+    </label>
+    @if (reportAction) {
+      <label class="field"
+        >Save to
+        <select
+          [id]="creating ? 'create-report-location' : 'copy-report-location'"
+          [(ngModel)]="destination"
+          [ngModelOptions]="{ standalone: true }"
+          (change)="nameInput.setCustomValidity('')"
+        >
+          <option value="local">Local reports folder</option>
+          <option value="shared" [disabled]="!sharedAvailable">Shared reports folder</option>
+        </select>
+        <small>{{
+          creating
+            ? 'Creates a new report folder. Workbook paths can be local files or shared files.'
+            : 'Your current settings and SQL are copied. The original report stays in place.'
+        }}</small>
+      </label>
+    }
+    <div class="dialog-actions">
+      <button type="button" class="button secondary" (click)="oncancel($event)">Cancel</button>
+      <button type="submit" class="button primary">{{
+        creating ? 'Create report' : duplicate ? 'Save copy' : renaming ? 'Rename asset' : 'Add node'
+      }}</button>
+    </div>
+  </form>
+</dialog>

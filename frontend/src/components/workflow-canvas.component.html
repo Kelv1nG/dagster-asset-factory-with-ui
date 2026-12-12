@@ -1,0 +1,158 @@
+<section class="canvas-panel" aria-label="Workflow canvas">
+  <header class="canvas-toolbar">
+    <div><strong>Workflow canvas</strong><small>Connect steps to set their dependencies</small></div>
+    <div class="canvas-actions">
+      <button
+        class="icon-button"
+        [disabled]="busy"
+        (click)="onarrange($event)"
+        title="Arrange nodes"
+        aria-label="Arrange nodes"
+        ><wb-icon name="layout" [size]="16"></wb-icon
+      ></button>
+      <div class="add-menu">
+        <button
+          id="add-step"
+          class="button small secondary"
+          [disabled]="busy"
+          [attr.aria-expanded]="menuOpen"
+          #addButtonRef
+          (click)="toggleMenu()"
+        >
+          <wb-icon name="plus" [size]="16"></wb-icon>Add node
+        </button>
+        @if (menuOpen) {
+          <div
+            class="dropdown"
+            [style.top]="menuPosition.top"
+            [style.bottom]="menuPosition.bottom"
+            [style.right]="menuPosition.right"
+            [style.max-height]="menuPosition.maxHeight"
+          >
+            @for (item1 of Object.entries(TYPES); track $index) {
+              @let type = item1[0];
+              @let details = item1[1];
+              <button [attr.data-add]="type" (click)="handleButtonClick(type)">{{ details.label }}</button>
+            }
+          </div>
+        }
+      </div>
+    </div>
+  </header>
+
+  @if (connection) {
+    <p class="connection-hint" role="status"
+      >Connect {{ connection }} to an input port. Press Escape to cancel.</p
+    >
+  }
+
+  <div class="canvas-scroll" #canvasScrollRef>
+    <div class="canvas" [style.width]="`${width}px`" [style.height]="`${height}px`">
+      <svg
+        class="edges"
+        [attr.width]="width"
+        [attr.height]="height"
+        aria-label="Dependency connections"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <defs>
+          <marker id="arrowhead" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+            <path d="M0 0L7 3.5 0 7" fill="var(--edge)"></path>
+          </marker>
+        </defs>
+        @for (edge of edges; track `${edge.source}:${edge.target}`) {
+          <g class="edge">
+            <path class="edge-line" [attr.d]="edgePath(edge)" marker-end="url(#arrowhead)"></path>
+            <path
+              class="edge-hit"
+              [attr.d]="edgePath(edge)"
+              role="button"
+              [attr.tabindex]="busy ? -1 : 0"
+              [attr.aria-label]="`Remove dependency from ${edge.source} to ${edge.target}`"
+              (click)="removeEdge(edge)"
+              (keydown)="handlePathKeydown($event, edge)"
+            >
+              <title>Remove dependency: {{ edge.source }} to {{ edge.target }}</title>
+            </path>
+          </g>
+        }
+      </svg>
+
+      @for (node of nodes; track node.id) {
+        @let type = TYPES[node.type];
+        @let status = statuses[node.id];
+        <article
+          class="node"
+          [class.selected]="selected === node.id"
+          [class.running]="status === 'RUNNING'"
+          [class.failed]="status === 'FAILURE'"
+          [attr.data-node]="node.id"
+          [style.left]="`${positions[node.id].x}px`"
+          [style.top]="`${positions[node.id].y}px`"
+        >
+          <button
+            class="node-select"
+            [attr.aria-label]="`Configure ${node.name}`"
+            [attr.aria-describedby]="`node-tags-${node.id}`"
+            (pointerdown)="startDrag($any($event), node)"
+            (click)="onselect(node.id)"
+          >
+            <span class="type-icon {{ type.color }}"
+              ><wb-icon [name]="type.symbol" [size]="16"></wb-icon
+            ></span>
+            <span class="node-heading">
+              <span class="node-tags" [id]="`node-tags-${node.id}`">
+                <span class="node-category">{{ type.category }}</span>
+                @if (isNetworkSource(node)) {
+                  <span class="node-category network" data-tag="network">Network</span>
+                }
+              </span>
+              <strong>{{ node.name }}</strong>
+            </span>
+          </button>
+          <div class="node-subtitle">
+            <span [title]="subtitle(node)">{{ subtitle(node) }}</span>
+            <span class="node-state" [attr.data-status]="status?.toLowerCase()">
+              {{
+                status === 'SUCCESS'
+                  ? '✓ Done'
+                  : status === 'RUNNING' && node.type === 'source'
+                    ? 'Getting file…'
+                    : status
+                      ? title(status.toLowerCase())
+                      : 'Not run'
+              }}
+            </span>
+          </div>
+          @if (node.type !== 'source') {
+            <button
+              class="port port-in"
+              [disabled]="busy"
+              [attr.aria-label]="`Connect dependency to ${node.name}`"
+              title="Input: connect an upstream step"
+              (pointerdown)="finishConnection(node.id)"
+              (click)="handleButtonClick1($event, node)"
+            ></button>
+          }
+          <button
+            class="port port-out"
+            [class.connecting]="connection === node.id"
+            [disabled]="busy"
+            [attr.aria-label]="`Connect ${node.name} to another step`"
+            title="Output: drag to another node’s input"
+            (pointerdown)="handleButtonPointerdown(node)"
+            (click)="handleButtonClick2($event, node)"
+          ></button>
+        </article>
+      }
+    </div>
+  </div>
+
+  <footer>
+    <span class="legend"
+      ><i class="blue"></i>Source<i class="teal"></i>Import<i class="purple"></i>SQL<i class="orange"></i
+      >Report</span
+    >
+    <span>Drag nodes to arrange · connect the ports</span>
+  </footer>
+</section>

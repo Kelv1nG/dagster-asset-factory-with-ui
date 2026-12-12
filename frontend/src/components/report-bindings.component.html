@@ -1,0 +1,67 @@
+<section aria-label="Report bindings">
+  <p class="section-label">REPORT BINDINGS</p>
+  @if (yaml) {
+    <p>A binding map uses a template expression. Edit bindings in YAML.</p>
+    @for (type of bindingTypes; track $index) {
+      @if (showSection(type)) {
+        <p
+          ><strong>{{ type }} bindings</strong> <code>{{ settings[`${type}_bindings`] }}</code></p
+        >
+      }
+    }
+  }
+  @for (entry of entries; track entry.id) {
+    @let nameError = bindingNameError(entry, entries);
+    <fieldset data-binding [disabled]="disabled || yaml">
+      <legend>{{ entry.name || 'Binding' }}</legend>
+      <label class="field">
+        <span>Name</span>
+        <input
+          data-binding-field="name"
+          [value]="entry.name"
+          [attr.aria-invalid]="Boolean(nameError)"
+          [disabled]="disabled || yaml"
+          (input)="update(entry.id, 'name', $any($event).currentTarget.value)"
+        />
+        @if (nameError) {
+          <small>{{ nameError }}</small>
+        }
+      </label>
+      <label class="field">
+        <span>Type</span>
+        <select
+          data-binding-field="type"
+          [ngModelOptions]="{ standalone: true }"
+          [ngModel]="entry.type"
+          [disabled]="disabled || yaml"
+          (change)="update(entry.id, 'type', $any($event).currentTarget.value)"
+        >
+          @for (type of bindingTypes; track $index) {
+            <option [value]="type">{{ type[0].toUpperCase() + type.slice(1) }}</option>
+          }
+        </select>
+      </label>
+      <label class="field">
+        <span>SQL</span>
+        <textarea
+          data-binding-field="sql"
+          rows="3"
+          spellcheck="false"
+          [value]="entry.sql"
+          [disabled]="disabled || yaml"
+          [attr.aria-invalid]="!entry.sql.trim()"
+          (input)="update(entry.id, 'sql', $any($event).currentTarget.value)"
+        ></textarea>
+        @if (!entry.sql.trim()) {
+          <small>Enter a SQL query.</small>
+        }
+      </label>
+      <button class="text-danger" [disabled]="disabled || yaml" (click)="handleButtonClick(entry)"
+        >Remove</button
+      >
+    </fieldset>
+  }
+  <button id="add-binding" class="button small secondary" [disabled]="disabled || yaml" (click)="add()"
+    >Add binding</button
+  >
+</section>

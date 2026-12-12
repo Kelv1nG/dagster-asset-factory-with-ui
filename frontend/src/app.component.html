@@ -1,0 +1,421 @@
+<wb-sidebar
+  [workspace]="model.workspace"
+  [reportId]="model.reportId"
+  [reportLocation]="model.reportLocation"
+  [view]="model.view"
+  [busy]="!model.config || workbench.busy"
+  [createBusy]="!model.workspace || workbench.busy"
+  [working]="model.working"
+  [theme]="theme"
+  [onreport]="selectReportForView"
+  [onview]="handleSidebarView"
+  [oncreate]="createReportForView"
+  [onduplicate]="forwardDuplicate"
+  [ontheme]="forwardChangeTheme"
+  [onfolders]="handleSidebarFolders"
+></wb-sidebar>
+
+<main>
+  <header class="topbar">
+    <div
+      ><wb-icon name="folder" [size]="16"></wb-icon><span>Workspace</span><span class="divider">/</span
+      ><strong>Reports</strong></div
+    >
+    <span id="build-id" class="prototype-tag" title="Application build"
+      >Build {{ model.workspace?.build_id || 'development' }}</span
+    >
+  </header>
+
+  @if (model.view === 'catalog') {
+    @if (batchState.review) {
+      <section class="section-card workspace-card" aria-labelledby="batch-review-heading">
+        <header class="section-card-heading">
+          <div
+            ><h2 id="batch-review-heading" tabindex="-1" focusHeading>Review batch</h2
+            ><p>Report period · {{ batchState.review.month }}</p></div
+          >
+        </header>
+        <ul class="batch-review-list">
+          @for (report of batchState.review.reports; track `${report.location}/${report.report_id}`) {
+            <li
+              >{{ title(report.report_id) }} <span class="count-tag">{{ title(report.location) }}</span></li
+            >
+          }
+        </ul>
+        @if (dirtyReview) {
+          <p class="notice">Save the selected report with unsaved changes before starting this batch.</p>
+        }
+        @if (batchState.error) {
+          <p id="batch-submit-error" class="notice" role="status">{{ batchState.error }}</p>
+        }
+        <div class="batch-actions">
+          <button class="button secondary" [disabled]="batchState.working" (click)="batches.cancelReview()"
+            >Back to reports</button
+          >
+          <button
+            id="submit-batch"
+            class="button primary"
+            [disabled]="batchState.working || dirtyReview"
+            (click)="submitBatch()"
+          >
+            @if (batchState.working) {
+              Submitting…
+            } @else {
+              Run {{ batchState.review.reports.length }}
+              {{ batchState.review.reports.length === 1 ? 'report' : 'reports' }}
+            }
+          </button>
+        </div>
+      </section>
+    } @else {
+      @if (batchState.error) {
+        <p class="notice" role="status">{{ batchState.error }}</p>
+      }
+      <wb-reports-view
+        [reports]="model.workspace?.reports || []"
+        [selected]="batchState.selectedReports"
+        [month]="batchState.month"
+        [working]="model.working || !model.workspace"
+        [dirtyReport]="dirtyReport"
+        [busyBatch]="batches.busyBatch"
+        [onselect]="handleReportsViewSelect"
+        [onperiod]="handleReportsViewPeriod"
+        [onopen]="selectReportForView"
+        [oncreate]="createReportForView"
+        [onreview]="handleReportsViewReview"
+      ></wb-reports-view>
+    }
+  } @else {
+    @if (model.view === 'run-history') {
+      <div class="workspace-history">
+        <h1 tabindex="-1" focusHeading>Run history</h1>
+        @if (batchState.error) {
+          <p class="notice" role="status">{{ batchState.error }}</p>
+        }
+        <wb-batch-run-view
+          [records]="batchState.records"
+          [batch]="batches.selected"
+          [working]="batchState.working"
+          [unfinished]="batches.busyBatch"
+          [onselect]="handleBatchRunViewSelect"
+          [onresume]="resumeForView"
+          [onretry]="forwardRetryBatch"
+          [onrun]="openRunForView"
+        ></wb-batch-run-view>
+        @if (batchState.loadingRun) {
+          <p role="status">Opening run details…</p>
+        } @else {
+          @if (batchState.childRun) {
+            <section class="run-detail-card" aria-label="Selected run details">
+              <button class="link-button" (click)="batches.closeRun()">Close run details</button>
+              <wb-run-activity
+                [run]="batchState.childRun"
+                [files]="batchState.childFiles"
+                [open]="true"
+                [ontoggle]="closeRunForView"
+              ></wb-run-activity>
+            </section>
+          }
+        }
+        <wb-run-history [runs]="model.runs" [onselect]="handleRunHistorySelect"></wb-run-history>
+      </div>
+    } @else {
+      <section class="page-heading" aria-label="Report controls">
+        <div>
+          <p class="eyebrow">REPORT WORKFLOW</p>
+          <div class="report-title-row">
+            <h1 id="report-title">{{ title(model.reportId) }}</h1>
+            <span id="report-location" class="count-tag" [title]="model.reportPath"
+              >{{ title(model.reportLocation) }} report</span
+            >
+          </div>
+          <p class="description">From source workbook to finished report, one step at a time.</p>
+        </div>
+        <div class="heading-actions">
+          <button
+            id="report-output-settings"
+            class="button secondary"
+            [disabled]="!model.config || workbench.busy"
+            (click)="handleReportOutputSettingsClick()"
+          >
+            <wb-icon name="folder" [size]="16"></wb-icon>Output settings
+          </button>
+          <button
+            id="duplicate"
+            class="button secondary"
+            [disabled]="!model.config || workbench.busy"
+            (click)="duplicate()"
+          >
+            <wb-icon name="copy" [size]="16"></wb-icon
+            >{{ model.reportLocation === 'shared' ? 'Save local copy' : 'Save a copy' }}
+          </button>
+          <button
+            id="save"
+            class="button secondary"
+            [disabled]="!model.config || workbench.busy"
+            (click)="workbench.save()"
+          >
+            <wb-icon name="save" [size]="16"></wb-icon
+            >{{ model.working ? 'Working…' : `Save ${model.reportLocation} report` }}
+          </button>
+          <button
+            id="run"
+            class="button primary"
+            [disabled]="!model.config || workbench.busy"
+            (click)="workbench.run()"
+          >
+            <wb-icon name="play" [size]="16"></wb-icon>{{ workbench.activeRun ? 'Running…' : 'Run report' }}
+          </button>
+        </div>
+      </section>
+
+      <div class="view-bar">
+        <div class="tabs" role="tablist" aria-label="Report views">
+          @for (
+            item1 of [
+              ['workflow', 'Workflow', 'workflow'],
+              ['assets', 'Assets', 'layers'],
+              ['runs', 'Runs', 'history'],
+            ];
+            track $index
+          ) {
+            @let view = item1[0];
+            @let label = item1[1];
+            @let icon = item1[2];
+            <button
+              [id]="`tab-${view}`"
+              class="tab"
+              [class.active]="model.view === view"
+              role="tab"
+              [attr.aria-selected]="model.view === view"
+              (click)="handleButtonClick(view)"
+            >
+              <wb-icon [name]="icon" [size]="16"></wb-icon>{{ label }}
+              @if (view === 'assets') {
+                <span class="count-tag">{{ workbench.nodes.length }}</span>
+              }
+            </button>
+          }
+        </div>
+        <label class="month-picker">
+          <span>Report period</span>
+          <input
+            id="month"
+            type="month"
+            min="2026-10"
+            [value]="model.month"
+            [disabled]="model.working"
+            aria-label="Report period"
+            (change)="workbench.selectMonth($any($event).currentTarget.value)"
+          />
+        </label>
+      </div>
+
+      @if (model.notice) {
+        <div
+          id="notice"
+          class="notice"
+          [class.info]="model.noticeKind === 'info'"
+          role="status"
+          aria-live="polite"
+        >
+          {{ model.notice }}
+          @if (model.conflict) {
+            <div class="conflict-actions">
+              <button
+                id="reload-report"
+                class="button small secondary"
+                [disabled]="workbench.busy"
+                (click)="workbench.reload()"
+                >Reload report</button
+              >
+              <button
+                id="save-local-copy"
+                class="button small secondary"
+                [disabled]="workbench.busy"
+                (click)="workbench.copyReport('local')"
+                >Save local copy</button
+              >
+            </div>
+          }
+        </div>
+      }
+
+      <div class="summary-bar">
+        <div>
+          <wb-icon name="workflow" [size]="16"></wb-icon>
+          <strong>{{ workbench.nodes.length }}</strong
+          ><span>nodes</span>
+          <span class="summary-separator"></span>
+          <strong>{{ workbench.edges.length }}</strong
+          ><span>connections</span>
+        </div>
+        <div class="latest-run">
+          @if (latest) {
+            <span>Latest run</span><wb-status-badge [status]="latest.status"></wb-status-badge>
+            @if (latest.duration) {
+              <span>· {{ latest.duration }}s</span>
+            }
+          } @else {
+            No runs for this month yet
+          }
+        </div>
+        <span id="draft-state" class="draft-state" [class.unsaved]="model.dirty">{{
+          model.dirty ? 'Unsaved changes' : 'All changes saved'
+        }}</span>
+      </div>
+
+      @if (model.config) {
+        <ng-template #editor>
+          @if (model.view === 'workflow') {
+            <wb-workflow-canvas
+              [config]="model.config"
+              [layout]="model.layout"
+              [selected]="model.selected"
+              [statuses]="latest?.asset_nodes || latest?.nodes || {}"
+              [busy]="workbench.busy"
+              [onselect]="handleWorkflowCanvasSelect"
+              [onmove]="forwardMoveNode"
+              [onconnect]="changeConnectionForView"
+              [ondisconnect]="handleWorkflowCanvasDisconnect"
+              [onadd]="handleWorkflowCanvasAdd"
+              [onarrange]="handleWorkflowCanvasArrange"
+            ></wb-workflow-canvas>
+          } @else {
+            @if (model.view === 'assets') {
+              <wb-assets-view
+                [nodes]="workbench.nodes"
+                [edges]="workbench.edges"
+                [outputs]="model.outputs"
+                [statuses]="latest?.asset_nodes || latest?.nodes || {}"
+                [month]="model.month"
+                [workspacePath]="model.workspace?.path"
+                [onfeedback]="toastForView"
+              ></wb-assets-view>
+            } @else {
+              <wb-run-history
+                [runs]="model.runs"
+                [reportId]="model.reportId"
+                [location]="model.reportLocation"
+                [selectedRun]="model.selectedRun"
+                [onselect]="selectRunForView"
+              ></wb-run-history>
+            }
+          }</ng-template
+        ><ng-template #settings>
+          <wb-node-settings
+            [node]="selectedNode"
+            [config]="model.config"
+            [sql]="model.sql"
+            [invalidValues]="model.invalidValues"
+            [busy]="workbench.busy"
+            [month]="model.month"
+            [location]="model.reportLocation"
+            [bindingDraft]="workbench.bindingDrafts.get(selectedNode?.settings)"
+            [onbindings]="updateBindingsForView"
+            [onfield]="updateFieldForView"
+            [onsql]="forwardUpdateSql"
+            [ondependency]="changeConnectionForView"
+            [onrename]="renameForView"
+            [onremove]="removeForView"
+            [onrun]="runAssetForView"
+          ></wb-node-settings> </ng-template
+        ><ng-template #activity>
+          <wb-run-activity
+            [run]="workbench.displayRun"
+            [files]="workbench.activityFiles"
+            [open]="model.activityOpen"
+            [activeRun]="workbench.activeRun"
+            [canceling]="model.canceling"
+            [oncancel]="cancelRunForView"
+            [ontoggle]="handleRunActivityToggle"
+          ></wb-run-activity> </ng-template
+        ><wb-workspace-panels
+          [showSettings]="model.view === 'workflow'"
+          [activityOpen]="model.activityOpen"
+          [editor]="editor"
+          [settings]="settings"
+          [activity]="activity"
+        >
+        </wb-workspace-panels>
+      } @else {
+        <div class="empty-state">
+          <wb-icon name="folder" [size]="30"></wb-icon>
+          <strong>{{
+            model.working
+              ? 'Opening your workspace…'
+              : model.workspace
+                ? 'Choose a report or create a new one'
+                : 'Workspace unavailable'
+          }}</strong>
+          @if (!model.working) {
+            @if (model.workspace) {
+              <button class="button primary" [disabled]="workbench.busy" (click)="workbench.createReport()"
+                >Create report</button
+              >
+            }
+            <button class="button secondary" (click)="workbench.init()">Try again</button>
+          }
+        </div>
+      }
+    }
+  }
+
+  <footer class="page-footer"
+    ><span
+      >Output:
+      {{
+        model.config?.output_storage?.root ||
+          (!model.config?.output_storage && model.config?.storage_path) ||
+          model.workspace?.report_settings?.output_root ||
+          model.workspace?.report_settings?.default_output_root ||
+          'Inside your sandbox: output'
+      }}</span
+    ><span>No schedules · Run when you’re ready</span></footer
+  >
+</main>
+
+@if (model.toast) {
+  <div class="toast" role="status" aria-live="polite">{{ model.toast }}</div>
+}
+@if (model.dialog) {
+  <wb-name-dialog
+    [request]="model.dialog"
+    [reportId]="model.reportId"
+    [existingNames]="existingNamesValue()"
+    [existingModelNames]="model.dialog.action === 'add' &amp;&amp; model.dialog.type === 'dbt_table' ? defaultDbtModelNames : []"
+    [reportNames]="model.workspace?.reports || []"
+    [sharedAvailable]="Boolean(model.workspace?.report_settings?.shared_reports_path)"
+    [onsubmit]="submitNameForView"
+    [oncancel]="handleNameDialogCancel"
+  ></wb-name-dialog>
+}
+@if (model.foldersOpen) {
+  <wb-report-folders
+    [settings]="model.workspace?.report_settings"
+    [reportId]="model.reportId"
+    [month]="model.month"
+    [location]="model.reportLocation"
+    [outputFilename]="outputFilenameValue()"
+    [busy]="model.working"
+    [error]="model.notice"
+    [onsubmit]="configureFoldersForView"
+    [oncancel]="handleReportFoldersCancel"
+  ></wb-report-folders>
+}
+@if (reportOutputOpen && model.config) {
+  @for (key2 of [model.config]; track key2) {
+    <wb-report-output-settings
+      [storage]="model.config.output_storage"
+      [defaults]="model.workspace?.report_settings"
+      [reportId]="model.reportId"
+      [month]="model.month"
+      [location]="model.reportLocation"
+      [filename]="outputFilenameValue()"
+      [writable]="model.reportWritable"
+      [legacyPath]="model.config.storage_path"
+      [onapply]="handleReportOutputSettingsApply"
+      [oncancel]="handleReportOutputSettingsCancel"
+    ></wb-report-output-settings>
+  }
+}

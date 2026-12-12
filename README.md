@@ -23,7 +23,7 @@ Workbench supports editable nodes and dependencies and runs reports with progres
 asset outputs, and persistent history. **Run report** runs the graph; select a node
 and choose **Run this asset** to rerun just that step, or **Cancel run** to stop
 active work. FastAPI delegates execution to a private local Dagster service.
-The Svelte UI includes dark and light
+The Angular UI includes dark and light
 themes; its built assets are included, so analysts do not need npm. See the
 [UI guide](docs/UI.md) for launch and frontend development instructions.
 

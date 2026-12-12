@@ -130,7 +130,7 @@ class AnalystUITest(unittest.TestCase):
     def test_static_ui_and_workbook_download(self):
         status, html = http(self.workspace, "/")
         self.assertEqual(status, 200)
-        self.assertIn(b'id="app"', html)
+        self.assertIn(b'<wb-app id="app">', html)
         assets = re.findall(rb'(?:src|href)="(/assets/[^\"]+)"', html)
         self.assertGreaterEqual(len(assets), 2)
         for asset in assets:

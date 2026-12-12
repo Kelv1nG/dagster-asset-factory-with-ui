@@ -1,0 +1,56 @@
+<div
+  id="workbench-panels"
+  class="panels"
+  [class.stacked]="stacked"
+  [class.collapsed]="!activityOpen"
+  #containerRef
+  [style.--settings-width]="`${settingsWidth}px`"
+  [style.--editor-height]="`${canvasHeight}px`"
+  [style.--activity-height]="`${activityHeight}px`"
+>
+  <div
+    class="editor-row"
+    [class.with-settings]="showSettings &amp;&amp; !stacked"
+    [class.stacked-settings]="showSettings &amp;&amp; stacked"
+  >
+    <div class="editor-pane" [class.workflow]="showSettings"
+      ><ng-container [ngTemplateOutlet]="editor"></ng-container
+    ></div>
+    @if (showSettings) {
+      @if (!stacked) {
+        <wb-resize-handle
+          orientation="vertical"
+          label="Resize asset settings"
+          [value]="settingsWidth"
+          [min]="240"
+          [max]="maxSettings"
+          [reverse]="true"
+          [onresize]="handleResizeHandleResize"
+          [onreset]="handleResizeHandleReset"
+        ></wb-resize-handle>
+      }
+      <div class="settings-pane"><ng-container [ngTemplateOutlet]="settings"></ng-container></div>
+    }
+  </div>
+
+  <wb-resize-handle
+    orientation="horizontal"
+    [label]="showSettings ? 'Resize workflow canvas' : 'Resize upper panel'"
+    [value]="canvasHeight"
+    [min]="180"
+    [onresize]="handleResizeHandleResize1"
+    [onreset]="handleResizeHandleReset2"
+  ></wb-resize-handle>
+  <div class="activity-pane"><ng-container [ngTemplateOutlet]="activity"></ng-container></div>
+  @if (activityOpen) {
+    <wb-resize-handle
+      orientation="horizontal"
+      label="Resize run activity"
+      [value]="activityHeight"
+      [min]="160"
+      [max]="1000"
+      [onresize]="handleResizeHandleResize3"
+      [onreset]="handleResizeHandleReset4"
+    ></wb-resize-handle>
+  }
+</div>

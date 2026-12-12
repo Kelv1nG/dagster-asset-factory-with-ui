@@ -1,0 +1,46 @@
+.resize-handle {
+  display: grid;
+  place-items: center;
+  min-width: 12px;
+  min-height: 12px;
+  border-radius: 5px;
+  touch-action: none;
+  user-select: none;
+}
+
+.resize-handle::before {
+  content: '';
+  border-radius: 3px;
+  background: var(--border);
+}
+
+[aria-orientation='vertical'] {
+  cursor: ew-resize;
+}
+
+[aria-orientation='vertical']::before {
+  width: 3px;
+  height: 30px;
+}
+
+[aria-orientation='horizontal'] {
+  cursor: ns-resize;
+}
+
+[aria-orientation='horizontal']::before {
+  width: 36px;
+  height: 3px;
+}
+
+.resize-handle:hover,
+.resize-handle:focus-visible,
+.dragging {
+  background: var(--accent-soft);
+  outline: none;
+}
+
+.resize-handle:hover::before,
+.resize-handle:focus-visible::before,
+.dragging::before {
+  background: var(--accent);
+}

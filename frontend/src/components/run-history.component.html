@@ -1,0 +1,57 @@
+<section class="section-card" id="runs-view" aria-label="Run history">
+  <header class="section-card-heading">
+    <div
+      ><h2>{{ reportId ? 'Run history' : 'Recent runs' }}</h2
+      ><p>{{
+        reportId ? 'Runs for this report, across all periods.' : 'Individual runs across reports and periods.'
+      }}</p></div
+    >
+    <span class="count-tag">{{ entries.length }} runs</span>
+  </header>
+  @if (entries.length) {
+    <div class="table-scroll">
+      <table>
+        <thead
+          ><tr>
+            @if (!reportId) {
+              <th>Report</th>
+            }
+            <th>Started</th><th>Period</th><th>Status</th><th>Duration</th><th>Details</th></tr
+          ></thead
+        >
+        <tbody>
+          @for (run of entries; track run.id) {
+            <tr [class.selected]="selectedRun === run.id">
+              @if (!reportId) {
+                <td>{{ title(run.report_id) }} · {{ title(run.report_location || 'local') }}</td>
+              }
+              <td>{{ startedAt(run) }}</td>
+              <td
+                ><strong>{{ run.month }}</strong>
+                @if (run.asset_id) {
+                  <div>Asset: {{ run.asset_id }}</div>
+                }
+              </td>
+              <td><wb-status-badge [status]="run.status"></wb-status-badge></td>
+              <td>{{ run.duration !== undefined ? `${run.duration}s` : '—' }}</td>
+              <td>
+                <button
+                  class="link-button"
+                  [attr.data-run]="run.id"
+                  [attr.aria-label]="`View run ${run.month} ${run.status}`"
+                  (click)="onselect(run)"
+                  ><code>{{ run.id.slice(0, 8) }}</code></button
+                >
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  } @else {
+    <div class="empty-state"
+      ><wb-icon name="history" [size]="30"></wb-icon><strong>No runs yet</strong
+      ><p>Run your report to start building its history.</p></div
+    >
+  }
+</section>

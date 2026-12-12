@@ -1,0 +1,105 @@
+import { AfterViewInit, Component, ElementRef, Input, OnDestroy, ViewChild } from '@angular/core';
+import { TYPES } from '../lib/graph.mjs';
+import { IconComponent } from './icon.component';
+import { FormsModule } from '@angular/forms';
+
+@Component({
+  selector: 'wb-name-dialog',
+  templateUrl: './name-dialog.component.html',
+  styleUrl: './name-dialog.component.css',
+  imports: [IconComponent, FormsModule],
+})
+export class NameDialogComponent implements AfterViewInit, OnDestroy {
+  @Input() request: any;
+
+  @Input() reportId: any;
+
+  @Input() existingNames: any;
+
+  @Input() existingModelNames: any = [];
+
+  @Input() reportNames: any = [];
+
+  @Input() sharedAvailable: any = false;
+
+  @Input() onsubmit: any;
+
+  @Input() oncancel: any;
+
+  @ViewChild('dialogRef', { static: true }) private dialogRef?: ElementRef<HTMLDialogElement>;
+  get dialog() {
+    return this.dialogRef?.nativeElement;
+  }
+
+  name = '';
+
+  @ViewChild('nameInputRef', { static: true }) private nameInputRef?: ElementRef<HTMLInputElement>;
+  get nameInput() {
+    return this.nameInputRef?.nativeElement;
+  }
+
+  destination = 'local';
+
+  get duplicate() {
+    return this.request.action === 'copy';
+  }
+
+  get creating() {
+    return this.request.action === 'create';
+  }
+
+  get renaming() {
+    return this.request.action === 'rename';
+  }
+
+  get reportAction() {
+    return this.duplicate || this.creating;
+  }
+
+  private cleanup?: () => void;
+  ngAfterViewInit() {
+    queueMicrotask(() => {
+      this.cleanup = this.mount() || undefined;
+    });
+  }
+  ngOnDestroy() {
+    this.cleanup?.();
+  }
+  private mount(): void | (() => void) {
+    this.name = this.request.initialName || (this.duplicate ? `${this.reportId}_copy` : '');
+    this.destination = this.request.location || 'local';
+    this.dialog.showModal();
+    this.nameInput.focus();
+  }
+
+  submit(event: any) {
+    event.preventDefault();
+    const names = this.reportAction
+      ? this.reportNames
+          .filter((report) => (report.location || 'local') === this.destination)
+          .map((report) => report.id)
+      : this.existingNames;
+    if (names.some((existing) => existing.toLowerCase() === this.name.trim().toLowerCase())) {
+      this.nameInput.setCustomValidity('Choose a name that is not already used.');
+      this.nameInput.reportValidity();
+      return;
+    }
+    if (
+      this.request.action === 'add' &&
+      this.request.type === 'dbt_table' &&
+      this.existingModelNames.some((existing) => existing.toLowerCase() === this.name.trim().toLowerCase())
+    ) {
+      this.nameInput.setCustomValidity('A SQL model already uses this name. Choose another asset name.');
+      this.nameInput.reportValidity();
+      return;
+    }
+    this.onsubmit(this.name.trim(), this.destination);
+  }
+
+  readonly TYPES = TYPES;
+
+  handleNameDialogCancel(event: any) {
+    event.preventDefault();
+    this.oncancel();
+  }
+}

@@ -1,0 +1,587 @@
+import { api, outputsUrl, reportUrl } from './api.js';
+import { connect, disconnect, nodesFor, edgesFor, removeNode, renameNode } from './graph.mjs';
+import { FIELD_LABELS, bindingEntries, bindingNameError, bindingsFromYaml, bindingTypes, excelSelectionMode, parseSetting, stopBodyMode } from './settings.js';
+
+export function createWorkbench() {
+  const model = {
+    workspace: null,
+    reportId: 'monthly_sales',
+    reportLocation: 'local',
+    reportPath: '',
+    reportWritable: true,
+    revision: null,
+    conflict: false,
+    foldersOpen: false,
+    config: null,
+    sql: {},
+    layout: {},
+    selected: null,
+    month: '2026-10',
+    view: 'workflow',
+    dirty: false,
+    working: false,
+    canceling: false,
+    polling: false,
+    runs: [],
+    outputs: [],
+    selectedRun: null,
+    historyOutputs: [],
+    invalidValues: {},
+    notice: '',
+    noticeKind: 'error',
+    toast: '',
+    dialog: null,
+    activityOpen: true,
+  };
+  let toastTimer;
+  let refreshVersion = 0;
+  const bindingDrafts = new Map();
+  const extractionDrafts = new WeakMap();
+
+  const currentRun = () => model.runs.find(
+    (run) => run.report_id === model.reportId && run.month === model.month
+      && (run.report_location || 'local') === model.reportLocation,
+  );
+  const activeRun = () => model.runs.find(
+    (run) => ['QUEUED', 'RUNNING', 'CANCELING'].includes(run.status),
+  );
+
+  function notify(message = '', kind = 'error') {
+    model.notice = message;
+    model.noticeKind = kind;
+  }
+
+  function toast(message) {
+    clearTimeout(toastTimer);
+    model.toast = message;
+    toastTimer = setTimeout(() => { model.toast = ''; }, 3500);
+  }
+
+  function changed() {
+    model.dirty = true;
+  }
+
+  async function perform(action) {
+    if (model.working) return;
+    // Pending polls describe the state before this action and must not replace
+    // a newly queued run or a newly selected report when they finish later.
+    refreshVersion += 1;
+    model.working = true;
+    notify();
+    try {
+      await action();
+    } catch (error) {
+      model.conflict = error.status === 409 && (!error.code || error.code === 'report_conflict');
+      notify(error.message);
+    } finally {
+      model.working = false;
+    }
+  }
+
+  async function refreshRuns() {
+    const version = ++refreshVersion;
+    const { reportId, month, reportLocation } = model;
+    const selectedId = model.selectedRun;
+    const [runs, outputs] = await Promise.all([
+      api('/api/runs'),
+      api(outputsUrl(reportId, month, reportLocation)),
+    ]);
+    const selected = selectedId && runs.find((run) => run.id === selectedId);
+    const history = selected ? await api(outputsUrl(selected.report_id, selected.month,
+      selected.report_location || 'local', selected.backend === 'dagster-api' ? selected.id : undefined)) : [];
+    if (version !== refreshVersion || reportId !== model.reportId || month !== model.month
+      || reportLocation !== model.reportLocation) return;
+    model.runs = runs;
+    model.outputs = outputs;
+    if (model.selectedRun === selectedId) model.historyOutputs = history;
+  }
+
+  async function loadReport(reportId, location = 'local') {
+    const [report, workspace] = await Promise.all([
+      api(reportUrl(reportId, location)),
+      api('/api/workspace'),
+    ]);
+    model.reportId = reportId;
+    model.reportLocation = report.location || location;
+    model.reportPath = report.path || '';
+    model.reportWritable = report.writable !== false;
+    model.revision = report.revision;
+    model.conflict = false;
+    model.workspace = workspace;
+    bindingDrafts.clear();
+    model.config = report.configuration;
+    model.sql = report.sql;
+    model.layout = report.layout;
+    model.selected = report.configuration.steps.raw ? 'raw' : Object.keys(report.configuration.steps)[0];
+    model.selectedRun = null;
+    model.invalidValues = {};
+    model.dirty = false;
+    await refreshRuns();
+    if (workspace.warnings?.length) notify(workspace.warnings.join('\n'));
+  }
+
+  function destinationOwner(name, value) {
+    return Object.entries(model.config.steps).find(([otherName, step]) => otherName !== name
+      && (step.type === 'excel_table' || step.type === 'dbt_table')
+      && typeof step.target_table === 'string'
+      && step.target_table.toLowerCase() === value.toLowerCase())?.[0];
+  }
+
+  function reconcileDestinationDrafts() {
+    for (const [key, text] of Object.entries(model.invalidValues)) {
+      if (!key.endsWith(':target_table')) continue;
+      const name = key.slice(0, -':target_table'.length);
+      const step = model.config.steps[name];
+      if (!step || (step.type !== 'excel_table' && step.type !== 'dbt_table')) continue;
+      let value;
+      try {
+        value = parseSetting('target_table', text);
+      } catch {
+        continue;
+      }
+      if (destinationOwner(name, value)) continue;
+      step.target_table = value;
+      delete model.invalidValues[key];
+    }
+  }
+
+  function draft() {
+    reconcileDestinationDrafts();
+    if (Object.keys(model.invalidValues).length) {
+      throw new Error('Correct the highlighted settings before saving.');
+    }
+    if (!Object.keys(model.config.steps).length) {
+      throw new Error('Add at least one processing step before saving.');
+    }
+    const destinations = new Map();
+    for (const [name, settings] of Object.entries(model.config.steps)) {
+      if (settings.type === 'excel_report' && !bindingsFromYaml(settings)) {
+        const entries = bindingDrafts.get(settings) ?? bindingEntries(settings);
+        for (const entry of entries) {
+          const error = bindingNameError(entry, entries);
+          if (error) throw new Error(`${name}: ${error}`);
+          if (!entry.sql?.trim()) throw new Error(`${name}: Enter SQL for ${entry.name}.`);
+        }
+      }
+      if (settings.type === 'excel_table' || settings.type === 'dbt_table') {
+        if (settings.target_table != null || settings.type === 'excel_table') {
+          try {
+            parseSetting('target_table', settings.target_table);
+          } catch (error) {
+            throw new Error(`${name}: ${error.message}`);
+          }
+          const key = settings.target_table.toLowerCase();
+          if (destinations.has(key)) {
+            throw new Error(`${name}: Destination table ${settings.target_table} is already used by ${destinations.get(key)}.`);
+          }
+          destinations.set(key, name);
+        }
+      }
+      if (settings.type !== 'excel_table' || settings.table_name != null) continue;
+      const mode = stopBodyMode(settings);
+      if (mode === 'default') continue;
+      if (!settings[mode].trim()) {
+        throw new Error(`${name}: Enter a value for ${FIELD_LABELS[mode]}.`);
+      }
+      if (!settings.marker_header?.trim()) {
+        throw new Error(`${name}: Choose a header in ${FIELD_LABELS.marker_header}.`);
+      }
+    }
+    return {
+      configuration: model.config,
+      layout: model.layout,
+      sql: model.sql,
+      revision: model.revision,
+    };
+  }
+
+  async function saveReport() {
+    const saved = await api(reportUrl(model.reportId, model.reportLocation), 'PUT', draft());
+    model.revision = saved.revision;
+    model.reportPath = saved.path || model.reportPath;
+    model.conflict = false;
+    model.dirty = false;
+  }
+
+  function updateField(node, key, text) {
+    const draftKey = `${node.id}:${key}`;
+    try {
+      const value = parseSetting(key, text);
+      if (key === 'target_table') {
+        const owner = destinationOwner(node.id, value);
+        if (owner) throw new Error(`${value} is already used by ${owner}.`);
+      }
+      if (key === 'extraction_mode') {
+        if (!['table_name', 'columns'].includes(value)) {
+          throw new Error('Choose Excel Table or Column headers.');
+        }
+        const settings = node.settings;
+        const previousMode = excelSelectionMode(settings);
+        if (value !== previousMode) {
+          const inactive = extractionDrafts.get(settings) || {};
+          if (value === 'columns') {
+            inactive.table_name = settings.table_name;
+            delete settings.table_name;
+            settings.columns = inactive.columns ?? [];
+            for (const markerKey of ['stop_at', 'stop_before', 'marker_header']) {
+              if (inactive[markerKey] != null) settings[markerKey] = inactive[markerKey];
+            }
+            if (settings.stop_at == null && settings.stop_before == null) {
+              if (inactive.blank_rows != null) settings.blank_rows = inactive.blank_rows;
+              if (inactive.blankRowsDraft !== undefined) {
+                model.invalidValues[`${node.id}:blank_rows`] = inactive.blankRowsDraft;
+              }
+            }
+            if (inactive.columnsDraft !== undefined) {
+              model.invalidValues[`${node.id}:columns`] = inactive.columnsDraft;
+            }
+          } else {
+            const activeBodyMode = stopBodyMode(settings);
+            inactive.columns = settings.columns;
+            inactive.columnsDraft = model.invalidValues[`${node.id}:columns`];
+            for (const markerKey of ['stop_at', 'stop_before', 'marker_header']) {
+              inactive[markerKey] = settings[markerKey];
+              delete settings[markerKey];
+            }
+            if (settings.blank_rows != null) inactive.blank_rows = settings.blank_rows;
+            if (activeBodyMode === 'default') {
+              inactive.blankRowsDraft = model.invalidValues[`${node.id}:blank_rows`];
+            }
+            delete settings.blank_rows;
+            delete model.invalidValues[`${node.id}:blank_rows`];
+            delete settings.columns;
+            settings.table_name = inactive.table_name ?? '';
+          }
+          extractionDrafts.set(settings, inactive);
+        }
+        if (value === 'table_name') delete model.invalidValues[`${node.id}:columns`];
+        delete model.invalidValues[`${node.id}:table_name`];
+      } else if (key === 'stop_body') {
+        const settings = node.settings;
+        const previousMode = stopBodyMode(settings);
+        const inactive = extractionDrafts.get(settings) || {};
+        const marker = settings[previousMode] ?? '';
+        if (previousMode === 'default' && value !== 'default') {
+          if (settings.blank_rows != null) inactive.blank_rows = settings.blank_rows;
+          inactive.blankRowsDraft = model.invalidValues[`${node.id}:blank_rows`];
+          delete settings.blank_rows;
+          delete model.invalidValues[`${node.id}:blank_rows`];
+        }
+        delete settings.stop_before;
+        delete settings.stop_at;
+        if (value === 'default') {
+          delete settings.marker_header;
+          if (inactive.blank_rows != null) settings.blank_rows = inactive.blank_rows;
+          if (inactive.blankRowsDraft !== undefined) {
+            model.invalidValues[`${node.id}:blank_rows`] = inactive.blankRowsDraft;
+          }
+        } else settings[value] = marker;
+        extractionDrafts.set(settings, inactive);
+      } else if ((key === 'source' || key === 'marker_header' || key === 'delivery_folder') && !value.trim()) {
+        delete node.settings[key];
+      } else {
+        if (key === 'columns' && node.settings.columns?.includes(node.settings.marker_header)
+          && !value.includes(node.settings.marker_header)) {
+          delete node.settings.marker_header;
+        }
+        node.settings[key] = value;
+      }
+      if (key === 'source' && value) delete node.settings.source_path;
+      if (node.type === 'source' && key === 'filename_mode') {
+        if (value === 'original') delete node.settings.output_filename;
+        else node.settings.output_filename ??= `${node.name}.xlsx`;
+      }
+      if (node.type === 'source' && key === 'output_filename') node.settings.filename_mode = 'custom';
+      delete model.invalidValues[draftKey];
+      if (key === 'target_table') reconcileDestinationDrafts();
+      notify();
+    } catch (error) {
+      model.invalidValues[draftKey] = text;
+      notify(`Check ${FIELD_LABELS[key]}: ${error.message}`);
+    }
+    changed();
+  }
+
+  function changeConnection(source, target, enabled = true) {
+    try {
+      if (enabled) connect(model.config, source, target);
+      else disconnect(model.config, source, target);
+      notify();
+      changed();
+      return true;
+    } catch (error) {
+      notify(error.message);
+      return false;
+    }
+  }
+
+  function addNode(name, type) {
+    const config = model.config;
+    const firstInput = type === 'dbt_table'
+      ? Object.entries(config.steps).find(([, step]) => step.type === 'excel_table' && step.target_table)
+      : null;
+    if (type === 'source') {
+      config.sources ||= {};
+      config.sources[name] = { path: 'source.xlsx', filename_mode: 'original' };
+      model.selected = `source:${name}`;
+    } else {
+      const settings = {
+        excel_table: {
+          source: Object.keys(config.sources || {})[0] || '',
+          sheet: 'Sales', columns: [], target_table: `inputs.${name}`,
+        },
+        dbt_table: { depends_on: firstInput ? [firstInput[0]] : [], dbt_model: name, target_table: `processed.${name}` },
+        excel_report: {
+          depends_on: [], template_path: 'template.xlsx', output_filename: `${name}.xlsx`,
+          table_bindings: {}, row_bindings: {}, scalar_bindings: {},
+        },
+      }[type];
+      config.steps[name] = { type, ...settings };
+      if (type === 'dbt_table') {
+        model.sql[name] = `select *\nfrom ${firstInput?.[1].target_table || 'inputs.data'}\n`;
+      }
+      model.selected = name;
+    }
+    model.layout = {};
+    changed();
+  }
+
+  function startRun(assetId) {
+    const { reportId, month, reportLocation } = model;
+    return perform(async () => {
+      if (model.dirty) await saveReport();
+      let run;
+      try {
+        run = await api('/api/runs', 'POST', {
+          report_id: reportId, month, location: reportLocation, revision: model.revision,
+          ...(assetId ? { asset_id: assetId } : {}),
+        });
+      } catch (error) {
+        if (error.status === 503) await refreshRuns().catch(() => {});
+        throw error;
+      }
+      model.runs.unshift({ ...run, nodes: {}, logs: [] });
+      model.selectedRun = run.id;
+      model.historyOutputs = [];
+      model.activityOpen = true;
+      toast(assetId ? `${assetId} started. Follow its progress below.` : 'Report started. Follow its progress below.');
+    });
+  }
+
+  return {
+    state: model,
+    notify,
+    toast,
+    changed,
+    updateField,
+    bindingDrafts,
+    updateBindings(node, entries) {
+      bindingDrafts.set(node.settings, entries);
+      if (entries.every((entry) => !bindingNameError(entry, entries) && entry.sql?.trim())) {
+        for (const type of bindingTypes) {
+          node.settings[`${type}_bindings`] = Object.fromEntries(
+            entries.filter((entry) => entry.type === type).map(({ name, sql }) => [name, sql]),
+          );
+        }
+      }
+      notify();
+      changed();
+    },
+    changeConnection,
+    get nodes() { return model.config ? nodesFor(model.config) : []; },
+    get edges() { return model.config ? edgesFor(model.config) : []; },
+    get currentRun() { return currentRun(); },
+    get activeRun() { return activeRun(); },
+    get busy() { return model.working || Boolean(activeRun()); },
+    get displayRun() {
+      return model.runs.find((run) => run.id === model.selectedRun) || currentRun();
+    },
+    get activityFiles() {
+      if (model.selectedRun) return model.historyOutputs;
+      const run = this.displayRun;
+      return run?.report_id === model.reportId && run?.month === model.month
+        && (run?.report_location || 'local') === model.reportLocation
+        ? model.outputs : model.historyOutputs;
+    },
+    async init() {
+      await perform(async () => {
+        const workspace = await api('/api/workspace');
+        model.workspace = workspace;
+        const first = workspace.reports[0];
+        if (first) await loadReport(first.id, first.location || 'local');
+        else if (workspace.warnings?.length) notify(workspace.warnings.join('\n'));
+      });
+    },
+    async selectReport(reportId, location = 'local') {
+      if (model.working) return;
+      const fromWorkspace = ['catalog', 'run-history'].includes(model.view);
+      if (fromWorkspace && model.config && model.reportId === reportId && model.reportLocation === location) {
+        model.view = 'workflow';
+        return;
+      }
+      if (model.dirty && !confirm('Discard your unsaved changes and switch reports?')) return;
+      await perform(async () => {
+        await loadReport(reportId, location);
+        if (fromWorkspace) model.view = 'workflow';
+      });
+    },
+    reload() {
+      if (model.dirty && !confirm('Discard your unsaved changes and reload this report?')) return;
+      return perform(() => loadReport(model.reportId, model.reportLocation));
+    },
+    configureFolders(settings) {
+      if (model.dirty && !confirm('Discard unsaved changes and switch report folders?')) return;
+      return perform(async () => {
+        await api('/api/settings', 'PUT', settings);
+        const workspace = await api('/api/workspace');
+        const first = workspace.reports[0];
+        const current = workspace.reports.find((report) => report.id === model.reportId && (report.location || 'local') === model.reportLocation);
+        const destination = settings.default_location === model.reportLocation ? current || first : first;
+        await loadReport(destination?.id || 'monthly_sales', destination?.location || 'local');
+        model.foldersOpen = false;
+        toast('Folder settings saved. New runs use the selected output layout.');
+      });
+    },
+    createReport() {
+      model.dialog = {
+        action: 'create', location: model.workspace?.report_settings?.default_location || 'local',
+      };
+    },
+    copyReport(location) {
+      const target = location || (model.reportLocation === 'shared' ? 'local'
+        : model.workspace?.report_settings?.default_location || 'local');
+      const sameNameExists = model.workspace?.reports.some(
+        (report) => report.id === model.reportId && (report.location || 'local') === target,
+      );
+      model.dialog = {
+        action: 'copy', location: target,
+        initialName: sameNameExists ? `${model.reportId}_${target === 'local' && model.reportLocation === 'shared' ? 'local' : 'copy'}` : model.reportId,
+      };
+    },
+    rename(node) {
+      model.dialog = {
+        action: 'rename', type: node.type, nodeId: node.id, initialName: node.name,
+      };
+    },
+    async selectMonth(month) {
+      if (!month || model.working) return;
+      model.month = month;
+      model.selectedRun = null;
+      try { await refreshRuns(); } catch (error) { notify(error.message); }
+    },
+    save() {
+      return perform(async () => {
+        await saveReport();
+        toast(`Report saved to ${model.reportLocation === 'shared' ? 'the shared folder' : 'your local folder'}.`);
+      });
+    },
+    run() {
+      return startRun();
+    },
+    runAsset(assetId) {
+      return startRun(assetId);
+    },
+    async cancelRun(launchId) {
+      if (model.canceling) return;
+      refreshVersion += 1;
+      model.canceling = true;
+      notify();
+      try {
+        const run = await api(`/api/runs/${encodeURIComponent(launchId)}/cancel`, 'POST');
+        const index = model.runs.findIndex((entry) => entry.id === launchId);
+        if (index >= 0) model.runs[index] = { ...model.runs[index], ...run };
+        toast(run.status === 'CANCELING' ? 'Cancellation requested.' : 'Run status updated.');
+      } catch (error) {
+        notify(error.message);
+      } finally {
+        model.canceling = false;
+      }
+    },
+    async selectRun(run) {
+      model.selectedRun = run.id;
+      model.activityOpen = true;
+      model.historyOutputs = [];
+      try {
+        const files = await api(outputsUrl(run.report_id, run.month, run.report_location || 'local', run.backend === 'dagster-api' ? run.id : undefined));
+        if (model.selectedRun === run.id) model.historyOutputs = files;
+      } catch (error) { notify(error.message); }
+    },
+    submitName(name, location = 'local') {
+      const { action, type, nodeId } = model.dialog;
+      if (action === 'create' && model.dirty
+        && !confirm('Discard your unsaved changes and create a new report?')) return;
+      if (action === 'rename') {
+        const oldName = nodeId.startsWith('source:') ? nodeId.slice(7) : nodeId;
+        if (name === oldName) {
+          model.dialog = null;
+          return;
+        }
+        try {
+          const newId = renameNode(model.config, nodeId, name);
+          for (const values of [model.layout, model.sql]) {
+            if (Object.hasOwn(values, nodeId)) {
+              values[newId] = values[nodeId];
+              delete values[nodeId];
+            }
+          }
+          for (const key of Object.keys(model.invalidValues)) {
+            if (key.startsWith(nodeId + ':')) {
+              model.invalidValues[newId + key.slice(nodeId.length)] = model.invalidValues[key];
+              delete model.invalidValues[key];
+            }
+          }
+          model.selected = newId;
+          model.dialog = null;
+          notify();
+          changed();
+        } catch (error) {
+          notify(error.message);
+        }
+        return;
+      }
+      model.dialog = null;
+      if (action === 'add') {
+        addNode(name, type);
+        return;
+      }
+      return perform(async () => {
+        if (action === 'create') {
+          await api('/api/reports/create', 'POST', { report_id: name, location });
+        } else {
+          await api('/api/reports', 'POST', {
+            report_id: name, copy_from: model.reportId,
+            copy_from_location: model.reportLocation, location, draft: draft(),
+          });
+        }
+        await loadReport(name, location);
+        if (action === 'create') {
+          model.view = 'workflow';
+          notify('Starter workflow created. Set your workbook path, worksheet and column headers, then the template and bindings before running.', 'info');
+          toast('Report created. Configure its starter nodes to get started.');
+        } else {
+          toast('Created an independent report copy.');
+        }
+      });
+    },
+    remove(node) {
+      if (!confirm(`Remove ${node.name} and its connections?`)) return;
+      bindingDrafts.delete(node.settings);
+      removeNode(model.config, node.id);
+      delete model.sql[node.id];
+      delete model.layout[node.id];
+      for (const key of Object.keys(model.invalidValues)) {
+        if (key.startsWith(node.id + ':')) delete model.invalidValues[key];
+      }
+      model.selected = null;
+      changed();
+    },
+    async poll() {
+      if (!model.config || model.polling || model.working) return;
+      model.polling = true;
+      try { await refreshRuns(); }
+      catch (error) { notify(`Connection to the local app was lost: ${error.message}`); }
+      finally { model.polling = false; }
+    },
+    destroy() { clearTimeout(toastTimer); },
+  };
+}

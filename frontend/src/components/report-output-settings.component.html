@@ -1,0 +1,80 @@
+<dialog #dialogRef (cancel)="handleDialogCancel($event)">
+  <form (submit)="handleFormSubmit($event)">
+    <h2>Report output settings</h2>
+    @if (!writable) {
+      <p>This shared report is read-only.</p>
+    }
+    @if (legacyPath && !storage && !adoptAppSettings) {
+      <p>This report uses a legacy storage path. Apply an override or use app settings to run it here.</p>
+    }
+    <label class="field">
+      Output folder
+      <input
+        id="report-output-root"
+        [value]="root"
+        [placeholder]="defaults?.output_root || defaults?.default_output_root || 'App output folder'"
+        [disabled]="!writable"
+        spellcheck="false"
+        (input)="root = $any($event.target).value"
+      />
+      <small>{{ root.trim() ? 'Report setting' : 'Using app settings' }}</small>
+    </label>
+    <label class="field">
+      Folder layout
+      <input
+        id="report-output-layout"
+        [value]="layout"
+        [placeholder]="defaults?.output_template || '{report}/{period}/{stage}'"
+        [disabled]="!writable"
+        spellcheck="false"
+        (input)="layout = $any($event.target).value"
+      />
+      <small
+        >{{ layout.trim() ? 'Report setting' : 'Using app settings' }} · Include {{ '{report}' }},
+        {{ '{period}' }}, and {{ '{stage}' }}.</small
+      >
+    </label>
+    @if (writable && (root || layout || (legacyPath && !storage && !adoptAppSettings))) {
+      <button type="button" class="button small secondary" (click)="handleButtonClick()"
+        >Use app settings</button
+      >
+    }
+    <div id="report-output-preview" aria-live="polite">
+      <h3>Folders for {{ month }}</h3>
+      @if (pending) {
+        <p>Checking paths…</p>
+      } @else {
+        @if (error) {
+          <p class="notice">{{ error }}</p>
+        } @else {
+          @if (preview) {
+            <dl>
+              @for (item1 of Object.entries(preview.directories || {}); track item1[0]) {
+                @let stage = item1[0];
+                @let path = item1[1];
+                <dt>{{ title(stage) }}</dt
+                ><dd
+                  ><code>{{ path }}</code></dd
+                >
+              }
+            </dl>
+          }
+        }
+      }
+    </div>
+    <div class="actions">
+      <button type="button" class="button secondary" (click)="oncancel($event)">{{
+        writable ? 'Cancel' : 'Close'
+      }}</button>
+      @if (writable) {
+        <button
+          id="apply-report-output-settings"
+          class="button primary"
+          type="submit"
+          [disabled]="needsAdoption || pending || Boolean(error)"
+          >Apply to draft</button
+        >
+      }
+    </div>
+  </form>
+</dialog>
