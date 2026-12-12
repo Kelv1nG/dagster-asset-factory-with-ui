@@ -160,6 +160,53 @@ The template's built-in `report_name` receives the report ID, preserving the
 existing template API. The built-in `partition` and SQL `$partition_start` /
 `$partition_end` parameters retain their existing meanings.
 
+### Outlook Mail and Outlook Attachment sources
+
+Use one `outlook` source to select and save a message. Create one `attachment`
+source per file, each referencing that mail source. Each Outlook Attachment can have its
+own UNC fallback for a completed mailbox search with no matches. `on_multiple`
+defaults to `error`. Set it to `most_recent` to select the unique latest received message.
+
+```yaml
+sources:
+  close_mail:
+    outlook:
+      mailbox: reports@example.com
+      folder: Inbox
+      subject: 'Sales close {{ reporting_period.calendar_end:YYYY-MM-DD }}'
+      on_multiple: most_recent
+  sales:
+    attachment:
+      mail: close_mail
+      filename: sales.xlsx
+      output_filename: sales.xlsx
+      fallback_path: '\\server\share\sales.xlsx'
+  briefing:
+    attachment:
+      mail: close_mail
+      filename: briefing.pdf
+      output_filename: briefing.pdf
+steps:
+  raw_sales:
+    type: excel_table
+    source: sales
+    sheet: Sales
+    columns: [region, sales]
+    target_table: inputs.sales
+```
+
+The default Windows adapter uses the signed-in Classic Outlook profile. A workplace
+can set `WORKBENCH_OUTLOOK_ADAPTER=module:factory` for a different Outlook adapter
+that implements search, native `.msg` export, and extraction from that archive. Provide the
+adapter in the Workbench runtime. The mailbox and folder must be readable by that
+profile, and the Workbench process must have access to the configured UNC paths.
+[Outlook saved message API](https://learn.microsoft.com/en-us/office/vba/api/outlook.namespace.openshareditem)
+
+Outlook Attachment outputs support `.xlsx`, `.pdf`, `.ppt`, and `.pptx`. A compatible
+add-on declares `depends_on: ["source:briefing"]` and reads its input through
+`workspace.fetched_attachment_path("briefing")`. Use `steps: {}` to save and run
+just the mail and attachment nodes.
+
 ## Workbench storage and delivery
 
 Set `attributes.output_storage.root` to override the app output folder, or

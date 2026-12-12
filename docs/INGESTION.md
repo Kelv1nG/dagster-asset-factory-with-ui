@@ -209,6 +209,18 @@ and rejects date/time values instead of reinterpreting them as epoch units.
 and lowercase Boolean text. Other incompatible overridden values fail through
 strict Polars construction.
 
+## Excel attachments from Outlook
+
+An Outlook Mail source selects and saves a message for the report period. Connect
+an Outlook Attachment source to read one file from the saved message. An Excel
+import can use an Outlook Attachment with an `.xlsx` file. An
+import-only rerun reads that attachment's latest successful published file.
+
+Each requested filename must match exactly once. A failed attachment keeps its
+previous file and blocks the steps that depend on it. Other attachment branches
+can publish independently. A confirmed email miss allows each Outlook Attachment to use
+its own configured UNC fallback. See the [configuration example](REPORTS.md#outlook-mail-and-attachment-sources).
+
 ## Inference and empty data
 
 - Scan all extracted rows (`infer_schema_length=None`), rather than a sampled prefix.

@@ -1,7 +1,7 @@
 import { Component, Input } from '@angular/core';
 import { PreviewInputs } from '../lib/preview';
 import { api } from '../lib/api.js';
-import { TYPES } from '../lib/graph.mjs';
+import { TYPES, OUTLOOK_APPEARANCE, ATTACHMENT_APPEARANCE } from '../lib/graph.mjs';
 import { addonFor, stepAppearance } from '../lib/addons.mjs';
 import { manifestDigest, panels } from '@workbench/addon-registry';
 import { AddOnFieldsComponent } from './addon-fields.component';
@@ -70,15 +70,30 @@ export class NodeSettingsComponent {
   @Input() onrun: any;
 
   get type() {
+    if (this.outlook) return OUTLOOK_APPEARANCE;
+    if (this.attachment) return ATTACHMENT_APPEARANCE;
     return this.node ? stepAppearance(this.node.type, this.addons) : null;
   }
 
+  get outlook() { return this.node?.settings.outlook; }
+  get attachment() { return this.node?.settings.attachment; }
+
+  get outlookSources() {
+    return Object.entries<any>(this.config.sources || {}).filter(([, source]) => source.outlook).map(([name]) => name);
+  }
+
   get upstream() {
-    return this.node ? Object.keys(this.config.steps).filter((name) => name !== this.node.id) : [];
+    if (!this.node) return [];
+    const steps = Object.keys(this.config.steps).filter((name) => name !== this.node.id);
+    if (this.node.type !== 'excel_table') {
+      steps.push(...Object.entries<any>(this.config.sources || {}).filter(([, source]) => source.attachment)
+        .map(([name]) => 'source:' + name));
+    }
+    return steps;
   }
 
   get fields() {
-    return this.node && Object.hasOwn(TYPES, this.node.type) ? fieldsFor(this.node) : [];
+    return this.node && !this.outlook && !this.attachment && Object.hasOwn(TYPES, this.node.type) ? fieldsFor(this.node) : [];
   }
 
   outputPreview: any = null;

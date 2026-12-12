@@ -1,6 +1,6 @@
 import { addonDefaults, addonFor, parseAddonField, validateAddonSettings } from './addons.mjs';
 import { api, outputsUrl, reportUrl } from './api.js';
-import { connect, disconnect, nodesFor, edgesFor, removeNode, renameNode } from './graph.mjs';
+import { connect, disconnect, nodesFor, edgesFor, removeNode, renameNode, OUTLOOK_CHOICE, ATTACHMENT_CHOICE, isWorkbookSource } from './graph.mjs';
 import { periodFor, PERIOD_TYPES } from './periods.mjs';
 import { FIELD_LABELS, bindingEntries, bindingNameError, bindingsFromYaml, bindingTypes, excelSelectionMode, parseSetting, stopBodyMode } from './settings.js';
 
@@ -115,7 +115,8 @@ export function createWorkbench() {
     model.month = periodFor(report.configuration.period_type || 'monthly', model.month);
     model.sql = report.sql;
     model.layout = report.layout;
-    model.selected = report.configuration.steps.raw ? 'raw' : Object.keys(report.configuration.steps)[0];
+    model.config.steps ||= {};
+    model.selected = model.config.steps.raw ? 'raw' : Object.keys(model.config.steps)[0] || nodesFor(model.config)[0]?.id;
     model.selectedRun = null;
     model.invalidValues = {};
     model.dirty = false;
@@ -153,11 +154,26 @@ export function createWorkbench() {
     if (Object.keys(model.invalidValues).length) {
       throw new Error('Correct the highlighted settings before saving.');
     }
-    if (!Object.keys(model.config.steps).length) {
+    const sources = model.config.sources || {};
+    if (!Object.keys(model.config.steps).length && !Object.values(sources).some((source) => source.outlook || source.attachment)) {
       throw new Error('Add at least one processing step before saving.');
+    }
+    for (const [name, source] of Object.entries(sources)) {
+      if (source.outlook && ![source.outlook.mailbox, source.outlook.folder, source.outlook.subject].every((value) => value?.trim())) {
+        throw new Error(`${name}: Enter an Outlook mailbox, folder and subject.`);
+      }
+      if (source.attachment) {
+        if (!sources[source.attachment.mail]?.outlook) throw new Error(`${name}: Connect an Outlook Mail source.`);
+        if (!source.attachment.filename?.trim() || !source.attachment.output_filename?.trim()) {
+          throw new Error(`${name}: Enter an attachment filename and a saved filename.`);
+        }
+      }
     }
     const destinations = new Map();
     for (const [name, settings] of Object.entries(model.config.steps)) {
+      if (settings.type === 'excel_table' && settings.source && !isWorkbookSource(sources[settings.source])) {
+        throw new Error(`${name}: Choose a workbook source or an Outlook Attachment with an .xlsx file.`);
+      }
       const addon = addonFor(model.workspace?.addons, settings.type);
       if (addon) validateAddonSettings(addon, settings);
       if (settings.type === 'excel_report' && !bindingsFromYaml(settings)) {
@@ -213,6 +229,16 @@ export function createWorkbench() {
 
   function updateField(node, key, text) {
     const draftKey = `${node.id}:${key}`;
+    const [group, field] = key.split('.');
+    if (['outlook', 'attachment'].includes(group) && node.settings[group] && field) {
+      const settings = node.settings[group];
+      const value = String(text);
+      if (['sender', 'fallback_path', 'mail'].includes(field) && !value.trim()) delete settings[field];
+      else settings[field] = value;
+      notify();
+      changed();
+      return;
+    }
     const addon = addonFor(model.workspace?.addons, node.type);
     if (addon) {
       const field = addon.settings.find((item) => item.key === key);
@@ -302,7 +328,7 @@ export function createWorkbench() {
           }
         } else settings[value] = marker;
         extractionDrafts.set(settings, inactive);
-      } else if ((key === 'source' || key === 'marker_header' || key === 'delivery_folder') && !value.trim()) {
+      } else if (['source', 'marker_header', 'delivery_folder'].includes(key) && !value.trim()) {
         delete node.settings[key];
       } else {
         if (key === 'columns' && node.settings.columns?.includes(node.settings.marker_header)
@@ -345,14 +371,20 @@ export function createWorkbench() {
     const firstInput = type === 'dbt_table'
       ? Object.entries(config.steps).find(([, step]) => step.type === 'excel_table' && step.target_table)
       : null;
-    if (type === 'source') {
+    if (['source', OUTLOOK_CHOICE, ATTACHMENT_CHOICE].includes(type)) {
       config.sources ||= {};
-      config.sources[name] = { path: 'source.xlsx', filename_mode: 'original' };
+      if (type === OUTLOOK_CHOICE) {
+        config.sources[name] = { outlook: { mailbox: '', folder: 'Inbox', subject: '' } };
+      } else if (type === ATTACHMENT_CHOICE) {
+        config.sources[name] = { attachment: { filename: '', output_filename: `${name}.xlsx` } };
+      } else {
+        config.sources[name] = { path: 'source.xlsx', filename_mode: 'original' };
+      }
       model.selected = `source:${name}`;
     } else {
       const settings = {
         excel_table: {
-          source: Object.keys(config.sources || {})[0] || '',
+          source: Object.entries(config.sources || {}).find(([, source]) => isWorkbookSource(source))?.[0] || '',
           sheet: 'Sales', columns: [], target_table: `inputs.${name}`,
         },
         dbt_table: { depends_on: firstInput ? [firstInput[0]] : [], dbt_model: name, target_table: `processed.${name}` },

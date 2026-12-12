@@ -5,6 +5,15 @@ export const TYPES = {
   excel_report: { label: 'Build Excel report', category: 'Reports', color: 'orange', symbol: 'report' },
 };
 
+export const OUTLOOK_CHOICE = 'source:outlook';
+export const ATTACHMENT_CHOICE = 'source:attachment';
+export const OUTLOOK_APPEARANCE = { label: 'Outlook Mail', category: 'Sources', color: 'blue', symbol: 'file' };
+export const ATTACHMENT_APPEARANCE = { label: 'Outlook Attachment', category: 'Sources', color: 'blue', symbol: 'file' };
+
+export function isWorkbookSource(settings) {
+  return typeof settings?.path === 'string' || /\.xlsx$/i.test(settings?.attachment?.output_filename || '');
+}
+
 export function isNetworkSource(node) {
   if (node.type !== 'source' || typeof node.settings?.path !== 'string') return false;
   const path = node.settings.path.replaceAll('\\', '/');
@@ -21,20 +30,38 @@ export function nodesFor(config) {
 }
 
 export function edgesFor(config) {
-  return Object.entries(config.steps).flatMap(([target, settings]) => [
-    ...(settings.depends_on || []).map(source => ({ source, target })),
-    ...(settings.type === 'excel_table' && settings.source ? [{ source: `source:${settings.source}`, target }] : []),
-  ]);
+  return [
+    ...Object.entries(config.sources || {}).flatMap(([name, settings]) => settings.attachment?.mail
+      ? [{ source: `source:${settings.attachment.mail}`, target: `source:${name}` }] : []),
+    ...Object.entries(config.steps).flatMap(([target, settings]) => [
+      ...(settings.depends_on || []).map(source => ({ source, target })),
+      ...(settings.type === 'excel_table' && settings.source ? [{ source: `source:${settings.source}`, target }] : []),
+    ]),
+  ];
 }
 
 export function connect(config, source, target) {
   const nodes = nodesFor(config);
-  if (!nodes.some(n => n.id === source) || !config.steps[target]) throw new Error('Connect an existing node to a processing step.');
+  const upstream = nodes.find(node => node.id === source);
+  const downstream = nodes.find(node => node.id === target);
+  if (!upstream || !downstream) throw new Error('Connect existing nodes.');
   if (source === target) throw new Error('A step cannot depend on itself.');
-  if (source.startsWith('source:')) {
-    if (config.steps[target].type !== 'excel_table') throw new Error('Connect a workbook to an Excel table step.');
-    config.steps[target].source = source.slice(7);
-    delete config.steps[target].source_path;
+  if (downstream.settings.attachment) {
+    if (!upstream.settings.outlook) throw new Error('Connect an Outlook Mail node to this Outlook Attachment.');
+    downstream.settings.attachment.mail = upstream.name;
+    return;
+  }
+  if (downstream.type === 'source') throw new Error('Connect Outlook Mail to an Outlook Attachment node.');
+  if (upstream.type === 'source') {
+    if (downstream.type === 'excel_table' && isWorkbookSource(upstream.settings)) {
+      downstream.settings.source = upstream.name;
+      delete downstream.settings.source_path;
+      return;
+    }
+    if (!upstream.settings.attachment || downstream.type === 'excel_table') {
+      throw new Error('Connect a workbook to an Excel table step.');
+    }
+    downstream.settings.depends_on = [...new Set([...(downstream.settings.depends_on || []), source])];
     return;
   }
   const edges = edgesFor(config);
@@ -50,7 +77,12 @@ export function connect(config, source, target) {
 }
 
 export function disconnect(config, source, target) {
-  if (source.startsWith('source:')) delete config.steps[target].source;
+  if (target.startsWith('source:')) {
+    const attachment = config.sources[target.slice(7)]?.attachment;
+    if (attachment) delete attachment.mail;
+  } else if (source.startsWith('source:') && config.steps[target].source === source.slice(7)) {
+    delete config.steps[target].source;
+  }
   else config.steps[target].depends_on = (config.steps[target].depends_on || []).filter(id => id !== source);
 }
 
@@ -77,8 +109,14 @@ export function removeNode(config, id) {
   if (id.startsWith('source:')) {
     const name = id.slice(7);
     delete config.sources[name];
+    for (const settings of Object.values(config.sources)) {
+      if (settings.attachment?.mail === name) delete settings.attachment.mail;
+    }
     for (const step of Object.values(config.steps)) {
-      if (step.type === 'excel_table' && step.source === name) delete step.source;
+      if (step.type === 'excel_table' && step.source === name) {
+        delete step.source;
+      }
+      if (step.depends_on?.includes(id)) step.depends_on = step.depends_on.filter(name => name !== id);
     }
   } else {
     delete config.steps[id];
@@ -99,7 +137,7 @@ export function renameNode(config, oldId, newName) {
 
   const source = node.type === 'source';
   const collection = source ? config.sources : config.steps;
-  if (source && node.settings.filename_mode == null) {
+  if (source && !node.settings.outlook && !node.settings.attachment && node.settings.filename_mode == null) {
     node.settings.filename_mode = 'custom';
     node.settings.output_filename = `${node.name}.xlsx`;
   }
@@ -108,8 +146,12 @@ export function renameNode(config, oldId, newName) {
   ));
   if (source) {
     config.sources = renamed;
+    for (const settings of Object.values(config.sources)) {
+      if (settings.attachment?.mail === node.name) settings.attachment.mail = newName;
+    }
     for (const step of Object.values(config.steps)) {
       if (step.type === 'excel_table' && step.source === node.name) step.source = newName;
+      if (step.depends_on?.includes(oldId)) step.depends_on = step.depends_on.map(id => id === oldId ? `source:${newName}` : id);
     }
     return `source:${newName}`;
   }

@@ -9,7 +9,7 @@
       (change)="onchange(field.key, $any($event).currentTarget.value)"
     >
       <option value="">Choose a workbook</option>
-      @for (name of Object.keys(sources || {}); track $index) {
+      @for (name of workbookSources; track name) {
         <option [value]="name">{{ name }}</option>
       }
     </select>

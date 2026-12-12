@@ -1,11 +1,13 @@
 /** Public add-on settings and presentation shared by editor views. */
-import { TYPES } from './graph.mjs';
+import { TYPES, OUTLOOK_APPEARANCE, OUTLOOK_CHOICE, ATTACHMENT_APPEARANCE, ATTACHMENT_CHOICE } from './graph.mjs';
 
 export function addonFor(addons, type) {
   return addons?.find((addon) => addon.id === type);
 }
 
 export function stepAppearance(type, addons) {
+  if (type === OUTLOOK_CHOICE) return OUTLOOK_APPEARANCE;
+  if (type === ATTACHMENT_CHOICE) return ATTACHMENT_APPEARANCE;
   if (Object.hasOwn(TYPES, type)) return TYPES[type];
   const addon = addonFor(addons, type);
   return {

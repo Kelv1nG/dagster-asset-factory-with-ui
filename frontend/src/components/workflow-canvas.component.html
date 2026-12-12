@@ -79,7 +79,7 @@
       </svg>
 
       @for (node of nodes; track node.id) {
-        @let type = appearance(node.type);
+        @let type = nodeAppearance(node);
         @let status = statuses[node.id];
         <article
           class="node"
@@ -124,7 +124,7 @@
               }}
             </span>
           </div>
-          @if (node.type !== 'source') {
+          @if (node.type !== 'source' || node.settings.attachment) {
             <button
               class="port port-in"
               [disabled]="busy"

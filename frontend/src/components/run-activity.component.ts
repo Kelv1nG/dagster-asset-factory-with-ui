@@ -2,17 +2,22 @@ import { Component, DoCheck, ElementRef, Input, ViewChild } from '@angular/core'
 import { api } from '../lib/api.js';
 import { StatusBadgeComponent } from './status-badge.component';
 import { IconComponent } from './icon.component';
+import { OutlookOriginComponent } from './outlook-origin.component';
 
 @Component({
   selector: 'wb-run-activity',
   templateUrl: './run-activity.component.html',
   styleUrl: './run-activity.component.css',
-  imports: [StatusBadgeComponent, IconComponent],
+  imports: [StatusBadgeComponent, IconComponent, OutlookOriginComponent],
 })
 export class RunActivityComponent implements DoCheck {
   @Input() run: any;
 
   @Input() files: any;
+
+  get attachmentOutputs(): any[] {
+    return (this.files || []).filter((file) => file.attachment_revision && file.run_id === this.run?.id);
+  }
 
   @Input() open: any;
 

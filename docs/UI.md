@@ -86,6 +86,27 @@ saved filename, fetch it again before running only a downstream table asset.
 **Save a report copy** creates an independent copy of the selected report,
 including its current settings and SQL.
 
+## Outlook Mail and Outlook Attachment sources
+
+Choose **Add node → Outlook Mail** and enter the Outlook mailbox, folder, and exact
+subject. Use **Search options** to filter by sender or to choose **Fetch most recent**
+when several emails match. This option uses the Outlook received time.
+
+Add one **Outlook Attachment** node per file you want to save. Connect Outlook Mail
+to each node, then enter the attachment filename and the saved filename. Outlook
+Attachment can save an Excel workbook, PDF, or PowerPoint file. Connect a workbook
+output to **Import workbook data** when you want to process it. Set a full UNC
+fallback file on any node that should use the network when no email matches.
+
+Outlook Mail saves the selected message as a local Outlook `.msg` and shows its
+path in Run Activity. Each Outlook Attachment publishes independently. **Retrieved from**
+in Assets and Run Activity shows the origin and retrieval time. For an Outlook
+attachment, expand the details to see the path of the archived message.
+
+Use a signed-in Classic Outlook profile on the Windows desktop running Workbench,
+or deploy a workplace adapter that provides native Outlook `.msg` export. The
+profile must be able to read the entire folder relevant to the search.
+
 ## Shared report folders
 
 Open **Report folders** in the sidebar, enter an existing network directory such

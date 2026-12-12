@@ -4,12 +4,14 @@ import { addonFor, stepAppearance } from '../lib/addons.mjs';
 import { sourceFilename } from '../lib/settings.js';
 import { IconComponent } from './icon.component';
 import { StatusBadgeComponent } from './status-badge.component';
+import { OutlookOriginComponent } from './outlook-origin.component';
+import { OUTLOOK_APPEARANCE, ATTACHMENT_APPEARANCE } from '../lib/graph.mjs';
 
 @Component({
   selector: 'wb-assets-view',
   templateUrl: './assets-view.component.html',
   styleUrl: './assets-view.component.css',
-  imports: [IconComponent, StatusBadgeComponent],
+  imports: [IconComponent, StatusBadgeComponent, OutlookOriginComponent],
 })
 export class AssetsViewComponent {
   @Input() nodes: any;
@@ -116,6 +118,10 @@ export class AssetsViewComponent {
   }
 
   fileFor(node: any) {
+    if (node.settings.outlook) return null;
+    if (node.settings.attachment) {
+      return this.outputs.find((file) => file.attachment_revision && file.asset_id === node.id);
+    }
     const stage = this.stageFor(node);
     if (!stage) {
       return this.outputs.find((file) => file.stage === "processed" && file.asset_id === node.id);
@@ -150,7 +156,11 @@ export class AssetsViewComponent {
 
   readonly api = api;
 
-  appearance(type: string) { return stepAppearance(type, this.addons); }
+  appearance(node: any) {
+    if (node.settings.outlook) return OUTLOOK_APPEARANCE;
+    if (node.settings.attachment) return ATTACHMENT_APPEARANCE;
+    return stepAppearance(node.type, this.addons);
+  }
 
   readonly sourceFilename = sourceFilename;
 

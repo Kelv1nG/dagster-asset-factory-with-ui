@@ -91,6 +91,7 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
   }
   if (options.emptyReports) reports.clear();
   let report = reports.get('local/monthly_sales');
+  if (options.mailSources) Object.assign(report.configuration.sources, options.mailSources);
   if (options.periodType) report.configuration.period_type = options.periodType;
   if (options.directSourcePath) {
     report.configuration.steps.raw.source_path = options.directSourcePath;
@@ -253,10 +254,12 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
     return { ok: true, json: async () => window.JSON.parse(JSON.stringify(result)) };
   };
   for (const bundle of bundles) window.eval('(() => {' + bundle + '\n})()');
+  const expectedNodes = report && Object.keys(report.configuration.sources || {}).length
+    + Object.keys(report.configuration.steps || {}).length;
   await waitFor(() => options.failInitialReport
     ? document.querySelector('#notice')
     : options.emptyReports ? document.querySelector('#create-report')?.disabled === false
-      : document.querySelectorAll('.node').length === 6).catch((error) => {
+      : document.querySelectorAll('.node').length === expectedNodes).catch((error) => {
     console.error(errors, calls, document.body.textContent?.trim().slice(0, 550));
     window.close();
     throw error;
@@ -462,7 +465,7 @@ test('node labels describe actions while canvas tags classify unchanged asset na
 
     await app.click('#add-step');
     assert.deepEqual([...app.document.querySelectorAll('[data-add]')].map((button) => button.textContent), [
-      'Workbook source', 'Import workbook data', 'Transform with SQL', 'Build Excel report',
+      'Workbook source', 'Import workbook data', 'Transform with SQL', 'Build Excel report', 'Outlook Mail', 'Outlook Attachment',
     ]);
     await app.click('[data-add="excel_table"]');
     assert.match(app.byId('name-dialog').querySelector('h2').textContent, /Import workbook data/);
@@ -666,6 +669,47 @@ test('new workbook nodes keep the original filename and existing nodes can choos
     assert.equal(app.document.querySelector('[data-field="filename_mode"]').value, 'original');
     await app.click('#save');
     await waitFor(() => app.report.configuration.sources.network_pack?.filename_mode === 'original');
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('Outlook Mail connects to independent workbook and PDF Outlook Attachment nodes', async () => {
+  const app = await openApp();
+  try {
+    const add = async (type, name) => {
+      await app.click('#add-step');
+      await app.click(`[data-add="${type}"]`);
+      app.byId('new-name').value = name;
+      app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+      app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+      await waitFor(() => app.document.querySelector(`[data-node="source:${name}"]`));
+    };
+    await add('source:outlook', 'close_mail');
+    await editSetting(app, 'mailbox', 'reports@example.com', 'input');
+    await editSetting(app, 'subject', 'Sales and inventory', 'input');
+    const search = app.byId('inspector').querySelector('[data-field="sender"]').closest('details');
+    assert.equal(search.open, false);
+    await editSetting(app, 'on_multiple', 'most_recent');
+    await add('source:attachment', 'sales');
+    await editSetting(app, 'mail', 'close_mail');
+    await editSetting(app, 'filename', 'sales.xlsx', 'input');
+    await editSetting(app, 'fallback_path', '\\\\server\\share\\sales.xlsx', 'input');
+    await add('source:attachment', 'briefing');
+    await editSetting(app, 'mail', 'close_mail');
+    await editSetting(app, 'filename', 'briefing.pdf', 'input');
+    await editSetting(app, 'output_filename', 'briefing.pdf', 'input');
+    await app.click('#save');
+    await waitFor(() => app.report.configuration.sources.briefing?.attachment);
+    const outlook = app.report.configuration.sources.close_mail.outlook;
+    assert.equal(outlook.subject, 'Sales and inventory');
+    assert.equal(outlook.on_multiple, 'most_recent');
+    assert.equal(outlook.sender, undefined);
+    assert.equal(app.report.configuration.sources.sales.attachment.mail, 'close_mail');
+    assert.equal(app.report.configuration.sources.briefing.attachment.fallback_path, undefined);
+    await app.click('[aria-label="Configure raw"]');
+    const choices = [...app.document.querySelectorAll('[data-field="source"] option')].map((option) => option.value);
+    assert.ok(choices.includes('sales'));
+    assert.ok(!choices.includes('briefing'));
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });
@@ -1750,7 +1794,7 @@ test('Add node menu remains usable when the canvas is short', async () => {
     assert.equal(app.window.getComputedStyle(menu).position, 'fixed');
     assert.equal(app.window.getComputedStyle(menu).overflowY, 'auto');
     assert.equal(menu.style.maxHeight, '98px');
-    assert.equal(menu.querySelectorAll('button').length, 4);
+    assert.equal(menu.querySelectorAll('button').length, 6);
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });
@@ -2162,6 +2206,43 @@ test('selecting a run shows its registered files instead of newer files for the 
     await waitFor(() => app.calls.some(call => call.url.includes(`run_id=${'a'.repeat(32)}`)));
     await waitFor(() => app.byId('run-detail')?.querySelector('a[href="/api/output-files/old"]'));
     assert.equal(app.byId('run-detail').querySelector('a[href="/api/output-files/new"]'), null);
+  } finally { app.close(); }
+});
+
+test('Outlook source provenance follows the displayed workbook set and historical run', async () => {
+  const oldRun = 'a'.repeat(32);
+  const outlookRun = 'b'.repeat(32);
+  const outputs = (origin, runId) => ['sales', 'inventory'].map((key) => ({
+    name: `${key}.xlsx`, stage: 'sources', asset_id: `source:${key}`,
+    path: `/${origin}/${key}.xlsx`, url: `/api/output-files/${origin}-${key}`,
+    run_id: runId, attachment_revision: `${origin}-${key}`, source_origin: origin, published_at: 1_785_000_000_000_000_000,
+    ...(origin === 'outlook' ? { email_archive_path: '/sandbox/email/sales.msg' } : {}),
+  }));
+  const app = await openApp(undefined, undefined, undefined, {
+    mailSources: {
+      close_mail: { outlook: { mailbox: 'reports@example.com', folder: 'Inbox', subject: 'Sales' } },
+      sales: { attachment: { mail: 'close_mail', filename: 'sales.xlsx', output_filename: 'sales.xlsx' } },
+      inventory: { attachment: { mail: 'close_mail', filename: 'inventory.xlsx', output_filename: 'inventory.xlsx' } },
+    },
+    outputFiles: outputs('outlook', outlookRun),
+    historyFiles: outputs('network_fallback', oldRun),
+  });
+  try {
+    await app.click('#tab-assets');
+    const assets = app.byId('assets-view');
+    assert.match(assets.textContent, /Retrieved from: Outlook email/);
+    assert.match(assets.textContent, /Saved message:.*sales\.msg/);
+    assert.ok(assets.querySelector('a[href="/api/output-files/outlook-sales"]'));
+    assert.ok(assets.querySelector('a[href="/api/output-files/outlook-inventory"]'));
+    app.runs.push({ id: oldRun, backend: 'dagster-api', report_id: 'monthly_sales', report_location: 'local',
+      month: '2026-10', status: 'SUCCESS', created_at: '2026-12-01T00:00:00Z', nodes: {}, logs: [] });
+    await app.poll();
+    await app.click('#tab-runs');
+    await app.click(`[data-run="${oldRun}"]`);
+    await waitFor(() => app.byId('run-detail')?.textContent.includes('Retrieved from: Network fallback'));
+    assert.match(app.byId('run-detail').textContent, /No matching Outlook email/);
+    assert.doesNotMatch(app.byId('run-detail').textContent, /Saved message:/);
+    assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });
 

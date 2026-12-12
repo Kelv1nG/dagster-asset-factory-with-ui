@@ -31,7 +31,7 @@
           @let node = item1.node;
           @let file = item1.file;
           @let folder = item1.folder;
-          @let type = appearance(node.type);
+          @let type = appearance(node);
           @let parents = parentsForRow(node);
           <tr>
             <td>
@@ -48,6 +48,7 @@
             <td>{{ parents.join(', ') || '—' }}</td>
             <td><wb-status-badge [status]="statuses[node.id]"></wb-status-badge></td>
             <td>
+              <wb-outlook-origin [file]="item1.file"></wb-outlook-origin>
               @if (file) {
                 <div class="file-actions">
                   @if (file.open_url) {
@@ -84,6 +85,8 @@
                 } @else {
                   <small class="output-path">{{ file.path }}</small>
                 }
+              } @else if (node.settings.outlook) {
+                <span class="muted">Message archive in Run Activity</span>
               } @else {
                 <span class="muted">No file yet</span>
               }

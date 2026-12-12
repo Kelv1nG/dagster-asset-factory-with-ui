@@ -9,7 +9,7 @@ import {
   OnInit,
   ViewChild,
 } from '@angular/core';
-import { TYPES, isNetworkSource, nodesFor, edgesFor, layoutFor } from '../lib/graph.mjs';
+import { TYPES, OUTLOOK_APPEARANCE, OUTLOOK_CHOICE, ATTACHMENT_APPEARANCE, ATTACHMENT_CHOICE, isNetworkSource, nodesFor, edgesFor, layoutFor } from '../lib/graph.mjs';
 import { stepAppearance } from '../lib/addons.mjs';
 import { title } from '../lib/api.js';
 import { IconComponent } from './icon.component';
@@ -217,6 +217,8 @@ export class WorkflowCanvasComponent implements DoCheck, OnInit, OnDestroy {
 
   subtitle(node: any) {
     const settings = node.settings;
+    if (settings.outlook) return settings.outlook.mailbox || OUTLOOK_APPEARANCE.label;
+    if (settings.attachment) return settings.attachment.output_filename || ATTACHMENT_APPEARANCE.label;
     return (
       settings.target_table ||
       settings.dbt_model ||
@@ -228,8 +230,15 @@ export class WorkflowCanvasComponent implements DoCheck, OnInit, OnDestroy {
 
   appearance(type: string) { return stepAppearance(type, this.addons); }
 
+  nodeAppearance(node: any) {
+    if (node.settings.outlook) return OUTLOOK_APPEARANCE;
+    if (node.settings.attachment) return ATTACHMENT_APPEARANCE;
+    return this.appearance(node.type);
+  }
+
   get choices() {
-    return [...Object.entries(TYPES), ...this.addons.map((addon) => [addon.id, this.appearance(addon.id)])];
+    return [...Object.entries(TYPES), [OUTLOOK_CHOICE, OUTLOOK_APPEARANCE], [ATTACHMENT_CHOICE, ATTACHMENT_APPEARANCE],
+      ...this.addons.map((addon) => [addon.id, this.appearance(addon.id)])];
   }
 
   readonly isNetworkSource = isNetworkSource;

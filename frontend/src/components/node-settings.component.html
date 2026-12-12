@@ -14,6 +14,48 @@
     </header>
     <div class="inspector-content">
       <p class="section-label">CONFIGURATION</p>
+      @if (outlook) {
+        @for (field of [['mailbox', 'Mailbox'], ['folder', 'Folder'], ['subject', 'Subject']]; track field[0]) {
+          <label class="field">
+            <span>{{ field[1] }}</span>
+            <input [attr.data-field]="field[0]" [disabled]="busy" required [value]="outlook[field[0]]"
+              (input)="onfield(node, 'outlook.' + field[0], $any($event).currentTarget.value)" />
+          </label>
+        }
+        <details class="settings-group">
+          <summary>Search options</summary>
+          <div class="settings-group-content">
+            <label class="field"><span>Sender email</span>
+              <input type="email" data-field="sender" [disabled]="busy" [value]="outlook.sender || ''"
+                (input)="onfield(node, 'outlook.sender', $any($event).currentTarget.value)" />
+            </label>
+            <label class="field"><span>If multiple emails match</span>
+              <select data-field="on_multiple" [disabled]="busy" [ngModelOptions]="{ standalone: true }"
+                [ngModel]="outlook.on_multiple || 'error'" (change)="onfield(node, 'outlook.on_multiple', $any($event).currentTarget.value)">
+                <option value="error">Require one match</option><option value="most_recent">Fetch most recent</option>
+              </select>
+              <small>Fetch most recent uses the Outlook received time.</small>
+            </label>
+          </div>
+        </details>
+      }
+      @if (attachment) {
+        <label class="field"><span>Outlook Mail source</span>
+          <select data-field="mail" [disabled]="busy" required [ngModelOptions]="{ standalone: true }"
+            [ngModel]="attachment.mail || ''" (change)="onfield(node, 'attachment.mail', $any($event).currentTarget.value)">
+            <option value="">Choose an Outlook Mail node</option>
+            @for (name of outlookSources; track name) { <option [value]="name">{{ name }}</option> }
+          </select>
+        </label>
+        @for (field of [['filename', 'Attachment filename'], ['output_filename', 'Saved filename'], ['fallback_path', 'Network fallback file']]; track field[0]) {
+          <label class="field"><span>{{ field[1] }}</span>
+            <input [attr.data-field]="field[0]" [disabled]="busy" [value]="attachment[field[0]] || ''"
+              [required]="field[0] !== 'fallback_path'"
+              (input)="onfield(node, 'attachment.' + field[0], $any($event).currentTarget.value)" />
+          </label>
+        }
+        <p class="group-note">Network fallback applies when the Outlook Mail search finds no match.</p>
+      }
       @if (unavailable) {
         <p class="notice" role="status">Workplace add-on {{ node.type }} is unavailable. Enable it to run this step.</p>
         <pre>{{ savedAddonSettings() }}</pre>
@@ -287,7 +329,7 @@
           [onchange]="handleReportBindingsChange"
         ></wb-report-bindings>
       }
-      @if (node.type === 'source') {
+      @if (node.type === 'source' && !outlook && !attachment) {
         <label class="field">
           <span>Saved copy filename</span>
           <select
