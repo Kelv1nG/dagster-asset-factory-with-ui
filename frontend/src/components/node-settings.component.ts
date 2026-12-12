@@ -2,6 +2,10 @@ import { Component, Input } from '@angular/core';
 import { PreviewInputs } from '../lib/preview';
 import { api } from '../lib/api.js';
 import { TYPES } from '../lib/graph.mjs';
+import { addonFor, stepAppearance } from '../lib/addons.mjs';
+import { manifestDigest, panels } from '@workbench/addon-registry';
+import { AddOnFieldsComponent } from './addon-fields.component';
+import { AddOnPanelComponent } from './addon-panel.component';
 import {
   FIELD_LABELS,
   excelSelectionMode,
@@ -21,6 +25,8 @@ import { BodyDisclosureDirective, RevealInvalidDraftDirective } from '../editor-
   styleUrl: './node-settings.component.css',
   imports: [
     IconComponent,
+    AddOnFieldsComponent,
+    AddOnPanelComponent,
     SettingFieldComponent,
     ReportBindingsComponent,
     FormsModule,
@@ -30,6 +36,10 @@ import { BodyDisclosureDirective, RevealInvalidDraftDirective } from '../editor-
 })
 export class NodeSettingsComponent {
   @Input() node: any;
+
+  @Input() addons: any[] = [];
+
+  @Input() addonsDigest: string | null = null;
 
   @Input() config: any;
 
@@ -60,7 +70,7 @@ export class NodeSettingsComponent {
   @Input() onrun: any;
 
   get type() {
-    return this.node ? TYPES[this.node.type] : null;
+    return this.node ? stepAppearance(this.node.type, this.addons) : null;
   }
 
   get upstream() {
@@ -68,7 +78,7 @@ export class NodeSettingsComponent {
   }
 
   get fields() {
-    return this.node ? fieldsFor(this.node) : [];
+    return this.node && Object.hasOwn(TYPES, this.node.type) ? fieldsFor(this.node) : [];
   }
 
   outputPreview: any = null;
@@ -134,7 +144,17 @@ export class NodeSettingsComponent {
     };
   }
 
-  readonly TYPES = TYPES;
+  get addon() { return addonFor(this.addons, this.node?.type); }
+
+  get unavailable() {
+    return this.node && !Object.hasOwn(TYPES, this.node.type) && !this.addon;
+  }
+
+  get hasPanel() {
+    return !!this.addon?.panel && this.addonsDigest === manifestDigest && Object.hasOwn(panels, this.addon.id);
+  }
+
+  savedAddonSettings(): string { return JSON.stringify(this.node.settings, null, 2); }
 
   readonly FIELD_LABELS = FIELD_LABELS;
 
@@ -148,7 +168,7 @@ export class NodeSettingsComponent {
 
   readonly Array = Array;
 
-  updateField = (key: string, text: string) => this.onfield(this.node, key, text);
+  updateField = (key: string, text: string | boolean) => this.onfield(this.node, key, text);
 
   columnsFor(field: { value: unknown }) {
     return Array.isArray(field.value)

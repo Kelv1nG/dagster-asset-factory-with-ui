@@ -93,11 +93,10 @@ def validate_policy(
                 for source in config.get("sources", {}).values()
             )
             for step in config["steps"].values():
-                for key in ("source_path", "template_path"):
-                    if step.get(key):
-                        originals.append(
-                            (definition.parent, step[key], key == "source_path")
-                        )
+                if step["type"] == "excel_table" and step.get("source_path"):
+                    originals.append((definition.parent, step["source_path"], True))
+                elif step["type"] == "excel_report" and step.get("template_path"):
+                    originals.append((definition.parent, step["template_path"], False))
     destinations = {}
     for policy in {
         selected,
@@ -199,10 +198,14 @@ def validate_policy(
                     )
                 elif step["type"] == "dbt_table":
                     filenames.append(("processed", name + ".xlsx"))
-                else:
+                elif step["type"] == "excel_table":
                     filenames.append(("inputs", name + ".xlsx"))
                     if step.get("source_path"):
                         filenames.append(("sources", name + "_source.xlsx"))
+                elif (
+                    addon := library.addons.get(step["type"])
+                ) and addon.descriptor.output == "processed_workbook":
+                    filenames.append(("processed", name + ".xlsx"))
             for stage, filename in filenames:
                 policy.file_path(report, period, stage, filename, location)
     for ((first, owner), active), ((second, other), other_active) in combinations(

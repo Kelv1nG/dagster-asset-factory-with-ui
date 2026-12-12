@@ -10,11 +10,14 @@ from pathlib import Path
 
 import dagster as dg
 
+from report_workbench.addons import allow_unavailable_addons, load_registry
 
-def load_report(folder: Path) -> dg.Definitions:
+
+def load_report(folder: Path, *, allow_unavailable: bool = False) -> dg.Definitions:
     # A separate process keeps Dagster's component loader and working directory
     # independent of the HTTP server and other analyst workspaces.
-    with chdir(folder):
+    load_registry()
+    with allow_unavailable_addons(allow_unavailable), chdir(folder):
         return dg.ComponentTree.for_test().build_defs_at_path(folder)
 
 
@@ -31,7 +34,7 @@ def main() -> None:
             with tempfile.TemporaryDirectory() as directory:
                 folder = Path(directory)
                 (folder / "defs.yaml").write_text(sys.stdin.read(), encoding="utf-8")
-                loaded = load_report(folder)
+                loaded = load_report(folder, allow_unavailable=True)
                 dg.Definitions.validate_loadable(loaded)
             print(json.dumps({"valid": True}))
         except Exception as error:  # noqa: BLE001 - serialize component loader errors

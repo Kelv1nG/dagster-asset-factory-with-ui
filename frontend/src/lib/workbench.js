@@ -1,3 +1,4 @@
+import { addonDefaults, addonFor, parseAddonField, validateAddonSettings } from './addons.mjs';
 import { api, outputsUrl, reportUrl } from './api.js';
 import { connect, disconnect, nodesFor, edgesFor, removeNode, renameNode } from './graph.mjs';
 import { FIELD_LABELS, bindingEntries, bindingNameError, bindingsFromYaml, bindingTypes, excelSelectionMode, parseSetting, stopBodyMode } from './settings.js';
@@ -155,6 +156,8 @@ export function createWorkbench() {
     }
     const destinations = new Map();
     for (const [name, settings] of Object.entries(model.config.steps)) {
+      const addon = addonFor(model.workspace?.addons, settings.type);
+      if (addon) validateAddonSettings(addon, settings);
       if (settings.type === 'excel_report' && !bindingsFromYaml(settings)) {
         const entries = bindingDrafts.get(settings) ?? bindingEntries(settings);
         for (const entry of entries) {
@@ -163,7 +166,7 @@ export function createWorkbench() {
           if (!entry.sql?.trim()) throw new Error(`${name}: Enter SQL for ${entry.name}.`);
         }
       }
-      if (settings.type === 'excel_table' || settings.type === 'dbt_table') {
+      if (settings.type === 'excel_table' || settings.type === 'dbt_table' || addon) {
         if (settings.target_table != null || settings.type === 'excel_table') {
           try {
             parseSetting('target_table', settings.target_table);
@@ -205,6 +208,23 @@ export function createWorkbench() {
 
   function updateField(node, key, text) {
     const draftKey = `${node.id}:${key}`;
+    const addon = addonFor(model.workspace?.addons, node.type);
+    if (addon) {
+      const field = addon.settings.find((item) => item.key === key);
+      if (!field) return;
+      try {
+        const value = parseAddonField(field, text);
+        if (value === undefined) delete node.settings[key];
+        else node.settings[key] = value;
+        delete model.invalidValues[draftKey];
+        notify();
+      } catch (error) {
+        model.invalidValues[draftKey] = text;
+        notify(error.message);
+      }
+      changed();
+      return;
+    }
     try {
       const value = parseSetting(key, text);
       if (key === 'target_table') {
@@ -336,7 +356,8 @@ export function createWorkbench() {
           table_bindings: {}, row_bindings: {}, scalar_bindings: {},
         },
       }[type];
-      config.steps[name] = { type, ...settings };
+      const addon = addonFor(model.workspace?.addons, type);
+      config.steps[name] = { type, ...(addon ? addonDefaults(addon) : settings) };
       if (type === 'dbt_table') {
         model.sql[name] = `select *\nfrom ${firstInput?.[1].target_table || 'inputs.data'}\n`;
       }

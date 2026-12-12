@@ -7,8 +7,8 @@
     "node": ">=20.11.1 <21"
   },
   "scripts": {
-    "dev": "ng serve --host 127.0.0.1",
-    "build": "ng build && node scripts/stage-assets.mjs",
+    "dev": "node scripts/frontend.mjs dev",
+    "build": "node scripts/frontend.mjs build",
     "test": "npm run build && node --test tests"
   },
   "dependencies": {

@@ -96,6 +96,13 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
     delete report.configuration.steps.raw.source;
   }
   if (options.templatedColumnTypes) report.configuration.steps.raw.column_types = options.templatedColumnTypes;
+  if (options.unavailableAddon) {
+    report.configuration.steps.summary = {
+      type: 'workplace_transform', depends_on: ['raw'], operation: 'saved operation',
+    };
+  }
+  const addons = options.addons || [];
+  const addonsDigest = options.addonsDigest ?? null;
   const failInitialReport = options.failInitialReport;
   const failSharedSave = options.conflictOnSave;
   const blockUpstream = options.upstreamError;
@@ -137,7 +144,7 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
         .filter(([key]) => settings.shared_reports_path || key.startsWith('local/'))
         .map(([key, value]) => ({ id: value.configuration.report_id, location: key.split('/')[0], steps: Object.keys(value.configuration.steps).length }));
       entries.sort((a, b) => Number(b.location === settings.default_location) - Number(a.location === settings.default_location));
-      result = { name: 'analyst-sandbox', path: '/sandbox', reports: entries, report_settings: settings, warnings: [], build_id: buildId };
+      result = { name: 'analyst-sandbox', path: '/sandbox', reports: entries, report_settings: settings, warnings: [], build_id: buildId, addons, addons_digest: addonsDigest };
     } else if (url === '/api/output-preview') {
       const proposal = JSON.parse(options.body);
       if (proposal.output_template?.includes('..')) {
@@ -2209,5 +2216,87 @@ test('YAML-controlled binding maps keep every binding read-only during unrelated
     const saved = app.report.configuration.steps.report;
     assert.equal(saved.output_filename, 'edited.xlsx');
     for (const [key, value] of Object.entries(bindings)) assert.deepEqual(saved[key], value);
+  } finally { app.close(); }
+});
+
+test('workplace settings defaults, validation, and published previews use the manifest', async () => {
+  const outputFiles = [];
+  const app = await openApp(undefined, undefined, undefined, {
+    addons: [{
+      id: 'toString', label: 'Workplace transform', output: 'processed_workbook',
+      settings: [
+        { key: 'operation', label: 'Operation', kind: 'select', options: ['copy', 'sum'], default: 'copy' },
+        { key: 'enabled', label: 'Enabled', kind: 'checkbox', default: true },
+        { key: 'description', label: 'Description', kind: 'text', required: true },
+      ],
+    }],
+    outputFiles,
+  });
+  try {
+    await app.click('#add-step');
+    assert.ok(app.document.querySelector('[data-add="toString"]'));
+    await app.click('[data-add="toString"]');
+    app.byId('new-name').value = 'workplace';
+    app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => app.document.querySelector('[data-node="workplace"]'));
+    const operation = app.document.querySelector('[data-addon-field="operation"]');
+    assert.equal(operation.value, 'copy');
+    operation.value = 'sum';
+    operation.dispatchEvent(new app.window.Event('change', { bubbles: true }));
+    await app.click('[data-addon-field="enabled"]');
+    await app.click('#save');
+    assert.match(app.byId('notice').textContent, /Enter a value for Description/);
+    const description = app.document.querySelector('[data-addon-field="description"]');
+    description.value = 'Workplace copy';
+    description.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    await app.click('#save');
+    await waitFor(() => app.report.configuration.steps.workplace);
+    assert.equal(app.report.configuration.steps.workplace.operation, 'sum');
+    assert.equal(app.report.configuration.steps.workplace.enabled, false);
+    assert.equal(app.report.configuration.steps.workplace.description, 'Workplace copy');
+    await app.click('#tab-assets');
+    const row = assetRow(app, 'workplace');
+    assert.match(row.textContent, /No file yet/);
+    assert.equal(row.querySelector('a'), null);
+    outputFiles.push({
+      asset_id: 'workplace', stage: 'processed', name: 'workplace.xlsx',
+      path: '/published/workplace.xlsx', url: '/api/output-files/workplace',
+    });
+    await app.poll();
+    assert.ok(assetRow(app, 'workplace').querySelector('a[href="/api/output-files/workplace"]'));
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('a workplace panel built for a different manifest falls back to standard settings', async () => {
+  const app = await openApp(undefined, undefined, undefined, {
+    unavailableAddon: true,
+    addonsDigest: 'different-registry',
+    addons: [{
+      id: 'workplace_transform', label: 'Workplace transform', panel: true,
+      settings: [{ key: 'operation', label: 'Operation', kind: 'text' }],
+    }],
+  });
+  try {
+    await app.click('[aria-label="Configure summary"]');
+    assert.match(app.byId('inspector').textContent, /custom panel is unavailable for this manifest/i);
+    assert.equal(app.document.querySelector('[data-addon-field="operation"]').value, 'saved operation');
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('a saved unavailable workplace node is readable and removable', async () => {
+  const app = await openApp(undefined, undefined, undefined, { unavailableAddon: true });
+  try {
+    await app.click('[aria-label="Configure summary"]');
+    assert.match(app.byId('inspector').textContent, /workplace_transform.*unavailable/i);
+    assert.match(app.byId('inspector').textContent, /saved operation/);
+    assert.equal(app.byId('run-asset').disabled, true);
+    await app.click('#delete-node');
+    assert.equal(app.document.querySelector('[data-node="summary"]'), null);
+    await app.click('#save');
+    await waitFor(() => !app.report.configuration.steps.summary);
+    assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });

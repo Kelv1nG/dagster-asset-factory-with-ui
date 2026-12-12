@@ -95,18 +95,18 @@ output and dependency pins in the workplace release workflow.
 
 `src/report_workbench/addons.py`, `app_runtime.py`, and `ui.py`.
 
-- [ ] Add `tests/test_addons.py` with a fake installed package and a manifest
+- [x] Add `tests/test_addons.py` with a fake installed package and a manifest
   outside the core checkout. Cover the default empty registry, duplicate and
   reserved IDs, an unavailable Python module, and a class whose literal step
   type differs from its manifest ID.
-- [ ] Implement a versioned loader that validates the complete config before
+- [x] Implement a versioned loader that validates the complete config before
   registering the enabled classes. Include the offending ID in errors.
   Provide a public descriptor with only the fields the UI needs.
-- [ ] Resolve the config before starting the workers. Pass the resolved path
+- [x] Resolve the config before starting the workers. Pass the resolved path
   and content hash through `runtime_environment()`. Test that a relative
   working directory change has no effect and an edited manifest is reported
   before a worker can execute a different configuration.
-- [ ] Run `uv run python -m unittest tests.test_addons tests.test_app_runtime -v`.
+- [x] Run `uv run python -m unittest tests.test_addons tests.test_app_runtime -v`.
 
 ### 2. Connect the registry to report execution
 
@@ -116,18 +116,18 @@ output and dependency pins in the workplace release workflow.
 `workspace.py`, `report_workspace.py`, and the Dagster snapshot and
 execution modules.
 
-- [ ] Add a test report using an Excel import, a fake registered step, and a
+- [x] Add a test report using an Excel import, a fake registered step, and a
   render step. Test definition loading, saving, copying a report, snapshotting,
   and running both the full report and the add-on asset. Verify the worker
   receives the selected month and uses the existing dependency order.
-- [ ] Build the typed step resolver from the built-ins and registry. Keep
+- [x] Build the typed step resolver from the built-ins and registry. Keep
   Dagster’s existing per-field resolution and the normal asset wrapper. Apply
   the existing destination checks to add-on steps declaring a table, and the
   existing publication and recovery contracts to any managed workbook preview.
-- [ ] Test removal by reopening the saved report with the registry unset.
+- [x] Test removal by reopening the saved report with the registry unset.
   Verify normal reports still run, the unavailable step retains its settings,
   and selecting that step or dependent work gives the expected error.
-- [ ] Run `uv run python -m unittest tests.test_addons tests.test_report_component tests.test_dagster_execution -v`.
+- [x] Run `uv run python -m unittest tests.test_addons tests.test_report_component tests.test_dagster_execution -v`.
 
 ### 3. Register the UI and support live development
 
@@ -136,18 +136,18 @@ execution modules.
 The Angular build configuration and its workflow menu, settings editor, and
 Assets components.
 
-- [ ] Add frontend cases for the default Add menu, adding a schema-driven
+- [x] Add frontend cases for the default Add menu, adding a schema-driven
   node, field validation and persistence, a configured custom panel, and an
   unavailable saved node. Cover the Assets view when an add-on publishes a
   preview and when it has no file.
-- [ ] Return public add-on descriptors from `GET /api/workspace`. Use the ID to
+- [x] Return public add-on descriptors from `GET /api/workspace`. Use the ID to
   populate the Add menu, label nodes, apply defaults, and select the settings
   panel. Provide the standard form when no custom panel is configured.
-- [ ] Generate compile-time Angular imports for configured custom panels.
+- [x] Generate compile-time Angular imports for configured custom panels.
   Resolve each entry under its configured workplace source root. Verify live
   reload by editing a panel in a sibling checkout. Report a frontend/backend
   config mismatch and keep mismatched panels unavailable.
-- [ ] Run the Angular test target and test live reload in the browser.
+- [x] Run the Angular test target and test live reload in the browser.
 
 ### 4. Verify workplace packaging and update the handoff
 
@@ -156,11 +156,11 @@ Assets components.
 `tools/build_release.py`, `src/report_workbench/ui.py`, and the
 [workplace component handoff](../../workplace-component-template/HANDOFF.md).
 
-- [ ] Add a build check that uses a fake private Python wheel and Angular panel
+- [x] Add a build check that uses a fake private Python wheel and Angular panel
   outside the core checkout. Verify the workplace bundle goes to its staging
   directory and a plain core build excludes both the fake add-on and its assets.
-- [ ] Wire the staged UI into the existing packaged boot path. Verify an internal
+- [x] Wire the staged UI into the existing packaged boot path. Verify an internal
   release starts, renders its panel, and runs its add-on from the installed
   worker runtime. Verify the core checkout has no private build products.
-- [ ] Replace the handoff’s manual-registration instructions with an external
+- [x] Replace the handoff’s manual-registration instructions with an external
   manifest example and the verified development and release commands.

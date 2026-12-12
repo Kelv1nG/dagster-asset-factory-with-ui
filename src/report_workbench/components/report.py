@@ -1,6 +1,6 @@
 """Build a report's asset graph from named steps sharing one report identity."""
 
-from functools import partial
+from functools import lru_cache, partial
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 from typing import Annotated, Any, Self
@@ -8,7 +8,19 @@ from typing import Annotated, Any, Self
 import dagster as dg
 from pydantic import BaseModel, Field, create_model
 
-from report_workbench.components.dbt_table import DbtTableStep
+from report_workbench.addons import (
+    ALLOW_UNAVAILABLE,
+    AddOn,
+    AddOnRegistry,
+    AddOnStep,
+    UnavailableAddOnStep,
+    load_registry,
+    unavailable_message,
+)
+from report_workbench.components.dbt_table import (
+    DbtTableStep,
+    assert_target_does_not_replace_dbt,
+)
 from report_workbench.components.excel_report import ExcelReportStep
 from report_workbench.components.excel_table import ExcelTableStep
 from report_workbench.period_headers import resolve_period_path, resolve_report_filename
@@ -22,10 +34,7 @@ from report_workbench.report_workspace import (
 )
 from report_workbench.report_yaml import validate_mapping_names
 
-ReportStep = Annotated[
-    ExcelTableStep | DbtTableStep | ExcelReportStep,
-    Field(discriminator="type"),
-]
+ReportStep = ExcelTableStep | DbtTableStep | ExcelReportStep | AddOnStep
 
 _STEP_TYPES = {
     "excel_table": ExcelTableStep,
@@ -34,9 +43,8 @@ _STEP_TYPES = {
 }
 
 
-def _step_input_model(
-    step_type: type[ExcelTableStep | DbtTableStep | ExcelReportStep],
-) -> type[BaseModel]:
+@lru_cache(maxsize=64)
+def _step_input_model(step_type: type[ReportStep]) -> type[BaseModel]:
     """Keep Dagster's injectable fields with a required, literal step type tag."""
     fields: dict[str, Any] = {"type": (step_type.model_fields["type"].annotation, ...)}
     return create_model(
@@ -46,27 +54,63 @@ def _step_input_model(
     )
 
 
-# Derive an input schema per variant, rather than a union of whole dictionaries.
-# Dagster's schemas allow expressions returning complete lists or dictionaries.
-_STEP_INPUT_MODELS: Any = (
-    _step_input_model(ExcelTableStep)
-    | _step_input_model(DbtTableStep)
-    | _step_input_model(ExcelReportStep)
-)
-_STEP_INPUT: Any = Annotated[_STEP_INPUT_MODELS, Field(discriminator="type")]
-
-
 def _resolve_steps(
-    context: dg.ResolutionContext, steps: dict[str, BaseModel]
+    context: dg.ResolutionContext, steps: dict[str, dict[str, Any]]
 ) -> dict[str, ReportStep]:
-    """Resolve each variant's fields with its own source path and template scope."""
+    """Load each step through its own injectable Dagster settings model."""
     validate_mapping_names(context)
-    return {
-        name: _STEP_TYPES[step.model_dump()["type"]].resolve_from_model(
-            context.at_path(name), step
+    registry = load_registry()
+    resolved = {}
+    for name, values in steps.items():
+        kind = values.get("type")
+        if not isinstance(kind, str):
+            raise TypeError(f"Step {name!r} must declare a type")
+        identifier(kind)
+        step_type = _STEP_TYPES.get(kind) or registry.resolve(kind)
+        if step_type is None:
+            if not ALLOW_UNAVAILABLE.get() or kind == "source":
+                raise ValueError(unavailable_message(kind))
+            resolved[name] = UnavailableAddOnStep.model_validate(values)
+            continue
+        model = _step_input_model(step_type).model_validate(values)
+        resolved[name] = step_type.resolve_from_model(context.at_path(name), model)
+    return resolved
+
+
+def _run_addon(
+    workspace: ReportWorkspace,
+    *,
+    step: AddOnStep,
+    registration: AddOn,
+    asset_name: str,
+    base_path: Path,
+    dbt_models: dict[str, tuple[str, str, str | None]],
+) -> dict[str, str | int]:
+    if step.target_table is not None:
+        assert_target_does_not_replace_dbt(
+            workspace,
+            base_path,
+            dbt_models,
+            step.target_table,
+            destination_label=f"Add-on {step.type!r}",
         )
-        for name, step in steps.items()
-    }
+    metadata = step.run(workspace, asset_name, base_path)
+    expected = workspace.processed_dir / f"{asset_name}.xlsx"
+    preview = metadata.get("preview_path")
+    if registration.descriptor.output == "processed_workbook":
+        if not preview or Path(preview) != expected or not expected.is_file():
+            raise ValueError(
+                f"Add-on {step.type!r} must publish its workbook at {expected}"
+            )
+    elif preview:
+        raise ValueError(
+            f"Add-on {step.type!r} published an undeclared workbook preview"
+        )
+    if set(metadata) & {"report_path", "published_source_path"}:
+        raise ValueError(
+            f"Add-on {step.type!r} may only publish its declared processed workbook"
+        )
+    return metadata
 
 
 class ReportOutputStorage(dg.Model, dg.Resolvable):
@@ -95,7 +139,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
         dict[str, ReportStep],
         dg.Resolver(
             _resolve_steps,
-            model_field_type=dict[str, _STEP_INPUT],
+            model_field_type=dict[str, dict[str, Any]],
             inject_before_resolve=False,
         ),
     ] = Field(min_length=1)
@@ -116,7 +160,9 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
         )
         return super().load(attributes, context)
 
-    def _validate_paths(self, workspace: ReportWorkspace, base_path: Path) -> None:
+    def _validate_paths(
+        self, workspace: ReportWorkspace, base_path: Path, registry: AddOnRegistry
+    ) -> None:
         """Protect all report originals before any selected asset publishes files.
 
         Args:
@@ -145,13 +191,16 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                     outputs.append(workspace.source_path(f"{name}_source"))
             elif isinstance(step, DbtTableStep):
                 outputs.append(workspace.processed_dir / f"{name}.xlsx")
-            else:
+            elif isinstance(step, ExcelReportStep):
                 originals.append(project_path(step.template_path, base_path))
                 outputs.append(
                     workspace.report_path(
                         resolve_report_filename(step.output_filename, reporting_period)
                     )
                 )
+            elif registration := registry.get(step.type):
+                if registration.descriptor.output == "processed_workbook":
+                    outputs.append(workspace.processed_dir / f"{name}.xlsx")
         destinations = [str(path.resolve()).casefold() for path in outputs]
         if len(set(destinations)) != len(destinations):
             raise ValueError("Generated workbook paths must be distinct")
@@ -174,6 +223,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
             ValueError: An identifier, dependency reference, or graph is invalid.
         """
         identifier(self.report_id)
+        registry = load_registry()
         source_names = {name.casefold() for name in self.sources}
         if len(source_names) != len(self.sources):
             raise ValueError("Source names must be unique ignoring case")
@@ -187,7 +237,8 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
             identifier(name)
             target_table = (
                 step.target_table
-                if isinstance(step, ExcelTableStep | DbtTableStep)
+                if isinstance(step, (ExcelTableStep, DbtTableStep, AddOnStep))
+                and not isinstance(step, UnavailableAddOnStep)
                 else None
             )
             if target_table is not None:
@@ -240,7 +291,9 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
         storage = (
             project_path(self.storage_path) if self.storage_path is not None else None
         )
-        validate_paths = partial(self._validate_paths, base_path=context.path)
+        validate_paths = partial(
+            self._validate_paths, base_path=context.path, registry=registry
+        )
         definitions = [
             component_definitions(
                 self.report_id,
@@ -252,7 +305,11 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
             )
             for name, source in self.sources.items()
         ]
-        has_dbt = any(isinstance(step, DbtTableStep) for step in self.steps.values())
+        dbt_models = {
+            name: (step.dbt_model, step.project_dir, step.target_table)
+            for name, step in self.steps.items()
+            if isinstance(step, DbtTableStep)
+        }
         # Bind values now so each asset keeps its own runner, name, and base folder.
         for name, step in self.steps.items():
             dependencies = [
@@ -268,15 +325,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 )
                 run_kwargs["source_definition"] = self.sources[step.source]
             if isinstance(step, ExcelTableStep):
-                run_kwargs["dbt_models"] = {
-                    other_name: (
-                        other_step.dbt_model,
-                        other_step.project_dir,
-                        other_step.target_table,
-                    )
-                    for other_name, other_step in self.steps.items()
-                    if isinstance(other_step, DbtTableStep)
-                }
+                run_kwargs["dbt_models"] = dbt_models
             if isinstance(step, DbtTableStep):
                 run_kwargs["protected_tables"] = {
                     other_name: table
@@ -284,24 +333,37 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                     if other_name != name
                 }
                 run_kwargs["peer_models"] = {
-                    other_name: (
-                        other_step.dbt_model,
-                        other_step.project_dir,
-                        other_step.target_table,
-                    )
-                    for other_name, other_step in self.steps.items()
-                    if other_name != name and isinstance(other_step, DbtTableStep)
+                    other_name: model
+                    for other_name, model in dbt_models.items()
+                    if other_name != name
                 }
+            run = partial(step.run, **run_kwargs)
+            if isinstance(step, AddOnStep) and (
+                registration := registry.get(step.type)
+            ):
+                run = partial(
+                    _run_addon,
+                    step=step,
+                    registration=registration,
+                    dbt_models=dbt_models,
+                    **run_kwargs,
+                )
             definitions.append(
                 component_definitions(
                     self.report_id,
                     dg.AssetKey([self.report_id, name]),
                     dependencies,
-                    partial(step.run, **run_kwargs),
+                    run,
                     storage_path=storage,
                     validate_paths=validate_paths,
-                    use_dbt_preflight=has_dbt
-                    and isinstance(step, (ExcelTableStep, DbtTableStep)),
+                    use_dbt_preflight=bool(dbt_models)
+                    and (
+                        isinstance(step, (ExcelTableStep, DbtTableStep))
+                        or (
+                            isinstance(step, AddOnStep)
+                            and step.target_table is not None
+                        )
+                    ),
                     deliver=isinstance(step, ExcelReportStep)
                     and bool(step.delivery_folder),
                 )

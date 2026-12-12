@@ -3,17 +3,16 @@
 from pathlib import Path
 from typing import Literal
 
-import dagster as dg
 from pydantic import Field
 
+from report_workbench.addons import AddOnStep
 from report_workbench.report_workspace import ReportWorkspace
 
 from . import workplace_adapter
 
 
-class WorkplaceStep(dg.Model, dg.Resolvable):
+class WorkplaceStep(AddOnStep):
     type: Literal["workplace_step"] = "workplace_step"
-    depends_on: list[str] = Field(default_factory=list)
     operation: str = Field(min_length=1)
 
     def run(

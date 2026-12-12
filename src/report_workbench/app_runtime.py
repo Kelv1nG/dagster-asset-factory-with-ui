@@ -10,6 +10,8 @@ from pathlib import Path
 from urllib.request import ProxyHandler, build_opener
 from uuid import uuid4
 
+from report_workbench.addons import CONFIG_ENV, HASH_ENV, AddOnRegistry, load_registry
+
 _LOOPBACK_HTTP = build_opener(ProxyHandler({}))
 
 
@@ -28,10 +30,18 @@ def read_build(executable: Path | None = None) -> dict:
     return {"build_id": result["build_id"], "packaged": True}
 
 
-def runtime_environment(packaged: bool | None = None) -> dict[str, str]:
+def runtime_environment(
+    packaged: bool | None = None, *, addons: AddOnRegistry | None = None
+) -> dict[str, str]:
     if packaged is None:
         packaged = read_build()["packaged"]
+    registry = addons if addons is not None else load_registry()
+    registry.assert_current()
     env = dict(os.environ)
+    for key in (CONFIG_ENV, HASH_ENV):
+        env.pop(key, None)
+    if registry.path is not None and registry.digest is not None:
+        env.update({CONFIG_ENV: str(registry.path), HASH_ENV: registry.digest})
     if packaged:
         env = {
             key: value

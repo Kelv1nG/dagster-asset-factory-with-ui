@@ -31,6 +31,7 @@ class PreparedReport:
     revision: str
     asset_keys: tuple[AssetKeyPath, ...]
     output_policy: dict | None = None
+    addons_digest: str | None = None
 
 
 @dataclass(frozen=True)

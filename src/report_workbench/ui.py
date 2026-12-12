@@ -11,6 +11,7 @@ from pathlib import Path
 
 import uvicorn
 
+from report_workbench.addons import BUNDLED_UI, bundled_addons
 from report_workbench.api.app import create_app
 from report_workbench.app_runtime import (
     RuntimeSession,
@@ -56,6 +57,16 @@ def apply_deployment_defaults(workspace: Workspace, deployment_path: Path) -> No
         )
 
 
+def packaged_ui_root() -> Path | None:
+    bundled = bundled_addons()
+    if bundled is None:
+        return None
+    root = bundled[0].parent / BUNDLED_UI
+    if not (root / "index.html").is_file():
+        raise ValueError("Packaged workplace UI is missing its entry page")
+    return root
+
+
 def serve_workspace(args: argparse.Namespace, session: RuntimeSession) -> None:
     workspace = Workspace(session.root, session=session)
     try:
@@ -85,7 +96,10 @@ def serve_workspace(args: argparse.Namespace, session: RuntimeSession) -> None:
 
             server = WorkbenchServer(
                 uvicorn.Config(
-                    create_app(workspace),
+                    create_app(
+                        workspace,
+                        getattr(args, "static_root", None) or packaged_ui_root(),
+                    ),
                     host="127.0.0.1",
                     port=port,
                     loop="asyncio",
@@ -121,6 +135,9 @@ def main() -> None:
     )
     parser.add_argument("--port", type=int)
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument(
+        "--static-root", type=Path, help="Serve a compiled workplace Angular build"
+    )
     parser.add_argument(
         "--startup-log",
         type=Path,

@@ -31,7 +31,7 @@
           @let node = item1.node;
           @let file = item1.file;
           @let folder = item1.folder;
-          @let type = TYPES[node.type];
+          @let type = appearance(node.type);
           @let parents = parentsForRow(node);
           <tr>
             <td>

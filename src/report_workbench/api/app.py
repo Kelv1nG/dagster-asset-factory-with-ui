@@ -130,10 +130,23 @@ def create_app(workspace: Workspace, static_root: Path | None = None) -> FastAPI
     @app.get("/{asset_path:path}", include_in_schema=False)
     def browser_file(asset_path: str):
         path = (static / (asset_path or "index.html")).resolve()
+        web_asset = path.suffix in {".html", ".js", ".css", ".svg", ".ico", ".png"}
+        panel_media = path.is_relative_to(
+            static / "assets" / "media"
+        ) and path.suffix in {
+            ".jpg",
+            ".jpeg",
+            ".gif",
+            ".webp",
+            ".avif",
+            ".woff",
+            ".woff2",
+            ".ttf",
+        }
         if (
             not path.is_relative_to(static)
             or not path.is_file()
-            or path.suffix not in {".html", ".js", ".css", ".svg", ".ico", ".png"}
+            or not (web_asset or panel_media)
         ):
             raise HTTPException(status_code=404, detail="Not found")
         return FileResponse(path)

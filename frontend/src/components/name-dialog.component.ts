@@ -1,5 +1,5 @@
 import { AfterViewInit, Component, ElementRef, Input, OnDestroy, ViewChild } from '@angular/core';
-import { TYPES } from '../lib/graph.mjs';
+import { stepAppearance } from '../lib/addons.mjs';
 import { IconComponent } from './icon.component';
 import { FormsModule } from '@angular/forms';
 
@@ -11,6 +11,8 @@ import { FormsModule } from '@angular/forms';
 })
 export class NameDialogComponent implements AfterViewInit, OnDestroy {
   @Input() request: any;
+
+  @Input() addons: any[] = [];
 
   @Input() reportId: any;
 
@@ -96,7 +98,7 @@ export class NameDialogComponent implements AfterViewInit, OnDestroy {
     this.onsubmit(this.name.trim(), this.destination);
   }
 
-  readonly TYPES = TYPES;
+  label(type: string): string { return stepAppearance(type, this.addons).label; }
 
   handleNameDialogCancel(event: any) {
     event.preventDefault();

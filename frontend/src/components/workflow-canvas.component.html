@@ -29,7 +29,7 @@
             [style.right]="menuPosition.right"
             [style.max-height]="menuPosition.maxHeight"
           >
-            @for (item1 of Object.entries(TYPES); track $index) {
+            @for (item1 of choices; track item1[0]) {
               @let type = item1[0];
               @let details = item1[1];
               <button [attr.data-add]="type" (click)="handleButtonClick(type)">{{ details.label }}</button>
@@ -79,7 +79,7 @@
       </svg>
 
       @for (node of nodes; track node.id) {
-        @let type = TYPES[node.type];
+        @let type = appearance(node.type);
         @let status = statuses[node.id];
         <article
           class="node"

@@ -10,6 +10,7 @@ import {
   ViewChild,
 } from '@angular/core';
 import { TYPES, isNetworkSource, nodesFor, edgesFor, layoutFor } from '../lib/graph.mjs';
+import { stepAppearance } from '../lib/addons.mjs';
 import { title } from '../lib/api.js';
 import { IconComponent } from './icon.component';
 
@@ -29,6 +30,8 @@ import { IconComponent } from './icon.component';
 })
 export class WorkflowCanvasComponent implements DoCheck, OnInit, OnDestroy {
   @Input() config: any;
+
+  @Input() addons: any[] = [];
 
   @Input() layout: any;
 
@@ -219,11 +222,15 @@ export class WorkflowCanvasComponent implements DoCheck, OnInit, OnDestroy {
       settings.dbt_model ||
       settings.output_filename ||
       settings.path ||
-      TYPES[node.type].label
+      this.appearance(node.type).label
     );
   }
 
-  readonly TYPES = TYPES;
+  appearance(type: string) { return stepAppearance(type, this.addons); }
+
+  get choices() {
+    return [...Object.entries(TYPES), ...this.addons.map((addon) => [addon.id, this.appearance(addon.id)])];
+  }
 
   readonly isNetworkSource = isNetworkSource;
 

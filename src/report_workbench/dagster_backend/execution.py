@@ -59,7 +59,7 @@ class ExecutionService:
         self.library = library
         self.build_id = build_id if build_id is not None else read_build()["build_id"]
         self.api = api
-        self.runtime = DagsterRuntime(self.root)
+        self.runtime = DagsterRuntime(self.root, addons=library.addons)
         self.catalog = SnapshotCatalog(self.root, library)
         self.projection = RunProjection(self.root)
         self.lock = threading.RLock()
@@ -160,6 +160,8 @@ class ExecutionService:
         )
         if asset_id is not None and asset_id not in available:
             raise ValueError("Choose an existing asset to run")
+        self.library.addons.assert_current()
+        self.library.addons.assert_available(config, asset_id)
         with self.refresh_lock:
             if not self.preparing:
                 self.runs()
@@ -239,6 +241,14 @@ class ExecutionService:
                 "logs": [],
                 "console": "",
             }
+            addon_workbooks = [
+                name
+                for name, step in config["steps"].items()
+                if (addon := self.library.addons.get(step["type"]))
+                and addon.descriptor.output == "processed_workbook"
+            ]
+            if addon_workbooks:
+                entry["addon_workbooks"] = addon_workbooks
             if deliveries:
                 entry["delivery_plans"] = deliveries
             self.write(entry)

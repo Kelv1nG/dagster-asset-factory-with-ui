@@ -14,6 +14,22 @@
     </header>
     <div class="inspector-content">
       <p class="section-label">CONFIGURATION</p>
+      @if (unavailable) {
+        <p class="notice" role="status">Workplace add-on {{ node.type }} is unavailable. Enable it to run this step.</p>
+        <pre>{{ savedAddonSettings() }}</pre>
+      }
+      @if (addon) {
+        @if (hasPanel) {
+          <wb-addon-panel [addonId]="addon.id" [node]="node" [invalidValues]="invalidValues"
+            [busy]="busy" [update]="updateField"></wb-addon-panel>
+        } @else {
+          @if (addon.panel) {
+            <p class="notice" role="status">The custom panel is unavailable for this manifest. Using standard settings.</p>
+          }
+          <wb-addon-fields [fields]="addon.settings" [node]="node" [invalidValues]="invalidValues"
+            [busy]="busy" [update]="updateField"></wb-addon-fields>
+        }
+      }
       @for (
         field of fields;
         track node.type === 'excel_table' && (field.key === 'columns' || field.key === 'table_name')
@@ -396,7 +412,7 @@
     </div>
     <footer>
       <span>Changes apply when saved</span>
-      <button id="run-asset" class="button small secondary" [disabled]="busy" (click)="onrun(node.id)"
+      <button id="run-asset" class="button small secondary" [disabled]="busy || unavailable" (click)="onrun(node.id)"
         >Run this asset</button
       >
       <button id="rename-node" class="button small secondary" [disabled]="busy" (click)="onrename(node)"

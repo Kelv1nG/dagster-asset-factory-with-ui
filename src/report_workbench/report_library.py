@@ -13,6 +13,7 @@ from uuid import uuid4
 
 import yaml
 
+from report_workbench.addons import AddOnRegistry, load_registry
 from report_workbench.output_layout import DEFAULT_TEMPLATE
 from report_workbench.report_workspace import identifier, table_identifier
 
@@ -623,8 +624,9 @@ def _copy_bundle(
         for settings in configuration.get("sources", {}).values():
             input_reference(settings, "path")
         for name, step in configuration["steps"].items():
-            input_reference(step, "source_path")
-            if step["type"] == "excel_report":
+            if step["type"] == "excel_table":
+                input_reference(step, "source_path")
+            elif step["type"] == "excel_report":
                 template = reference_path(source, step["template_path"])
                 if not template.is_relative_to(source.resolve()):
                     local = destination / "_templates" / f"{name}.xlsx"
@@ -670,8 +672,9 @@ def _copy_bundle(
 
 
 class ReportLibrary:
-    def __init__(self, workspace: Path):
+    def __init__(self, workspace: Path, *, addons: AddOnRegistry | None = None):
         self.workspace = workspace
+        self.addons = addons if addons is not None else load_registry()
         self.local = workspace / "reports"
         self.settings_path = workspace / "settings.json"
         self.settings = {

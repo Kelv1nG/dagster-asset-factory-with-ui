@@ -418,13 +418,13 @@ class DeliveryStore:
                     for source in config.get("sources", {}).values()
                 ]
                 for step in config["steps"].values():
-                    if step.get("source_path"):
+                    if step["type"] == "excel_table" and step.get("source_path"):
                         originals.append(
                             resolve_raw_period_path(
                                 step["source_path"], reporting_period
                             )
                         )
-                    if step.get("template_path"):
+                    elif step["type"] == "excel_report" and step.get("template_path"):
                         originals.append(step["template_path"])
                 if any(
                     str(reference_path(definition.parent, value)).casefold()

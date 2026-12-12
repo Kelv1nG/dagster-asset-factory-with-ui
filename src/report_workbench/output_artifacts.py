@@ -345,9 +345,11 @@ class ArtifactStore:
                     outputs.append(("inputs", asset + ".xlsx"))
                     if step.get("source_path"):
                         outputs.append(("sources", asset + "_source.xlsx"))
-                elif step["type"] == "dbt_table":
+                elif step["type"] == "dbt_table" or asset in entry.get(
+                    "addon_workbooks", ()
+                ):
                     outputs.append(("processed", asset + ".xlsx"))
-                else:
+                elif step["type"] == "excel_report":
                     try:
                         period = date.fromisoformat(entry["month"] + "-01")
                         filename = resolve_report_filename(
