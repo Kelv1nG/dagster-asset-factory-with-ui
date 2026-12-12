@@ -17,6 +17,18 @@ STEP_STATUS = {
 }
 
 
+def asset_parents(config: dict, asset_id: str) -> list[str]:
+    if asset_id.startswith("source:"):
+        settings = config.get("sources", {}).get(asset_id.removeprefix("source:"), {})
+        attachment = settings.get("attachment")
+        return ["source:" + attachment["mail"]] if attachment else []
+    step = config["steps"][asset_id]
+    parents = list(step.get("depends_on", []))
+    if step["type"] == "excel_table" and step.get("source"):
+        parents.append("source:" + step["source"])
+    return parents
+
+
 class RunProjection:
     def __init__(self, root: Path):
         self.root = root
@@ -131,13 +143,7 @@ class RunProjection:
         ancestors: set[str] = set()
 
         def visit(name):
-            if name.startswith("source:"):
-                return
-            step = config["steps"][name]
-            parents = list(step.get("depends_on", []))
-            if step["type"] == "excel_table" and step.get("source"):
-                parents.append("source:" + step["source"])
-            for parent in parents:
+            for parent in asset_parents(config, name):
                 if parent not in ancestors:
                     ancestors.add(parent)
                     visit(parent)

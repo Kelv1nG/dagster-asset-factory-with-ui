@@ -91,9 +91,10 @@ class SnapshotCatalog:
                 # Definitions and templates are immutable; source workbooks are
                 # read afresh on a rerun, including sources inside the bundle.
                 for name, settings in config.get("sources", {}).items():
-                    copied["sources"][name]["path"] = str(
-                        reference_path(source, settings["path"])
-                    )
+                    if settings.get("path") is not None:
+                        copied["sources"][name]["path"] = str(
+                            reference_path(source, settings["path"])
+                        )
                 for name, step in config["steps"].items():
                     if step["type"] == "excel_table" and step.get("source_path"):
                         copied["steps"][name]["source_path"] = str(

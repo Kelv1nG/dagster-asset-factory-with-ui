@@ -9,7 +9,7 @@ from urllib.parse import quote
 from fastapi.responses import StreamingResponse
 from starlette.background import BackgroundTask
 
-from report_workbench.output_layout import exact_path
+from report_workbench.output_layout import ATTACHMENT_TYPES, exact_path
 
 XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -70,7 +70,7 @@ def workbook_response(path: Path) -> StreamingResponse:
 
     return StreamingResponse(
         chunks(),
-        media_type=XLSX_TYPE,
+        media_type=ATTACHMENT_TYPES.get(path.suffix.casefold(), XLSX_TYPE),
         headers={
             "Content-Length": str(size),
             "Content-Disposition": "attachment; filename*=UTF-8''" + quote(path.name),

@@ -47,7 +47,7 @@ def _open_workbook(path: Path) -> dict[str, bool]:
     except OSError:
         raise HTTPException(
             status_code=409,
-            detail="Windows could not open the workbook. Check file access and the default app for .xlsx files.",
+            detail=f"Windows could not open the file. Check file access and the default app for {path.suffix} files.",
         ) from None
     return {"opened": True}
 
@@ -152,7 +152,7 @@ def list_outputs(
 
 
 @router.get(
-    "/api/output-files/{artifact_id}", summary="Download a registered output workbook"
+    "/api/output-files/{artifact_id}", summary="Download a registered report output"
 )
 def download_output(
     artifact_id: str, workspace: WorkspaceDependency
@@ -166,7 +166,7 @@ def download_output(
 
 @router.post(
     "/api/output-files/{artifact_id}/open",
-    summary="Open a registered workbook in Windows",
+    summary="Open a registered report output in Windows",
     dependencies=[Depends(_require_local_workbook_open)],
 )
 def open_output(artifact_id: str, workspace: WorkspaceDependency) -> dict[str, bool]:

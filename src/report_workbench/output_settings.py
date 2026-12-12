@@ -20,7 +20,10 @@ from report_workbench.period_headers import (
     resolve_report_filename,
 )
 from report_workbench.periods import PeriodType, ReportPeriod
-from report_workbench.report_sources import ReportSource
+from report_workbench.report_sources import (
+    configured_source_filenames,
+    source_original_path_templates,
+)
 
 if TYPE_CHECKING:
     from report_workbench.report_library import ReportLibrary
@@ -55,6 +58,7 @@ def validate_policy(
     protected = [path.resolve() for path in protected]
     reports = []
     originals: list[tuple[Path, str, bool, PeriodType]] = []
+    attachment_originals: list[tuple[str, PeriodType]] = []
     for location, root in roots:
         for definition in sorted(root.glob("*/defs.yaml")):
             identity = (definition.parent.name, location)
@@ -93,6 +97,13 @@ def validate_policy(
             originals.extend(
                 (definition.parent, source["path"], True, period_type)
                 for source in config.get("sources", {}).values()
+                if source.get("path") is not None
+            )
+            attachment_originals.extend(
+                (path, period_type)
+                for source in config.get("sources", {}).values()
+                if source.get("attachment")
+                for path in source_original_path_templates(source)
             )
             for step in config["steps"].values():
                 if step["type"] == "excel_table" and step.get("source_path"):
@@ -146,6 +157,16 @@ def validate_policy(
             )
             for folder, value, workbook, kind in originals
         ]
+        resolved_originals.extend(
+            Path(
+                os.path.normpath(
+                    resolve_raw_period_path(
+                        value, ReportPeriod.containing(reporting_period.start, kind)
+                    )
+                )
+            )
+            for value, kind in attachment_originals
+        )
         for report, location, config, policy, active in reports:
             if config.get("period_type", "monthly") != reporting_period.period_type:
                 continue
@@ -192,19 +213,23 @@ def validate_policy(
             if not active:
                 continue
             filenames = [
-                (
-                    "sources",
-                    ReportSource(
-                        **{
-                            **source,
-                            "path": resolve_raw_period_path(
-                                source["path"], reporting_period
-                            ),
-                        }
-                    ).filename_for(name),
-                )
+                ("sources", filename)
                 for name, source in config.get("sources", {}).items()
+                if not source.get("attachment")
+                for filename in configured_source_filenames(
+                    name, source, reporting_period
+                )
             ]
+            for name, source in config.get("sources", {}).items():
+                if attachment := source.get("attachment"):
+                    policy.attachment_file_path(
+                        report,
+                        period,
+                        location,
+                        name,
+                        "0" * 32,
+                        attachment["output_filename"],
+                    )
             for name, step in config["steps"].items():
                 if step["type"] == "excel_report":
                     filenames.append(

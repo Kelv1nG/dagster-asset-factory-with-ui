@@ -36,6 +36,23 @@ def validate_workbook_filename(filename: str) -> str:
     return filename
 
 
+ATTACHMENT_TYPES = {
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".pdf": "application/pdf",
+    ".ppt": "application/vnd.ms-powerpoint",
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+}
+
+
+def validate_attachment_filename(filename: str) -> str:
+    validate_segment(filename)
+    if Path(filename).suffix.casefold() not in ATTACHMENT_TYPES or filename.startswith(
+        (".", "~$")
+    ):
+        raise ValueError("Expected a plain .xlsx, .pdf, .ppt or .pptx filename")
+    return filename
+
+
 def validate_identity(report: str, period: str, location: str) -> None:
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", report):
         raise ValueError("Invalid report identifier")
@@ -144,6 +161,27 @@ class OutputPolicy:
             raise ValueError("Output filename makes the Windows path too long")
         if path.exists() and not path.is_file():
             raise ValueError(f"Workbook destination is occupied by a directory: {path}")
+        return exact_path(path)
+
+    def attachment_file_path(
+        self, report, period, location, source, batch, filename
+    ) -> Path:
+        validate_identity(report, period, location)
+        validate_segment(source)
+        validate_attachment_filename(filename)
+        if not re.fullmatch(r"[0-9a-f]{32}", batch):
+            raise ValueError("Invalid attachment revision")
+        path = (
+            self.directory(report, period, "sources", location)
+            / "_attachments"
+            / source
+            / batch
+            / filename
+        )
+        if len(str(path)) >= 260:
+            raise ValueError(
+                "Attachment path is too long; choose a shorter output layout"
+            )
         return exact_path(path)
 
 

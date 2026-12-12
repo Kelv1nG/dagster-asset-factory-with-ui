@@ -46,21 +46,39 @@ class ArtifactStore:
 
     def _path(self, entry: dict) -> Path:
         policy = OutputPolicy.from_dict(entry["policy"])
-        path = policy.file_path(
-            entry["report_id"],
-            entry["period"],
-            entry["stage"],
-            entry["name"],
-            entry["location"],
-        )
+        if revision := entry.get("attachment_revision"):
+            if entry["stage"] != "sources" or not entry["asset_id"].startswith(
+                "source:"
+            ):
+                raise ValueError("Invalid attachment registration")
+            path = policy.attachment_file_path(
+                entry["report_id"],
+                entry["period"],
+                entry["location"],
+                entry["asset_id"].removeprefix("source:"),
+                revision,
+                entry["name"],
+            )
+            directory = policy.directory(
+                entry["report_id"], entry["period"], "sources", entry["location"]
+            )
+        else:
+            path = policy.file_path(
+                entry["report_id"],
+                entry["period"],
+                entry["stage"],
+                entry["name"],
+                entry["location"],
+            )
+            directory = path.parent
         if path != Path(entry["path"]):
             raise ValueError(
                 "Artifact path does not match its registered output policy"
             )
-        if (path.parent / MARKER).exists():
+        if (directory / MARKER).exists():
             check_directory(
                 self.sandbox,
-                path.parent,
+                directory,
                 (
                     entry["report_id"],
                     entry["location"],
@@ -70,6 +88,66 @@ class ArtifactStore:
                 set(),
             )
         return path
+
+    def publish_attachment(
+        self,
+        policy,
+        report,
+        period,
+        location,
+        source,
+        launch_id,
+        revision,
+        path,
+        metadata,
+    ) -> None:
+        if not isinstance(launch_id, str) or not re.fullmatch(
+            r"[A-Za-z0-9_-]{1,128}", launch_id
+        ):
+            raise ValueError("Invalid originating report run")
+        record = {
+            "id": revision,
+            "policy": policy.as_dict(),
+            "report_id": report,
+            "period": period,
+            "location": location,
+            "asset_id": f"source:{source}",
+            "run_id": launch_id,
+            "stage": "sources",
+            "name": path.name,
+            "path": str(path),
+            "published_at": time.time_ns(),
+            "attachment_revision": revision,
+            **{
+                key: metadata[key]
+                for key in ("source_origin", "email_archive_path", "email_received_at")
+                if key in metadata
+            },
+        }
+        if not self._path(record).is_file():
+            raise FileNotFoundError("Attachment is unavailable for publication")
+        exact_path(self.folder)
+        atomic_text(self.folder / f"{revision}.json", json.dumps(record))
+
+    def attachment(self, report, period, location, source, filename=None) -> Path:
+        validate_identity(report, period, location)
+        entries = [
+            entry
+            for entry in self.entries()
+            if entry.get("attachment_revision")
+            and (
+                entry["report_id"],
+                entry["period"],
+                entry["location"],
+                entry["asset_id"],
+            )
+            == (report, period, location, f"source:{source}")
+        ]
+        if entries:
+            entry = max(entries, key=lambda item: (item["published_at"], item["id"]))
+            if filename is None or filename.casefold() == entry["name"].casefold():
+                return self.download(entry["id"])
+        raise FileNotFoundError(f"Run Outlook Attachment {source!r} first")
 
     def publish(
         self,
@@ -195,7 +273,12 @@ class ArtifactStore:
         for entry in sorted(
             entries, key=lambda item: (item["published_at"], item["id"])
         ):
-            latest[(entry["stage"], entry["name"].casefold())] = entry
+            name = (
+                entry["asset_id"]
+                if entry.get("attachment_revision")
+                else entry["name"].casefold()
+            )
+            latest[(entry["stage"], name)] = entry
         files = []
         for entry in latest.values():
             available, size = False, 0
@@ -219,6 +302,16 @@ class ArtifactStore:
                             "run_id",
                             "published_at",
                         )
+                    },
+                    **{
+                        key: entry[key]
+                        for key in (
+                            "attachment_revision",
+                            "source_origin",
+                            "email_archive_path",
+                            "email_received_at",
+                        )
+                        if key in entry
                     },
                     "url": "/api/output-files/" + entry["id"],
                     "size": size,
@@ -248,7 +341,8 @@ class ArtifactStore:
         entries = [
             entry
             for entry in self.entries()
-            if (
+            if not entry.get("attachment_revision")
+            and (
                 entry["report_id"],
                 entry["period"],
                 entry["location"],
@@ -324,6 +418,8 @@ class ArtifactStore:
                 source_config = config.get("sources", {}).get(source_name)
                 if source_config is None:
                     filename = source_name + ".xlsx"
+                elif source_config.get("attachment") or source_config.get("outlook"):
+                    continue
                 else:
                     from report_workbench.report_sources import ReportSource
 

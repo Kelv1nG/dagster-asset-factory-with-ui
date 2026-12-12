@@ -176,7 +176,16 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
         workspace.create()
         identifier(asset_name)
         destination = table_identifier(self.target_table)
-        if self.source is not None:
+        if (
+            self.source is not None
+            and source_definition is not None
+            and source_definition.attachment
+        ):
+            source = staged = workspace.fetched_attachment_path(
+                self.source,
+                source_definition.attachment.output_filename,
+            )
+        elif self.source is not None:
             filename = (
                 source_definition.filename_for(self.source, workspace.period)
                 if source_definition is not None

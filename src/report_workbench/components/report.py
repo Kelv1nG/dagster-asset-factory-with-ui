@@ -1,5 +1,6 @@
 """Build a report's asset graph from named steps sharing one report identity."""
 
+import os
 from functools import lru_cache, partial
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
@@ -23,6 +24,7 @@ from report_workbench.components.dbt_table import (
 )
 from report_workbench.components.excel_report import ExcelReportStep
 from report_workbench.components.excel_table import ExcelTableStep
+from report_workbench.outlook_publication import fetch_attachment, fetch_outlook_mail
 from report_workbench.period_headers import resolve_period_path, resolve_report_filename
 from report_workbench.periods import PeriodType
 from report_workbench.report_sources import ReportSource
@@ -144,7 +146,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
             model_field_type=dict[str, dict[str, Any]],
             inject_before_resolve=False,
         ),
-    ] = Field(min_length=1)
+    ] = Field(default_factory=dict)
 
     @classmethod
     def load(
@@ -175,10 +177,12 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
         originals = [
             project_path(resolve_period_path(source.path, reporting_period), base_path)
             for source in self.sources.values()
+            if source.path is not None
         ]
         outputs = [
             workspace.source_path(name, source.filename_for(name, reporting_period))
             for name, source in self.sources.items()
+            if source.path is not None
         ]
         for name, step in self.steps.items():
             if isinstance(step, ExcelTableStep):
@@ -211,6 +215,15 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 raise ValueError(
                     f"Original workbook conflicts with a generated path: {original}"
                 )
+        for source in self.sources.values():
+            if source.attachment and source.attachment.fallback_path:
+                fallback = resolve_period_path(
+                    source.attachment.fallback_path, reporting_period
+                )
+                if os.path.normpath(fallback).casefold() in destinations:
+                    raise ValueError(
+                        "Network fallback overlaps a generated workbook path"
+                    )
 
     def build_defs(self, context: dg.ComponentLoadContext) -> dg.Definitions:
         """Validate the report graph and bind shared context to each step.
@@ -231,8 +244,18 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
             raise ValueError("Source names must be unique ignoring case")
         if len({name.casefold() for name in self.steps}) != len(self.steps):
             raise ValueError("Step names must be unique ignoring case")
-        for name in self.sources:
+        if not self.steps and not any(
+            source.outlook or source.attachment for source in self.sources.values()
+        ):
+            raise ValueError("Steps should have at least 1 item")
+        for name, source in self.sources.items():
             identifier(name)
+            if source.attachment:
+                parent = self.sources.get(source.attachment.mail)
+                if parent is None or parent.outlook is None:
+                    raise ValueError(
+                        f"Connect Outlook Attachment {name!r} to an Outlook Mail source"
+                    )
         destinations: dict[str, str] = {}
         declared_tables: dict[str, str] = {}
         for name, step in self.steps.items():
@@ -256,12 +279,18 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
             if isinstance(step, ExcelTableStep) and step.source_path is not None:
                 direct_filename = f"{name}_source.xlsx"
                 for source_name, source in self.sources.items():
-                    if source.filename_mode == "original" and "{{" in source.path:
+                    if source.path is None:
+                        continue
+                    if (
+                        source.filename_mode == "original"
+                        and source.path
+                        and "{{" in source.path
+                    ):
                         # A date-named copy is checked for this month at execution.
                         continue
                     if (
-                        source.filename_for(source_name).casefold()
-                        == direct_filename.casefold()
+                        direct_filename.casefold()
+                        == source.filename_for(source_name).casefold()
                     ):
                         raise ValueError(
                             f"Direct source snapshot name conflicts with named source {source_name!r}"
@@ -272,7 +301,23 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 and step.source not in self.sources
             ):
                 raise ValueError(f"Unknown source {step.source!r} for step {name!r}")
+            if isinstance(step, ExcelTableStep) and step.source is not None:
+                source = self.sources[step.source]
+                if source.outlook or (
+                    source.attachment
+                    and not source.attachment.output_filename.lower().endswith(".xlsx")
+                ):
+                    raise ValueError(
+                        f"Step {name!r} requires a workbook source or an Outlook Attachment with an .xlsx file"
+                    )
             for upstream in step.depends_on:
+                if upstream.startswith("source:"):
+                    source = self.sources.get(upstream.removeprefix("source:"))
+                    if source is None or source.attachment is None:
+                        raise ValueError(
+                            f"Unknown Outlook Attachment dependency {upstream!r} for step {name!r}"
+                        )
+                    continue
                 identifier(upstream)
                 if upstream not in self.steps:
                     raise ValueError(
@@ -296,18 +341,38 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
         validate_paths = partial(
             self._validate_paths, base_path=context.path, registry=registry
         )
-        definitions = [
-            component_definitions(
-                self.report_id,
-                dg.AssetKey([self.report_id, "sources", name]),
-                [],
-                partial(source.fetch, source_name=name, base_path=context.path),
-                storage_path=storage,
-                validate_paths=validate_paths,
-                period_type=self.period_type,
+        definitions = []
+        for name, source in self.sources.items():
+            dependencies = []
+            if source.outlook:
+                run_source = partial(
+                    fetch_outlook_mail, source_name=name, settings=source.outlook
+                )
+            elif source.attachment:
+                dependencies = [
+                    dg.AssetKey([self.report_id, "sources", source.attachment.mail])
+                ]
+                run_source = partial(
+                    fetch_attachment,
+                    source_name=name,
+                    settings=source.attachment,
+                    mail_settings=self.sources[source.attachment.mail].outlook,
+                )
+            else:
+                run_source = partial(
+                    source.fetch, source_name=name, base_path=context.path
+                )
+            definitions.append(
+                component_definitions(
+                    self.report_id,
+                    dg.AssetKey([self.report_id, "sources", name]),
+                    dependencies,
+                    run_source,
+                    storage_path=storage,
+                    validate_paths=validate_paths,
+                    period_type=self.period_type,
+                )
             )
-            for name, source in self.sources.items()
-        ]
         dbt_models = {
             name: (step.dbt_model, step.project_dir, step.target_table)
             for name, step in self.steps.items()
@@ -316,7 +381,12 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
         # Bind values now so each asset keeps its own runner, name, and base folder.
         for name, step in self.steps.items():
             dependencies = [
-                dg.AssetKey([self.report_id, upstream]) for upstream in step.depends_on
+                dg.AssetKey(
+                    [self.report_id, "sources", upstream.removeprefix("source:")]
+                )
+                if upstream.startswith("source:")
+                else dg.AssetKey([self.report_id, upstream])
+                for upstream in step.depends_on
             ]
             run_kwargs: dict[str, Any] = {
                 "asset_name": name,

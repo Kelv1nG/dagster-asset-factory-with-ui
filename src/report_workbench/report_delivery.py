@@ -33,6 +33,7 @@ from report_workbench.report_library import (
     read_configuration,
     reference_path,
 )
+from report_workbench.report_sources import source_original_path_templates
 from report_workbench.windows_dfs import cached_dfs_targets
 
 
@@ -419,7 +420,16 @@ class DeliveryStore:
                 originals = [
                     resolve_raw_period_path(source["path"], reporting_period)
                     for source in config.get("sources", {}).values()
+                    if source.get("path") is not None
                 ]
+                protected_fallbacks = {
+                    os.path.normpath(
+                        resolve_raw_period_path(path, reporting_period)
+                    ).casefold()
+                    for source in config.get("sources", {}).values()
+                    if source.get("attachment")
+                    for path in source_original_path_templates(source)
+                }
                 for step in config["steps"].values():
                     if step["type"] == "excel_table" and step.get("source_path"):
                         originals.append(
@@ -429,7 +439,7 @@ class DeliveryStore:
                         )
                     elif step["type"] == "excel_report" and step.get("template_path"):
                         originals.append(step["template_path"])
-                if any(
+                if str(destination).casefold() in protected_fallbacks or any(
                     str(reference_path(definition.parent, value)).casefold()
                     == str(destination).casefold()
                     for value in originals

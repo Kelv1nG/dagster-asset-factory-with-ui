@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from report_workbench.app_runtime import read_build
 from report_workbench.dagster_backend.graphql import DagsterApi
-from report_workbench.dagster_backend.history import RunProjection
+from report_workbench.dagster_backend.history import RunProjection, asset_parents
 from report_workbench.dagster_backend.models import (
     EngineOperationError,
     EngineUnavailable,
@@ -480,15 +480,15 @@ class ExecutionService:
                 break
         if entry["status"] == "FAILURE":
             skipped = []
-            selected = {key[-1] for key in entry["selection"] if len(key) == 2}
-            steps = entry["configuration"]["steps"]
-            for _ in steps:
+            selected = {
+                ("source:" if len(key) == 3 else "") + key[-1]
+                for key in entry["selection"]
+            }
+            for _ in selected:
                 for name in selected:
                     if name in entry["nodes"]:
                         continue
-                    parents = list(steps[name].get("depends_on", []))
-                    if steps[name].get("source"):
-                        parents.append("source:" + steps[name]["source"])
+                    parents = asset_parents(entry["configuration"], name)
                     if any(
                         entry["nodes"].get(parent) in {"FAILURE", "SKIPPED"}
                         for parent in parents
@@ -496,7 +496,9 @@ class ExecutionService:
                         entry["nodes"][name] = "SKIPPED"
                         skipped.append(
                             {
-                                "step_key": entry["report_id"] + "__" + name,
+                                "step_key": entry["report_id"]
+                                + "__"
+                                + name.replace("source:", "sources__", 1),
                                 "event_type": "STEP_SKIPPED",
                                 "time": entry.get("end_time") or 0,
                             }

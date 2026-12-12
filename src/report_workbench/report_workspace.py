@@ -4,7 +4,7 @@ import json
 import os
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -73,6 +73,8 @@ class ReportWorkspace:
         default=None, repr=False, compare=False
     )
     period_type: PeriodType = "monthly"
+    run_id: str | None = None
+    launch_id: str | None = None
 
     def __post_init__(self):
         identifier(self.report_name)
@@ -172,6 +174,18 @@ class ReportWorkspace:
         if not path.resolve().is_relative_to(self.sources_dir):
             raise ValueError("Source path escapes report storage")
         return path
+
+    def email_archive_directory(self, source_name: str) -> Path:
+        from report_workbench.output_layout import exact_path
+
+        return exact_path(self.directory / "email" / identifier(source_name))
+
+    def fetched_attachment_path(
+        self, source_name: str, filename: str | None = None
+    ) -> Path:
+        from report_workbench.outlook_publication import fetched_attachment
+
+        return fetched_attachment(self, source_name, filename)
 
     def report_path(self, filename: str) -> Path:
         """Keep rendered output filenames inside the partition's reports directory."""
@@ -393,10 +407,27 @@ def component_definitions(
                 else None,
                 period_type=period_type,
             )
+            workspace = replace(
+                workspace,
+                run_id=context.run.run_id,
+                launch_id=context.run.tags.get("analyst_launch"),
+            )
             if validate_paths is not None:
                 validate_paths(workspace)
             workspace.create()
             metadata = run(workspace)
+            if metadata.get("mail_outcome") == "matched":
+                context.log.info(f"Saved message: {metadata['email_archive_path']}")
+            elif metadata.get("mail_outcome") == "no_match":
+                context.log.info("No matching Outlook email")
+            elif metadata.get("source_origin") == "outlook":
+                context.log.info(
+                    f"Retrieved from Outlook email: {metadata['attachment_path']}"
+                )
+            elif metadata.get("source_origin") == "network_fallback":
+                context.log.info(
+                    f"No matching Outlook email. Retrieved from network fallback: {metadata['attachment_path']}"
+                )
             if workspace.output_policy is not None:
                 launch_id = context.run.tags["analyst_launch"]
                 receipts = workspace.record_publications(metadata, asset_key, launch_id)
