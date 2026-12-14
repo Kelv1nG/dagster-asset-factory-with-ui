@@ -28,6 +28,9 @@
               <td>{{ startedAt(run) }}</td>
               <td
                 ><strong>{{ run.month }}</strong>
+                @if (run.variant) {
+                  <div>Variant {{ run.variant }}</div>
+                }
                 @if (run.asset_id) {
                   <div>Asset: {{ run.asset_id }}</div>
                 }
@@ -38,7 +41,7 @@
                 <button
                   class="link-button"
                   [attr.data-run]="run.id"
-                  [attr.aria-label]="`View run ${run.month} ${run.status}`"
+                  [attr.aria-label]="`View run ${run.month}${run.variant ? ' variant ' + run.variant : ''} ${run.status}`"
                   (click)="onselect(run)"
                   ><code>{{ run.id.slice(0, 8) }}</code></button
                 >

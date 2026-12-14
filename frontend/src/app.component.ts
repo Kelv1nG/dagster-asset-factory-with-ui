@@ -146,11 +146,22 @@ export class AppComponent implements AfterViewInit, DoCheck, OnDestroy {
     }
   }
 
+  async runReport() {
+    const batch = await this.workbench.run();
+    if (batch) {
+      this.batches.show(batch);
+      this.model.view = 'run-history';
+    }
+  }
+
   retryBatch(items: any, month: any) {
-    this.batches.beginReview(
-      items.map(({ report_id, location }) => ({ id: report_id, location })),
-      month,
-    );
+    const reports = new Map<string, { id: string; location: string; selectedVariants: (string | null)[] }>();
+    for (const { report_id: id, location, variant } of items) {
+      const key = `${location}/${id}`;
+      if (!reports.has(key)) reports.set(key, { id, location, selectedVariants: [] });
+      reports.get(key).selectedVariants.push(variant || null);
+    }
+    this.batches.beginReview([...reports.values()], month);
     this.model.view = 'catalog';
   }
 
@@ -209,6 +220,29 @@ export class AppComponent implements AfterViewInit, DoCheck, OnDestroy {
 
   selectPeriod = this.workbench.selectMonth.bind(this.workbench);
   selectPeriodType = this.workbench.setPeriodType.bind(this.workbench);
+
+  get variants(): string[] { return this.model.config?.variants || []; }
+
+  addVariant(event: Event, input: HTMLInputElement) {
+    event.preventDefault();
+    if (this.workbench.addVariant(input.value)) input.value = '';
+    input.focus();
+  }
+
+  get batchRunLabel() {
+    const items = this.batchState.reviewItems;
+    const noun = items.some((item) => item.variant)
+      ? (items.length === 1 ? 'variant' : 'runs')
+      : (items.length === 1 ? 'report' : 'reports');
+    return `Run ${items.length} ${noun}`;
+  }
+
+  get runReportLabel() {
+    if (this.workbench.activeRun) return 'Running…';
+    if (this.model.variantScope) return `Run variant ${this.model.variantScope}`;
+    if (this.variants.length) return `Run all ${this.variants.length} ${this.variants.length === 1 ? 'variant' : 'variants'}`;
+    return 'Run report';
+  }
 
   handleReportsViewReview = () => {
     return this.batches.beginReview();

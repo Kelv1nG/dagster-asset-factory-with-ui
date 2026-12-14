@@ -6,7 +6,7 @@ import { calendarPeriodOptions, PERIOD_TYPES } from '../lib/periods.mjs';
   template: `
     <div class="period-controls">
       @if (typeChanged) {
-        <label class="period-type">
+        <label class="report-picker period-type">
           <span>Reporting period type</span>
           <select id="report-period-type" aria-label="Reporting period type"
                   [disabled]="typeDisabled" [value]="periodType"
@@ -17,7 +17,7 @@ import { calendarPeriodOptions, PERIOD_TYPES } from '../lib/periods.mjs';
           </select>
         </label>
       }
-      <label [class.stacked]="stacked">
+      <label class="report-picker" [class.stacked]="stacked">
         <span>Report period</span>
         @if (periodType === 'quarterly' || periodType === 'annual') {
           <select [id]="controlId" aria-label="Report period" [value]="value"
@@ -33,17 +33,12 @@ import { calendarPeriodOptions, PERIOD_TYPES } from '../lib/periods.mjs';
                  [disabled]="disabled" (change)="change($event)" />
         }
       </label>
+      <ng-content></ng-content>
     </div>
   `,
   styles: `
     .period-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px 16px; }
-    label { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; }
-    label.stacked { display: grid; gap: 6px; }
-    input, select { width: 165px; padding: 7px 9px; border: 1px solid var(--border);
-                    border-radius: 5px; background: var(--surface); color: var(--text); font-size: 14px; }
     .period-type select { width: auto; min-width: 110px; }
-    @media (max-width: 820px) { label:not(.stacked) > span { display: none; } }
-    @media (max-width: 600px) { input, select { width: 142px; } }
   `,
 })
 export class PeriodPickerComponent {

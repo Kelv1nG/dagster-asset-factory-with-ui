@@ -53,6 +53,10 @@ export class NodeSettingsComponent {
 
   @Input() month: any;
 
+  @Input() variant: string | null = null;
+
+  @Input() runDisabled = false;
+
   @Input() location: any;
 
   @Input() onbindings: any;
@@ -124,6 +128,7 @@ export class NodeSettingsComponent {
       [
         this.config?.report_id,
         this.month,
+        this.variant,
         this.location,
         this.node?.settings.output_filename,
         this.node?.settings.delivery_folder,
@@ -140,6 +145,7 @@ export class NodeSettingsComponent {
       report_id: this.config.report_id,
       month: this.month,
       location: this.location,
+      ...(this.variant ? { variant: this.variant } : {}),
       output_filename: this.node.settings.output_filename,
       report_storage: this.config.output_storage || {},
       delivery_folder: this.node.settings.delivery_folder,

@@ -85,13 +85,45 @@ to the period's closing month.
 Each period gets a separate DuckDB database and output folder. Reruns within
 the same period can use the tables already materialized for that period.
 
+## Variants
+
+Give a report an optional, ordered list of variant keys.
+
+```yaml
+period_type: monthly
+variants: [A, B, C, D]
+```
+
+Choose **All variants** to queue one run per key for the selected period,
+or choose one key to run that combination. A report with an empty or omitted
+list runs once per period. If one variant fails, the batch continues with the
+remaining variants. **Retry failed** queues only the failed combinations
+using the latest saved report.
+
+Every report, period, and variant combination has its own DuckDB file at
+`workspaces/<report_id>/<period>/variant=<key>/data.duckdb`. The combination's
+steps and reruns share that database. Generated files include a
+`variant=<key>` directory immediately before the stage folder, and Excel
+delivery puts it under the configured destination after resolving `{period}`.
+Run history retains the original key and file paths when the list changes.
+
+Use `{{ run.variant }}` in workbook source paths, Excel sheet or table
+selectors and headers, Outlook subjects and attachment filenames or fallback
+paths, generated report filenames, and workbook template cells. Report-node
+SQL bindings use `$variant`, and dbt models use `var('variant')`. The variant
+value is available when the report runs with a configured key. Keys can use
+up to 64 ASCII letters, digits, hyphens, and underscores. Start each key with
+a letter or digit, avoid Windows device names, and use each key only once
+regardless of case.
+
 ## Identity and execution context
 
 `report_id` is an identifier for asset keys, asset grouping, and workspace paths.
 Step keys (`raw`, `summary`, and `report` here) provide the asset names. The
 resulting asset keys remain `monthly_sales/raw`, `monthly_sales/summary`, and
 `monthly_sales/report`. All steps use the report's partition definition and
-the same `workspaces/<report_id>/<period>/data.duckdb` database. Named sources add fetch
+the same DuckDB database for the chosen period and variant. A period-only
+report uses `workspaces/<report_id>/<period>/data.duckdb`. Named sources add fetch
 assets such as `monthly_sales/sources/sales_pack` in the same group and partitions.
 
 Report and step identifiers must match `[A-Za-z_][A-Za-z0-9_]*`. A report must have
@@ -295,7 +327,8 @@ An `excel_report` step maps binding names to read-only SELECT queries. Supply
 | Scalar | `scalar_bindings` | Exactly one row and one column. Use `{{ name }}` to render the value. |
 
 Binding names must match `[A-Za-z_][A-Za-z0-9_]*` and be unique across all three
-maps. The built-in names `report_name` and `partition` are reserved. Use SQL
+maps. The built-in names `report_name` and `partition` are reserved. Variant
+reports also reserve `run` for `{{ run.variant }}`. Use SQL
 aliases to give Row columns simple identifiers for dot access, or use key access
 such as `{{ name["Sales Target"] }}`. Template expressions forbid column names
 that start with an underscore in both dot and bracket access. Alias those

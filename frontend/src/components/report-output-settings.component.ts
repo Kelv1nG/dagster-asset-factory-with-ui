@@ -16,6 +16,8 @@ export class ReportOutputSettingsComponent implements AfterViewInit, OnDestroy {
 
   @Input() month: any;
 
+  @Input() variant: string | null = null;
+
   @Input() location: any;
 
   @Input() filename: any;
@@ -85,6 +87,7 @@ export class ReportOutputSettingsComponent implements AfterViewInit, OnDestroy {
         this.proposal(),
         this.reportId,
         this.month,
+        this.variant,
         this.location,
         this.filename,
         this.legacyPath,
@@ -101,6 +104,7 @@ export class ReportOutputSettingsComponent implements AfterViewInit, OnDestroy {
       report_id: this.reportId,
       month: this.month,
       location: this.location,
+      ...(this.variant ? { variant: this.variant } : {}),
       output_filename: this.filename || 'report.xlsx',
     };
     if (!this.legacyPath || this.storage || this.adoptAppSettings || Object.keys(settings).length)

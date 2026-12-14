@@ -19,6 +19,9 @@ export function createWorkbench() {
     layout: {},
     selected: null,
     month: '2026-10',
+    variantScope: null,
+    browseVariant: null,
+    variantError: '',
     view: 'workflow',
     dirty: false,
     working: false,
@@ -37,12 +40,14 @@ export function createWorkbench() {
   };
   let toastTimer;
   let refreshVersion = 0;
+  let pendingVariantBatch;
   const bindingDrafts = new Map();
   const extractionDrafts = new WeakMap();
 
   const currentRun = () => model.runs.find(
     (run) => run.report_id === model.reportId && run.month === model.month
-      && (run.report_location || 'local') === model.reportLocation,
+      && (run.report_location || 'local') === model.reportLocation
+      && (run.variant || null) === model.browseVariant,
   );
   const activeRun = () => model.runs.find(
     (run) => ['QUEUED', 'RUNNING', 'CANCELING'].includes(run.status),
@@ -71,7 +76,7 @@ export function createWorkbench() {
     model.working = true;
     notify();
     try {
-      await action();
+      return await action();
     } catch (error) {
       model.conflict = error.status === 409 && (!error.code || error.code === 'report_conflict');
       notify(error.message);
@@ -82,15 +87,16 @@ export function createWorkbench() {
 
   async function refreshRuns() {
     const version = ++refreshVersion;
-    const { reportId, month, reportLocation } = model;
+    const { reportId, month, reportLocation, browseVariant } = model;
     const selectedId = model.selectedRun;
     const [runs, outputs] = await Promise.all([
       api('/api/runs'),
-      api(outputsUrl(reportId, month, reportLocation)),
+      api(outputsUrl(reportId, month, reportLocation, undefined, browseVariant)),
     ]);
     const selected = selectedId && runs.find((run) => run.id === selectedId);
     const history = selected ? await api(outputsUrl(selected.report_id, selected.month,
-      selected.report_location || 'local', selected.backend === 'dagster-api' ? selected.id : undefined)) : [];
+      selected.report_location || 'local', selected.backend === 'dagster-api' ? selected.id : undefined,
+      selected.variant)) : [];
     if (version !== refreshVersion || reportId !== model.reportId || month !== model.month
       || reportLocation !== model.reportLocation) return;
     model.runs = runs;
@@ -112,6 +118,9 @@ export function createWorkbench() {
     model.workspace = workspace;
     bindingDrafts.clear();
     model.config = report.configuration;
+    model.variantScope = null;
+    model.browseVariant = model.config.variants?.[0] || null;
+    model.variantError = '';
     model.month = periodFor(report.configuration.period_type || 'monthly', model.month);
     model.sql = report.sql;
     model.layout = report.layout;
@@ -222,7 +231,10 @@ export function createWorkbench() {
     model.reportPath = saved.path || model.reportPath;
     const listed = model.workspace?.reports.find((report) => report.id === model.reportId
       && (report.location || 'local') === model.reportLocation);
-    if (listed) listed.period_type = saved.configuration.period_type || 'monthly';
+    if (listed) {
+      listed.period_type = saved.configuration.period_type || 'monthly';
+      listed.variants = saved.configuration.variants || [];
+    }
     model.conflict = false;
     model.dirty = false;
   }
@@ -405,14 +417,32 @@ export function createWorkbench() {
   }
 
   function startRun(assetId) {
-    const { reportId, month, reportLocation } = model;
+    const { reportId, month, reportLocation, variantScope } = model;
+    const allVariants = model.config.variants?.length && !variantScope;
+    if (assetId && allVariants) {
+      notify('Choose a variant before running a single asset.', 'info');
+      return;
+    }
     return perform(async () => {
       if (model.dirty) await saveReport();
+      if (allVariants) {
+        const scope = JSON.stringify([reportId, reportLocation, month, model.revision]);
+        if (pendingVariantBatch?.scope !== scope) {
+          pendingVariantBatch = { scope, requestId: crypto.randomUUID() };
+        }
+        const batch = await api('/api/run-batches', 'POST', {
+          request_id: pendingVariantBatch.requestId, month,
+          reports: [{ report_id: reportId, location: reportLocation }],
+        });
+        pendingVariantBatch = undefined;
+        return batch;
+      }
       let run;
       try {
         run = await api('/api/runs', 'POST', {
           report_id: reportId, month, location: reportLocation, revision: model.revision,
           ...(assetId ? { asset_id: assetId } : {}),
+          ...(variantScope ? { variant: variantScope } : {}),
         });
       } catch (error) {
         if (error.status === 503) await refreshRuns().catch(() => {});
@@ -424,6 +454,24 @@ export function createWorkbench() {
       model.activityOpen = true;
       toast(assetId ? `${assetId} started. Follow its progress below.` : 'Report started. Follow its progress below.');
     });
+  }
+
+  async function browseVariant(variant) {
+    if (model.browseVariant === variant) return;
+    model.browseVariant = variant;
+    model.selectedRun = null;
+    model.outputs = [];
+    model.historyOutputs = [];
+    try { await refreshRuns(); } catch (error) { notify(error.message); }
+  }
+
+  function updateVariants(variants) {
+    if (variants.length) model.config.variants = variants;
+    else delete model.config.variants;
+    if (!variants.includes(model.variantScope)) model.variantScope = null;
+    changed();
+    notify();
+    if (!variants.includes(model.browseVariant)) return browseVariant(variants[0] || null);
   }
 
   return {
@@ -459,6 +507,7 @@ export function createWorkbench() {
       const run = this.displayRun;
       return run?.report_id === model.reportId && run?.month === model.month
         && (run?.report_location || 'local') === model.reportLocation
+        && (run.variant || null) === model.browseVariant
         ? model.outputs : model.historyOutputs;
     },
     async init() {
@@ -527,6 +576,34 @@ export function createWorkbench() {
       model.selectedRun = null;
       try { await refreshRuns(); } catch (error) { notify(error.message); }
     },
+    browseVariant,
+    selectVariant(variant) {
+      model.variantScope = variant || null;
+      if (variant) return browseVariant(variant);
+    },
+    addVariant(value) {
+      const key = value.trim();
+      const variants = model.config.variants || [];
+      if (!/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(key)) {
+        model.variantError = 'Start with a letter or digit and use up to 64 letters, digits, hyphens, or underscores.';
+        return false;
+      }
+      if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(key)) {
+        model.variantError = 'Windows reserves that name. Choose another key.';
+        return false;
+      }
+      if (variants.some((variant) => variant.toLowerCase() === key.toLowerCase())) {
+        model.variantError = 'This variant key already exists. Keys are case-insensitive.';
+        return false;
+      }
+      model.variantError = '';
+      updateVariants([...variants, key]);
+      return true;
+    },
+    removeVariant(key) {
+      model.variantError = '';
+      return updateVariants(model.config.variants.filter((variant) => variant !== key));
+    },
     setPeriodType(type) {
       if (!model.config || !model.reportWritable || model.working || activeRun()) return;
       if (type === (model.config.period_type || 'monthly')
@@ -568,7 +645,8 @@ export function createWorkbench() {
       model.activityOpen = true;
       model.historyOutputs = [];
       try {
-        const files = await api(outputsUrl(run.report_id, run.month, run.report_location || 'local', run.backend === 'dagster-api' ? run.id : undefined));
+        const files = await api(outputsUrl(run.report_id, run.month, run.report_location || 'local',
+          run.backend === 'dagster-api' ? run.id : undefined, run.variant));
         if (model.selectedRun === run.id) model.historyOutputs = files;
       } catch (error) { notify(error.message); }
     },

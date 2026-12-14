@@ -72,6 +72,9 @@ bundles independent of installed `dbt` executables and build-machine paths.
 It supplies CLI variables for the absolute partition database path and inclusive
 `partition_start` / exclusive `partition_end` ISO dates. The profile reads the
 path through `var('duckdb_path', 'data.duckdb')`; the SQL reads the date variables.
+Variant runs also supply `var('variant')` and point dbt to that variant's DuckDB
+file for the selected period. Use `var('variant', none)` in models shared
+with period-only reports.
 
 Ingestion closes its DuckDB connection before dbt starts. The component first
 parses the project to resolve the model's relation and checks the requested

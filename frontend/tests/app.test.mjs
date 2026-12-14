@@ -93,6 +93,7 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
   let report = reports.get('local/monthly_sales');
   if (options.mailSources) Object.assign(report.configuration.sources, options.mailSources);
   if (options.periodType) report.configuration.period_type = options.periodType;
+  if (options.variants) report.configuration.variants = options.variants;
   if (options.directSourcePath) {
     report.configuration.steps.raw.source_path = options.directSourcePath;
     delete report.configuration.steps.raw.source;
@@ -144,7 +145,7 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
     if (url === '/api/workspace') {
       const entries = [...reports.entries()]
         .filter(([key]) => settings.shared_reports_path || key.startsWith('local/'))
-        .map(([key, value]) => ({ id: value.configuration.report_id, location: key.split('/')[0], steps: Object.keys(value.configuration.steps).length, period_type: value.configuration.period_type }));
+        .map(([key, value]) => ({ id: value.configuration.report_id, location: key.split('/')[0], steps: Object.keys(value.configuration.steps).length, period_type: value.configuration.period_type, variants: value.configuration.variants }));
       entries.sort((a, b) => Number(b.location === settings.default_location) - Number(a.location === settings.default_location));
       result = { name: 'analyst-sandbox', path: '/sandbox', reports: entries, report_settings: settings, warnings: [], build_id: buildId, addons, addons_digest: addonsDigest };
     } else if (url === '/api/output-preview') {
@@ -211,8 +212,14 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
       const request = JSON.parse(options.body);
       result = batches.find(({ id }) => id === request.request_id);
       if (!result) {
+        const items = request.reports.flatMap(({ report_id, location, variants }) => {
+          const configured = reports.get(`${location}/${report_id}`).configuration.variants;
+          return (variants || (configured?.length ? configured : [null])).map((variant) => ({
+            report_id, location, variant, status: 'WAITING',
+          }));
+        });
         result = { id: request.request_id, month: request.month, created_at: new Date().toISOString(),
-          status: 'QUEUED', items: request.reports.map((item) => ({ ...item, status: 'WAITING' })) };
+          status: 'QUEUED', items };
         batches.unshift(result);
       }
       if (loseBatchResponse) {
@@ -347,6 +354,88 @@ test('Create report persists a quarterly choice and opens the quarter picker', a
   } finally { app.close(); }
 });
 
+test('selects one variant and period and scopes the current file list', async () => {
+  const app = await openApp(undefined, undefined, undefined, { variants: ['A', 'B'] });
+  try {
+    assert.match(app.byId('run').textContent, /Run all 2 variants/);
+    assert.equal(app.byId('run-variant').value, '');
+    const pickerStyle = (id) => {
+      const input = app.byId(id);
+      const field = app.window.getComputedStyle(input);
+      const label = app.window.getComputedStyle(input.closest('label'));
+      return [field.width, field.padding, field.borderRadius, field.fontSize, label.fontSize, label.gap];
+    };
+    const periodStyle = pickerStyle('month');
+    assert.equal(periodStyle[0], '165px');
+    assert.deepEqual(pickerStyle('run-variant'), periodStyle);
+    assert.deepEqual(pickerStyle('view-variant'), periodStyle);
+    await editInput(app, '#view-variant', 'B', 'change');
+    assert.equal(app.byId('run-variant').value, '');
+    assert.ok(app.calls.some(({ url }) => url.startsWith('/api/outputs?') && url.includes('variant=B')));
+    await editInput(app, '#run-variant', 'B', 'change');
+    assert.match(app.byId('run').textContent, /Run variant B/);
+    await app.click('#run');
+    const launch = app.calls.find(({ url, options }) => url === '/api/runs' && options.method === 'POST');
+    assert.equal(JSON.parse(launch.options.body).variant, 'B');
+    assert.equal(JSON.parse(launch.options.body).month, '2026-10');
+  } finally { app.close(); }
+});
+
+test('queues all variants by default and retries only the failed variant', async () => {
+  const app = await openApp(undefined, undefined, undefined, { variants: ['A', 'B', 'C'] });
+  try {
+    await app.click('#run');
+    const requests = () => app.calls.filter(({ url, options }) => url === '/api/run-batches' && options.method === 'POST')
+      .map(({ options }) => JSON.parse(options.body));
+    assert.deepEqual(requests()[0].reports, [{ report_id: 'monthly_sales', location: 'local' }]);
+    const [batch] = app.batches;
+    assert.deepEqual(batch.items.map((item) => item.variant), ['A', 'B', 'C']);
+    batch.status = 'COMPLETE';
+    for (const item of batch.items) item.status = item.variant === 'B' ? 'FAILURE' : 'SUCCESS';
+    await app.poll();
+    assert.match(app.byId('batch-details').textContent, /Completed with failures/);
+    await app.click('#retry-batch');
+    assert.match(app.byId('submit-batch').textContent, /Run 1 variant/);
+    await app.click('#submit-batch');
+    assert.deepEqual(requests()[1].reports, [{ report_id: 'monthly_sales', location: 'local', variants: ['B'] }]);
+  } finally { app.close(); }
+});
+
+test('adds and removes individual variant keys and saves the ordered list', async () => {
+  const app = await openApp();
+  try {
+    assert.equal(app.byId('run-variant'), null);
+    assert.match(app.byId('run').textContent, /Run report/);
+    await app.click('.variant-settings summary');
+    assert.equal(app.byId('add-variant').disabled, true);
+    const add = async (key) => {
+      await editInput(app, '#variant-key', key);
+      await app.click('#add-variant');
+    };
+    await add('A');
+    assert.equal(app.byId('variant-key').value, '');
+    await add('a');
+    assert.match(app.byId('variant-key-error').textContent, /already exists/);
+    assert.equal(app.byId('variant-key').value, 'a');
+    await add('B');
+    assert.equal(app.byId('variant-key-error'), null);
+    await add('C');
+    await editInput(app, '#run-variant', 'B', 'change');
+    assert.equal(app.document.querySelector('[aria-label="Remove variant B"]').textContent.trim(), '×');
+    await app.click('[aria-label="Remove variant B"]');
+    assert.equal(app.byId('run-variant').value, '');
+    assert.equal(app.byId('view-variant').value, 'A');
+    assert.equal(app.document.activeElement.id, 'variant-key');
+    await app.click('#save');
+    assert.deepEqual(app.report.configuration.variants, ['A', 'C']);
+    await app.click('[aria-label="Remove variant A"]');
+    await app.click('[aria-label="Remove variant C"]');
+    await app.click('#save');
+    assert.equal(app.report.configuration.variants, undefined);
+    assert.equal(app.byId('run-variant'), null);
+  } finally { app.close(); }
+});
+
 test('batch review uses the selected period type and rejects mixed periods', async () => {
   const app = await openApp(undefined, undefined, undefined, { periodType: 'annual', extraReports: ['other'] });
   try {
@@ -404,7 +493,7 @@ test('batch review submits five reports once across filters and retries only fai
     await app.click('#retry-batch');
     assert.match(app.byId('submit-batch').textContent, /Run 1 report/);
     await app.click('#submit-batch');
-    assert.deepEqual(posts()[2].reports, [{ report_id: 'tax', location: 'local' }]);
+    assert.deepEqual(posts()[2].reports, [{ report_id: 'tax', location: 'local', variants: [null] }]);
     assert.equal(app.batches.length, 2);
   } finally { app.close(); }
 });

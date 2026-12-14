@@ -20,8 +20,11 @@ export function reportUrl(reportId, location = 'local') {
   return `/api/report?report=${encodeURIComponent(reportId)}&location=${location}`;
 }
 
-export function outputsUrl(reportId, month, location = 'local', runId) {
-  return `/api/outputs?report=${encodeURIComponent(reportId)}&month=${month}&location=${location}${runId ? `&run_id=${encodeURIComponent(runId)}` : ''}`;
+export function outputsUrl(reportId, month, location = 'local', runId, variant) {
+  const params = new URLSearchParams({ report: reportId, month, location });
+  if (runId) params.set('run_id', runId);
+  if (variant) params.set('variant', variant);
+  return `/api/outputs?${params}`;
 }
 
 export function title(value) {

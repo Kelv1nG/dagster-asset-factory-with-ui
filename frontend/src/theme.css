@@ -221,6 +221,44 @@ code {
 
 /* Forms. Settings stay readable without a separate component for every field. */
 
+.report-picker {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.report-picker.stacked {
+  display: grid;
+  gap: 6px;
+}
+
+.report-picker input,
+.report-picker select {
+  width: 165px;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+}
+
+@media (max-width: 820px) {
+  .report-picker {
+    display: grid;
+    gap: 6px;
+  }
+}
+
+@media (max-width: 600px) {
+  .report-picker input,
+  .report-picker select {
+    width: 142px;
+  }
+}
+
 .field {
   display: block;
   margin-bottom: 18px;

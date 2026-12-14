@@ -10,6 +10,7 @@ export function createBatchRuns() {
     selectedReports: [],
     month: '2026-10',
     review: null,
+    reviewItems: [],
     working: false,
     error: '',
     childRun: null,
@@ -43,6 +44,11 @@ export function createBatchRuns() {
 
   return {
     state,
+    show(record) {
+      version += 1;
+      remember(record);
+      this.closeRun();
+    },
     get selected() {
       return state.records.find(({ id }) => id === state.selectedId) || state.records[0];
     },
@@ -65,8 +71,17 @@ export function createBatchRuns() {
       state.review = {
         request_id: crypto.randomUUID(),
         month,
-        reports: reports.map(({ id, location }) => ({ report_id: id, location: location || 'local' })),
+        reports: reports.map(({ id, location, selectedVariants }) => ({
+          report_id: id, location: location || 'local',
+          ...(selectedVariants?.length ? { variants: selectedVariants } : {}),
+        })),
       };
+      state.reviewItems = reports.flatMap(({ id, location, variants, selectedVariants }) => {
+        const keys = selectedVariants || variants;
+        return (keys?.length ? keys : [null]).map((variant) => ({
+          report_id: id, location: location || 'local', variant,
+        }));
+      });
       state.error = '';
     },
     cancelReview() {
@@ -100,7 +115,7 @@ export function createBatchRuns() {
       try {
         const run = await api(`/api/runs/${encodeURIComponent(launchId)}`);
         const files = await api(outputsUrl(run.report_id, run.month, run.report_location || 'local',
-          run.backend === 'dagster-api' ? run.id : undefined));
+          run.backend === 'dagster-api' ? run.id : undefined, run.variant));
         if (started === runVersion) {
           state.childRun = run;
           state.childFiles = files;

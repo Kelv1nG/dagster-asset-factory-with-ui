@@ -20,6 +20,8 @@ export class ReportFoldersComponent implements AfterViewInit, OnDestroy {
 
   @Input() month: any;
 
+  @Input() variant: string | null = null;
+
   @Input() location: any;
 
   @Input() outputFilename: any;
@@ -89,6 +91,7 @@ export class ReportFoldersComponent implements AfterViewInit, OnDestroy {
         report_id: this.reportId,
         month: this.month,
         location: this.location,
+        ...(this.variant ? { variant: this.variant } : {}),
         output_filename: this.outputFilename || 'report.xlsx',
       });
       if (version !== this.previewVersion) return false;
@@ -123,7 +126,7 @@ export class ReportFoldersComponent implements AfterViewInit, OnDestroy {
 
   ngDoCheck() {
     this.previewInputs.update(
-      [this.ready, this.preferences(), this.reportId, this.month, this.location, this.outputFilename],
+      [this.ready, this.preferences(), this.reportId, this.month, this.variant, this.location, this.outputFilename],
       () => this.runPreview(),
     );
   }

@@ -146,6 +146,20 @@ use `output/shared/<report-id>/<period>/<stage>`. The output root and layout can
 be changed in folder settings, including destinations outside the sandbox.
 Runs and downloads are filtered by both report name and location.
 
+## Report variants
+
+On the **Workflow** tab, open **Configure variants**. Enter a key and click
+**Add variant** for each key you want. Use the **×** on a key's box to remove
+it from the list, then save the report. An empty list runs once per period.
+Choose the reporting period separately from **Variant**. The default
+**All variants** queues one run per key and opens **Run history**. Choose
+an individual key to run one combination or to run a single asset.
+
+When **All variants** is selected, use **View variant** to inspect a
+particular variant's current asset statuses and files. Run history shows
+the period and variant for each run. If a batch completes with failures,
+**Retry failed** opens a review containing only those failed combinations.
+
 ## Output folders and report periods
 
 Folder settings has an optional **Output folder** and **Folder layout**. Leave
@@ -157,7 +171,7 @@ validated by the same resolver as execution; it does not create directories.
 
 On an open report, **Output settings** overrides the output folder, folder
 layout, or both for that report. Leave a field blank to inherit the app setting.
-The preview lists the four generated folders for the selected month. Apply the
+The preview lists the four generated folders for the selected period and variant. Apply the
 changes to the draft, then save the report. Overrides on shared reports apply
 to everyone running that definition, so use a path accessible to each runner.
 Earlier runs keep their registered file paths.
@@ -169,7 +183,8 @@ the generated path for the selected period. Delivery uses the same filename.
 On an **Excel Report** node, **Delivery folder** optionally copies the finished
 workbook after the app generates it. Enter a local folder or a network path,
 for example `\\server\Finance\Sales\{period}`. The `Sales` folder must exist, and
-the app creates the month folder if needed. The copy uses the node's **Output
+the app creates the period folder if needed. Variant runs get their own
+`variant=<key>` subdirectory. The copy uses the node's **Output
 filename**. A mapped drive such as `N:\Accounts` also works if the Workbench
 process can see the mapping. Workbench accepts network aliases when Windows
 can verify the referral or identify both addresses as the same folder.
@@ -203,19 +218,16 @@ the same report/location/period, including copies under an earlier layout. SQL
 and report reruns reuse the existing working database. Fetch the source explicitly
 to refresh its copy from the original workbook.
 
-The period is always `YYYY-MM`, for monthly and quarterly reports. It labels the
-output folders; SQL controls data coverage. A quarterly `2026-12` report should
-select `[2026-10-01, 2027-01-01)`. Existing `partition_start` and `partition_end`
-variables retain their monthly meaning. For example, in dbt/DuckDB:
+The reporting period labels the output folders and sets the SQL bounds.
+Daily reports use `YYYY-MM-DD`, monthly reports use `YYYY-MM`, quarterly
+reports use `YYYY-Qn`, and annual reports use `YYYY`. The
+`partition_start` and `partition_end` variables represent inclusive and
+exclusive bounds. For example, `2026-Q4` selects
+`[2026-10-01, 2027-01-01)`. A dbt model can use the same filter for any
+period type.
 
 ```sql
--- Monthly: December 2026 when period = 2026-12.
 where transaction_date >= cast('{{ var("partition_start") }}' as date)
-  and transaction_date < cast('{{ var("partition_end") }}' as date)
-
--- Quarterly: October–December 2026 when period = 2026-12.
--- Use the quarter's ending month as the label.
-where transaction_date >= cast('{{ var("partition_end") }}' as date) - interval '3 months'
   and transaction_date < cast('{{ var("partition_end") }}' as date)
 ```
 

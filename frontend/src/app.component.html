@@ -36,9 +36,10 @@
           >
         </header>
         <ul class="batch-review-list">
-          @for (report of batchState.review.reports; track `${report.location}/${report.report_id}`) {
+          @for (report of batchState.reviewItems; track `${report.location}/${report.report_id}/${report.variant}`) {
             <li
-              >{{ title(report.report_id) }} <span class="count-tag">{{ title(report.location) }}</span></li
+              >{{ title(report.report_id) }} <span class="count-tag">{{ title(report.location) }}</span>
+              @if (report.variant) { <span> · Variant {{ report.variant }}</span> }</li
             >
           }
         </ul>
@@ -61,8 +62,7 @@
             @if (batchState.working) {
               Submitting…
             } @else {
-              Run {{ batchState.review.reports.length }}
-              {{ batchState.review.reports.length === 1 ? 'report' : 'reports' }}
+              {{ batchRunLabel }}
             }
           </button>
         </div>
@@ -161,10 +161,10 @@
           <button
             id="run"
             class="button primary"
-            [disabled]="!model.config || workbench.busy"
-            (click)="workbench.run()"
+            [disabled]="!model.config || workbench.busy || batches.busyBatch"
+            (click)="runReport()"
           >
-            <wb-icon name="play" [size]="16"></wb-icon>{{ workbench.activeRun ? 'Running…' : 'Run report' }}
+            <wb-icon name="play" [size]="16"></wb-icon>{{ runReportLabel }}
           </button>
         </div>
       </section>
@@ -200,8 +200,74 @@
         <wb-period-picker [periodType]="model.config?.period_type || 'monthly'"
                           [value]="model.month" [disabled]="model.working"
                           [selected]="selectPeriod" [typeChanged]="selectPeriodType"
-                          [typeDisabled]="workbench.busy || !model.config || !model.reportWritable"></wb-period-picker>
+                          [typeDisabled]="workbench.busy || !model.config || !model.reportWritable">
+          @if (variants.length) {
+            <label for="run-variant" class="report-picker">
+              <span>Variant</span>
+              <select id="run-variant" [value]="model.variantScope || ''" [disabled]="model.working"
+                      (change)="workbench.selectVariant($any($event.currentTarget).value)">
+                <option value="" [selected]="!model.variantScope">All variants</option>
+                @for (variant of variants; track variant) {
+                  <option [value]="variant" [selected]="variant === model.variantScope">{{ variant }}</option>
+                }
+              </select>
+            </label>
+            @if (!model.variantScope && model.view !== 'runs') {
+              <label for="view-variant" class="report-picker">
+                <span>View variant</span>
+                <select id="view-variant" [value]="model.browseVariant" [disabled]="model.working"
+                        (change)="workbench.browseVariant($any($event.currentTarget).value)">
+                  @for (variant of variants; track variant) {
+                    <option [value]="variant" [selected]="variant === model.browseVariant">{{ variant }}</option>
+                  }
+                </select>
+              </label>
+            }
+          }
+        </wb-period-picker>
       </div>
+
+      @if (model.config && model.reportWritable && model.view === 'workflow') {
+        @for (config of [model.config]; track config) {
+          <details class="variant-settings">
+            <summary>Configure variants</summary>
+            <form class="variant-entry" (submit)="addVariant($event, variantKey)">
+              <label class="field" for="variant-key">
+                Variant key
+                <input #variantKey id="variant-key" type="text" autocomplete="off"
+                       autocapitalize="off" spellcheck="false"
+                       [disabled]="workbench.busy"
+                       [attr.aria-invalid]="Boolean(model.variantError)"
+                       [attr.aria-describedby]="model.variantError ? 'variant-key-error' : null"
+                       (input)="model.variantError = ''" />
+              </label>
+              <button id="add-variant" class="button small secondary" type="submit"
+                      [disabled]="workbench.busy || !variantKey.value.trim()">
+                <wb-icon name="plus" [size]="14"></wb-icon>Add variant
+              </button>
+            </form>
+            @if (model.variantError) {
+              <p id="variant-key-error" role="status">{{ model.variantError }}</p>
+            }
+            @if (variants.length) {
+              <ul class="variant-list" aria-label="Variant keys">
+                @for (variant of variants; track variant) {
+                  <li>
+                    <code>{{ variant }}</code>
+                    <button type="button" class="remove-variant"
+                            [attr.aria-label]="'Remove variant ' + variant" [disabled]="workbench.busy"
+                            (click)="workbench.removeVariant(variant); variantKey.focus()">
+                      <span aria-hidden="true">×</span>
+                    </button>
+                  </li>
+                }
+              </ul>
+            } @else {
+              <p>With no variants, the report runs once per period.</p>
+            }
+          </details>
+        }
+      }
 
       @if (model.notice) {
         <div
@@ -306,6 +372,8 @@
             [invalidValues]="model.invalidValues"
             [busy]="workbench.busy"
             [month]="model.month"
+            [variant]="model.browseVariant"
+            [runDisabled]="batches.busyBatch"
             [location]="model.reportLocation"
             [bindingDraft]="workbench.bindingDrafts.get(selectedNode?.settings)"
             [onbindings]="updateBindingsForView"
@@ -392,6 +460,7 @@
     [settings]="model.workspace?.report_settings"
     [reportId]="model.reportId"
     [month]="model.month"
+    [variant]="model.browseVariant"
     [location]="model.reportLocation"
     [outputFilename]="outputFilenameValue()"
     [busy]="model.working"
@@ -407,6 +476,7 @@
       [defaults]="model.workspace?.report_settings"
       [reportId]="model.reportId"
       [month]="model.month"
+      [variant]="model.browseVariant"
       [location]="model.reportLocation"
       [filename]="outputFilenameValue()"
       [writable]="model.reportWritable"

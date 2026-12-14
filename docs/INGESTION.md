@@ -78,6 +78,13 @@ as `{{ reporting_period:MMDD }}` is invalid: choose `.calendar_end` or
 `.business_end` explicitly. The grammar and supported formats are described
 below with the column-header examples.
 
+For variant reports, use `{{ run.variant }}` in a named or direct workbook
+path, Excel sheet name, Excel Table name, or configured header. For example,
+`source-{{ run.variant }}.xlsx` loads `source-B.xlsx` when the variant is B.
+Outlook subjects, attachment filenames, and attachment fallback paths also
+accept the token. Each variant keeps its own original workbook copies,
+Outlook message archive, and attachment receipts.
+
 `columns` declares the required header names, not their cell positions. The reader
 finds matching headers on one row, requires exactly one matching table, then
 extracts only those columns in the configured order. Physical columns may be
