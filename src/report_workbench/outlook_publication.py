@@ -86,7 +86,9 @@ def fetch_outlook_mail(
     receipt = _mail_results(workspace, source_name) / f"{result_id}.json"
     result: dict[str, str | int] = {}
     try:
-        subject = resolve_period_header(settings.subject, workspace.period).strip()
+        subject = resolve_period_header(
+            settings.subject, workspace.period, variant=workspace.variant
+        ).strip()
         mailbox = _outlook_call(
             load_outlook_adapter, "Check the Outlook adapter configuration"
         )
@@ -240,6 +242,7 @@ def _attachment_path(workspace, name, revision, filename) -> Path:
             name,
             revision,
             filename,
+            variant=workspace.variant,
         )
     if not re.fullmatch(r"[0-9a-f]{32}", revision):
         raise ValueError("Invalid attachment revision")
@@ -271,7 +274,7 @@ def fetch_attachment(
         raise ValueError(
             f"Run Outlook Mail source {settings.mail!r} again after changing its search settings"
         )
-    filename = settings.filename_for(workspace.period)
+    filename = settings.filename_for(workspace.period, variant=workspace.variant)
     revision = uuid4().hex
     destination = _attachment_path(
         workspace, source_name, revision, settings.output_filename
@@ -311,7 +314,9 @@ def fetch_attachment(
                 raise FileNotFoundError(
                     "No matching Outlook email and network fallback is disabled for this attachment"
                 )
-            value = resolve_period_path(settings.fallback_path, workspace.period)
+            value = resolve_period_path(
+                settings.fallback_path, workspace.period, variant=workspace.variant
+            )
             settings.check_filename(unc_attachment(value).name)
             try:
                 original = _fallback_file(value)
@@ -348,6 +353,7 @@ def fetch_attachment(
                 revision,
                 destination,
                 metadata,
+                variant=workspace.variant,
             )
         else:
             atomic_text(
@@ -376,6 +382,7 @@ def fetched_attachment(
             workspace.report_location,
             source_name,
             filename,
+            variant=workspace.variant,
         )
     receipt = _attachment_receipt(workspace, source_name)
     if not receipt.is_file():

@@ -23,7 +23,8 @@ from report_workbench.output_settings import validate_policy
 from report_workbench.periods import PeriodType, ReportPeriod
 from report_workbench.report_delivery import DeliveryStore, delivery_destinations
 from report_workbench.report_library import ReportConflict, ReportLibrary, atomic_text
-from report_workbench.report_workspace import PERIOD_PARTITIONS
+from report_workbench.report_workspace import PERIOD_PARTITIONS, native_partition_tags
+from report_workbench.variants import validate_run_variant
 
 TERMINAL = {"SUCCESS", "FAILURE", "CANCELED", "INTERRUPTED"}
 STATUS = {
@@ -121,13 +122,22 @@ class ExecutionService:
         *,
         asset_id: str | None = None,
         launch_id: str | None = None,
+        variant: str | None = None,
     ) -> dict:
         with self.mutation_lock:
             report, config, available = self.reserve(
-                report_id, month, location, revision, asset_id
+                report_id, month, location, revision, asset_id, variant=variant
             )
         return self.submit(
-            report_id, month, location, report, config, available, asset_id, launch_id
+            report_id,
+            month,
+            location,
+            report,
+            config,
+            available,
+            asset_id,
+            launch_id,
+            variant=variant,
         )
 
     def reserve(
@@ -137,6 +147,8 @@ class ExecutionService:
         location: str,
         revision: str | None,
         asset_id: str | None,
+        *,
+        variant: str | None = None,
     ) -> tuple[dict, dict, dict]:
         report = self.library.read(report_id, location)
         if revision is not None and report["revision"] != revision:
@@ -145,6 +157,7 @@ class ExecutionService:
             )
         config = report["configuration"]
         validate_run_period(month, config.get("period_type", "monthly"))
+        validate_run_variant(config.get("variants", []), variant)
         if (
             config.get("storage_path") is not None
             and config.get("output_storage") is None
@@ -181,6 +194,7 @@ class ExecutionService:
                         and entry["report_id"] == report_id
                         and entry["report_location"] == location
                         and entry["month"] == month
+                        and entry.get("variant") == variant
                         and not entry.get("events_complete")
                         for entry in self.entries()
                     ):
@@ -188,7 +202,7 @@ class ExecutionService:
                             "Confirming previous run results. Wait for run activity to finish updating, then try again."
                         )
                     self.projection.assert_reusable(
-                        report_id, location, month, config, asset_id
+                        report_id, location, month, config, asset_id, variant=variant
                     )
                 self.preparing = True
         return report, config, available
@@ -203,16 +217,19 @@ class ExecutionService:
         available: dict,
         asset_id: str | None,
         launch_id: str | None = None,
+        *,
+        variant: str | None = None,
     ) -> dict:
         entry = None
         try:
-            deliveries = delivery_destinations(config, month, asset_id)
+            deliveries = delivery_destinations(config, month, asset_id, variant=variant)
             policy = validate_policy(
                 self.library,
                 self.library.settings,
                 (month,),
                 focus=(report_id, location),
                 draft=config,
+                variant=variant,
             )
             prepared = self.catalog.prepare(
                 report_id, location, report["revision"], output_policy=policy
@@ -232,6 +249,16 @@ class ExecutionService:
                 "snapshot_path": str(prepared.snapshot_path),
                 "output_policy": prepared.output_policy,
                 "month": month,
+                **(
+                    {
+                        "variant": variant,
+                        "partition_key": native_partition_tags(month, variant)[
+                            "dagster/partition"
+                        ],
+                    }
+                    if variant is not None
+                    else {}
+                ),
                 "asset_id": asset_id,
                 "selection": [list(key) for key in keys],
                 "status": "QUEUED",
@@ -266,7 +293,11 @@ class ExecutionService:
                 entry["submission_state"] = "pending"
                 self.write(entry)
             try:
-                native_id = api.launch(prepared, entry["id"], month, keys)
+                native_id = (
+                    api.launch(prepared, entry["id"], month, keys)
+                    if variant is None
+                    else api.launch(prepared, entry["id"], month, keys, variant=variant)
+                )
             except EngineUnavailable:
                 self.submission_result(entry)
                 raise

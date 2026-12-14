@@ -6,6 +6,7 @@ from dataclasses import InitVar, dataclass
 from pathlib import Path
 
 from report_workbench.periods import ReportPeriod
+from report_workbench.variants import variant_segment
 
 DEFAULT_TEMPLATE = "{report}/{period}/{stage}"
 STAGES = ("sources", "inputs", "processed", "reports")
@@ -123,12 +124,14 @@ class OutputPolicy:
         location: str = "local",
         *,
         check_filesystem: bool = True,
+        variant: str | None = None,
     ) -> Path:
         validate_identity(report, period, location)
         if stage not in STAGES:
             raise ValueError("Invalid output stage")
         scope = self.root / "shared" if location == "shared" else self.root
-        relative = self.template.format(report=report, period=period, stage=stage)
+        stage_path = stage if variant is None else f"{variant_segment(variant)}/{stage}"
+        relative = self.template.format(report=report, period=period, stage=stage_path)
         path = scope.joinpath(*relative.split("/"))
         if len(str(path)) >= 248:
             raise ValueError(
@@ -154,9 +157,13 @@ class OutputPolicy:
         stage: str,
         filename: str,
         location: str = "local",
+        *,
+        variant: str | None = None,
     ) -> Path:
         validate_workbook_filename(filename)
-        path = self.directory(report, period, stage, location) / filename
+        path = (
+            self.directory(report, period, stage, location, variant=variant) / filename
+        )
         if len(str(path)) >= 260:
             raise ValueError("Output filename makes the Windows path too long")
         if path.exists() and not path.is_file():
@@ -164,7 +171,15 @@ class OutputPolicy:
         return exact_path(path)
 
     def attachment_file_path(
-        self, report, period, location, source, batch, filename
+        self,
+        report,
+        period,
+        location,
+        source,
+        batch,
+        filename,
+        *,
+        variant: str | None = None,
     ) -> Path:
         validate_identity(report, period, location)
         validate_segment(source)
@@ -172,7 +187,7 @@ class OutputPolicy:
         if not re.fullmatch(r"[0-9a-f]{32}", batch):
             raise ValueError("Invalid attachment revision")
         path = (
-            self.directory(report, period, "sources", location)
+            self.directory(report, period, "sources", location, variant=variant)
             / "_attachments"
             / source
             / batch

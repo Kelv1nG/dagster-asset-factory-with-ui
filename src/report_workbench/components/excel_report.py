@@ -74,7 +74,9 @@ class ExcelReportStep(dg.Model, dg.Resolvable):
         identifier(asset_name)
         template = project_path(self.template_path, base_path)
         output = workspace.report_path(
-            resolve_report_filename(self.output_filename, workspace.period)
+            resolve_report_filename(
+                self.output_filename, workspace.period, variant=workspace.variant
+            )
         )
         if template == output.resolve():
             raise ValueError("The report output must be different from its template")
@@ -86,14 +88,22 @@ class ExcelReportStep(dg.Model, dg.Resolvable):
             )
         # All binding groups share one context and must preserve the built-in values.
         reserved = {"report_name", "partition"}
+        if workspace.variant is not None:
+            reserved.add("run")
         names = [*self.table_bindings, *self.row_bindings, *self.scalar_bindings]
         if len(set(names)) != len(names) or reserved.intersection(names):
             raise ValueError(
-                "Template binding names must be unique and cannot replace report_name or partition"
+                "Template binding names must be unique and cannot replace "
+                + ", ".join(sorted(reserved))
             )
         context = {
             "report_name": workspace.report_name,
             "partition": workspace.period.key,
+            **(
+                {"run": {"variant": workspace.variant}}
+                if workspace.variant is not None
+                else {}
+            ),
         }
         with duckdb.connect(str(workspace.database_path), read_only=True) as connection:
             for name, sql in self.table_bindings.items():

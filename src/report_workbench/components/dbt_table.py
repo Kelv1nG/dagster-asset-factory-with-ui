@@ -42,6 +42,7 @@ def dbt_variables(workspace: ReportWorkspace) -> dict[str, str]:
         "duckdb_path": str(workspace.database_path),
         "partition_start": workspace.partition_start.date().isoformat(),
         "partition_end": workspace.partition_end.date().isoformat(),
+        **({"variant": workspace.variant} if workspace.variant is not None else {}),
     }
 
 

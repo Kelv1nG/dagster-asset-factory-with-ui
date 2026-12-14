@@ -2,7 +2,7 @@
 
 from typing import Any, Literal
 
-from pydantic import UUID4, BaseModel, Field
+from pydantic import UUID4, BaseModel, Field, StrictStr
 
 from report_workbench.periods import PERIOD_PATTERN, PeriodType
 
@@ -25,6 +25,7 @@ class OutputPreview(FolderSettings):
     output_filename: str = "report.xlsx"
     report_storage: dict[str, str | None] | None = None
     delivery_folder: str | None = None
+    variant: StrictStr | None = None
 
 
 class ReportDraft(BaseModel):
@@ -55,6 +56,7 @@ class RunRequest(BaseModel):
     )
     location: Location = "local"
     revision: str | None = Field(default=None, description="Report revision to run")
+    variant: StrictStr | None = None
     asset_id: str | None = Field(
         default=None,
         min_length=1,
@@ -65,6 +67,11 @@ class RunRequest(BaseModel):
 class BatchReport(BaseModel):
     report_id: str = Field(min_length=1)
     location: Location = "local"
+    variants: list[StrictStr | None] | None = Field(
+        default=None,
+        min_length=1,
+        description="Omit for all configured variants. Send [null] to select an exact period-only run.",
+    )
 
 
 class BatchRunRequest(BaseModel):

@@ -3,7 +3,7 @@
 import json
 import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
@@ -13,6 +13,7 @@ import dagster as dg
 
 from report_workbench.output_layout import OutputPolicy, validate_workbook_filename
 from report_workbench.periods import PeriodType, ReportPeriod
+from report_workbench.variants import validate_variants, variant_segment
 
 if TYPE_CHECKING:
     from report_workbench.components.dbt_table import DbtPreflight
@@ -31,6 +32,33 @@ PERIOD_PARTITIONS = {
         start="2026-01-01", fmt="%Y-%m-%d", cron_schedule="0 0 1 1 *", end_offset=1
     ),
 }
+
+
+def partitions_for(
+    period_type: PeriodType, variants: Sequence[str] = ()
+) -> dg.PartitionsDefinition:
+    time_partitions = PERIOD_PARTITIONS[period_type]
+    if not variants:
+        return time_partitions
+    return dg.MultiPartitionsDefinition(
+        {
+            "period": time_partitions,
+            "variant": dg.StaticPartitionsDefinition(validate_variants(variants)),
+        }
+    )
+
+
+def native_partition_tags(month: str, variant: str | None = None) -> dict[str, str]:
+    period = ReportPeriod.parse(month)
+    start = period.start.isoformat()
+    if variant is None:
+        return {"dagster/partition": start}
+    definition = partitions_for(period.period_type, (variant,))
+    return dict(
+        definition.get_tags_for_partition_key(
+            dg.MultiPartitionKey({"period": start, "variant": variant})
+        )
+    )
 
 
 def identifier(value: str) -> str:
@@ -75,6 +103,7 @@ class ReportWorkspace:
     period_type: PeriodType = "monthly"
     run_id: str | None = None
     launch_id: str | None = None
+    variant: str | None = None
 
     def __post_init__(self):
         identifier(self.report_name)
@@ -96,7 +125,8 @@ class ReportWorkspace:
 
     @property
     def directory(self) -> Path:
-        return self.root / self.report_name / self.period.key
+        base = self.root / self.report_name / self.period.key
+        return base if self.variant is None else base / variant_segment(self.variant)
 
     @property
     def database_path(self) -> Path:
@@ -127,8 +157,14 @@ class ReportWorkspace:
                 self.period.key,
                 stage,
                 self.report_location,
+                variant=self.variant,
             )
-        path = self.storage_directory / stage / self.period.key
+        base = (
+            self.storage_directory
+            if self.variant is None
+            else self.storage_directory / variant_segment(self.variant)
+        )
+        path = base / stage / self.period.key
         if path.resolve() != path:
             raise ValueError(
                 "Output directory redirect escapes its expected stage/month"
@@ -169,6 +205,7 @@ class ReportWorkspace:
                 "sources",
                 selected_filename,
                 self.report_location,
+                variant=self.variant,
             )
         path = self.sources_dir / selected_filename
         if not path.resolve().is_relative_to(self.sources_dir):
@@ -210,6 +247,7 @@ class ReportWorkspace:
                 self.report_location,
                 name,
                 filename,
+                variant=self.variant,
             )
             if path is not None:
                 return path
@@ -254,6 +292,7 @@ class ReportWorkspace:
             asset_id,
             launch_id,
             files,
+            variant=self.variant,
             report_fingerprint=str(metadata["report_fingerprint"])
             if metadata.get("report_fingerprint")
             else None,
@@ -266,14 +305,22 @@ class ReportWorkspace:
         self.directory.mkdir(parents=True, exist_ok=True)
         if self.output_policy is not None and self.sandbox_path is not None:
             from report_workbench.output_artifacts import ArtifactStore
-            from report_workbench.output_ownership import MARKER, claim_directory
+            from report_workbench.output_ownership import (
+                MARKER,
+                claim_directory,
+                output_identity,
+            )
 
             period = self.period.key
             directories = [
                 (
                     stage,
                     self.output_policy.directory(
-                        self.report_name, period, stage, self.report_location
+                        self.report_name,
+                        period,
+                        stage,
+                        self.report_location,
+                        variant=self.variant,
                     ),
                 )
                 for stage in ("sources", "inputs", "processed", "reports")
@@ -294,7 +341,13 @@ class ReportWorkspace:
                 claim_directory(
                     self.sandbox_path,
                     directory,
-                    (self.report_name, self.report_location, period, stage),
+                    output_identity(
+                        self.report_name,
+                        self.report_location,
+                        period,
+                        stage,
+                        self.variant,
+                    ),
                     known,
                 )
         for path in (
@@ -327,6 +380,12 @@ class ReportWorkspace:
             period_type: Calendar period shared by the report's steps.
         """
         window = context.partition_time_window
+        key = context.partition_key
+        variant = (
+            key.keys_by_dimension["variant"]
+            if isinstance(key, dg.MultiPartitionKey)
+            else None
+        )
         root = project_path(os.environ.get("REPORT_WORKSPACE_ROOT", "workspaces"))
         if storage_path is None and os.environ.get("REPORT_OUTPUT_POLICY"):
             return cls(
@@ -341,6 +400,7 @@ class ReportWorkspace:
                 report_location=os.environ["REPORT_LOCATION"],
                 dbt_preflight=dbt_preflight,
                 period_type=period_type,
+                variant=variant,
             )
         if storage_path is None:
             storage_root = project_path(
@@ -359,6 +419,7 @@ class ReportWorkspace:
             storage_path,
             dbt_preflight=dbt_preflight,
             period_type=period_type,
+            variant=variant,
         )
 
 
@@ -373,6 +434,7 @@ def component_definitions(
     deliver: bool = False,
     use_dbt_preflight: bool = False,
     period_type: PeriodType = "monthly",
+    variants: Sequence[str] = (),
 ) -> dg.Definitions:
     """Give each component the same partition, workspace, and failure context."""
     identifier(report_name)
@@ -393,7 +455,7 @@ def component_definitions(
         resource_defs=resources or None,
         required_resource_keys=set(resources),
         deps=dependencies,
-        partitions_def=PERIOD_PARTITIONS[period_type],
+        partitions_def=partitions_for(period_type, variants),
         group_name=report_name,
     )
     def report_asset(context: dg.AssetExecutionContext) -> dg.MaterializeResult:

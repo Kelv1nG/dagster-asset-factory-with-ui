@@ -109,8 +109,10 @@ class AttachmentSettings(dg.Model, dg.Resolvable):
             )
         return value
 
-    def filename_for(self, period: ReportPeriod) -> str:
-        return self.check_filename(resolve_period_header(self.filename, period))
+    def filename_for(self, period: ReportPeriod, *, variant: str | None = None) -> str:
+        return self.check_filename(
+            resolve_period_header(self.filename, period, variant=variant)
+        )
 
 
 def copy_source(source: Path, destination: Path) -> None:
@@ -163,14 +165,18 @@ class ReportSource(dg.Model, dg.Resolvable):
         return self
 
     def filename_for(
-        self, source_name: str, reporting_period: date | ReportPeriod | None = None
+        self,
+        source_name: str,
+        reporting_period: date | ReportPeriod | None = None,
+        *,
+        variant: str | None = None,
     ) -> str:
         if self.attachment:
             return self.attachment.output_filename
         if self.filename_mode == "original":
             assert self.path is not None
             path = (
-                resolve_period_path(self.path, reporting_period)
+                resolve_period_path(self.path, reporting_period, variant=variant)
                 if reporting_period is not None
                 else self.path
             )
@@ -191,10 +197,12 @@ class ReportSource(dg.Model, dg.Resolvable):
         workspace.create()
         assert self.path is not None
         original = project_path(
-            resolve_period_path(self.path, workspace.period), base_path
+            resolve_period_path(self.path, workspace.period, variant=workspace.variant),
+            base_path,
         )
         snapshot = workspace.source_path(
-            source_name, self.filename_for(source_name, workspace.period)
+            source_name,
+            self.filename_for(source_name, workspace.period, variant=workspace.variant),
         )
         copy_source(original, snapshot)
         return {
@@ -211,13 +219,16 @@ def source_original_path_templates(settings: dict) -> tuple[str, ...]:
 
 
 def configured_source_filenames(
-    name: str, settings: dict, period: ReportPeriod
+    name: str, settings: dict, period: ReportPeriod, *, variant: str | None = None
 ) -> tuple[str, ...]:
     if settings.get("outlook"):
         return ()
     if attachment := settings.get("attachment"):
         return (validate_attachment_filename(attachment["output_filename"]),)
     source = ReportSource.model_validate(
-        {**settings, "path": resolve_raw_period_path(settings["path"], period)}
+        {
+            **settings,
+            "path": resolve_raw_period_path(settings["path"], period, variant=variant),
+        }
     )
     return (source.filename_for(name),)

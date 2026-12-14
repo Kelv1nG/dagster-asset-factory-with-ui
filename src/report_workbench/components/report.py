@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Annotated, Any, Self
 
 import dagster as dg
-from pydantic import BaseModel, Field, create_model
+from pydantic import BaseModel, Field, StrictStr, create_model, field_validator
 
 from report_workbench.addons import (
     ALLOW_UNAVAILABLE,
@@ -36,6 +36,7 @@ from report_workbench.report_workspace import (
     table_identifier,
 )
 from report_workbench.report_yaml import validate_mapping_names
+from report_workbench.variants import validate_variants
 
 ReportStep = ExcelTableStep | DbtTableStep | ExcelReportStep | AddOnStep
 
@@ -136,6 +137,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
 
     report_id: str
     period_type: PeriodType = "monthly"
+    variants: list[StrictStr] = Field(default_factory=list)
     storage_path: Annotated[str, Field(min_length=1)] | None = None
     output_storage: ReportOutputStorage | None = None
     sources: dict[str, ReportSource] = Field(default_factory=dict)
@@ -147,6 +149,11 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
             inject_before_resolve=False,
         ),
     ] = Field(default_factory=dict)
+
+    @field_validator("variants")
+    @classmethod
+    def configured_variants(cls, values: list[str]) -> list[str]:
+        return list(validate_variants(values))
 
     @classmethod
     def load(
@@ -175,12 +182,20 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
         """
         reporting_period = workspace.period
         originals = [
-            project_path(resolve_period_path(source.path, reporting_period), base_path)
+            project_path(
+                resolve_period_path(
+                    source.path, reporting_period, variant=workspace.variant
+                ),
+                base_path,
+            )
             for source in self.sources.values()
             if source.path is not None
         ]
         outputs = [
-            workspace.source_path(name, source.filename_for(name, reporting_period))
+            workspace.source_path(
+                name,
+                source.filename_for(name, reporting_period, variant=workspace.variant),
+            )
             for name, source in self.sources.items()
             if source.path is not None
         ]
@@ -190,7 +205,11 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 if step.source_path is not None:
                     originals.append(
                         project_path(
-                            resolve_period_path(step.source_path, reporting_period),
+                            resolve_period_path(
+                                step.source_path,
+                                reporting_period,
+                                variant=workspace.variant,
+                            ),
                             base_path,
                         )
                     )
@@ -201,7 +220,11 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 originals.append(project_path(step.template_path, base_path))
                 outputs.append(
                     workspace.report_path(
-                        resolve_report_filename(step.output_filename, reporting_period)
+                        resolve_report_filename(
+                            step.output_filename,
+                            reporting_period,
+                            variant=workspace.variant,
+                        )
                     )
                 )
             elif registration := registry.get(step.type):
@@ -218,7 +241,9 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
         for source in self.sources.values():
             if source.attachment and source.attachment.fallback_path:
                 fallback = resolve_period_path(
-                    source.attachment.fallback_path, reporting_period
+                    source.attachment.fallback_path,
+                    reporting_period,
+                    variant=workspace.variant,
                 )
                 if os.path.normpath(fallback).casefold() in destinations:
                     raise ValueError(
@@ -260,6 +285,21 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
         declared_tables: dict[str, str] = {}
         for name, step in self.steps.items():
             identifier(name)
+            if (
+                self.variants
+                and isinstance(step, ExcelReportStep)
+                and any(
+                    "run" in bindings
+                    for bindings in (
+                        step.table_bindings,
+                        step.row_bindings,
+                        step.scalar_bindings,
+                    )
+                )
+            ):
+                raise ValueError(
+                    f"Rename the run binding in step {name!r}; variant reports reserve it for run.variant"
+                )
             target_table = (
                 step.target_table
                 if isinstance(step, (ExcelTableStep, DbtTableStep, AddOnStep))
@@ -371,6 +411,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                     storage_path=storage,
                     validate_paths=validate_paths,
                     period_type=self.period_type,
+                    variants=self.variants,
                 )
             )
         dbt_models = {
@@ -430,6 +471,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                     storage_path=storage,
                     validate_paths=validate_paths,
                     period_type=self.period_type,
+                    variants=self.variants,
                     use_dbt_preflight=bool(dbt_models)
                     and (
                         isinstance(step, (ExcelTableStep, DbtTableStep))

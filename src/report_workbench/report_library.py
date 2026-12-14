@@ -783,6 +783,11 @@ class ReportLibrary:
                             "location": location,
                             "steps": len(configuration["steps"]),
                             "period_type": configuration.get("period_type", "monthly"),
+                            **(
+                                {"variants": configuration["variants"]}
+                                if configuration.get("variants")
+                                else {}
+                            ),
                         }
                     )
             except (OSError, ValueError, KeyError, yaml.YAMLError) as error:
@@ -909,12 +914,21 @@ class ReportLibrary:
                     "Use the sandbox's default output storage in this prototype"
                 )
             validate(configuration)
+            old_keys = {key.casefold(): key for key in saved.get("variants", [])}
+            for key in configuration.get("variants", []):
+                if old_keys.get(key.casefold(), key) != key:
+                    raise ValueError(
+                        "Keep the spelling of existing variant keys; case-only renames can collide on Windows"
+                    )
             from report_workbench.report_delivery import delivery_destinations
 
             sample_period = ReportPeriod.containing(
                 date(2026, 12, 1), configuration.get("period_type", "monthly")
             ).key
-            delivery_destinations(configuration, sample_period, None)
+            for variant in configuration.get("variants") or [None]:
+                delivery_destinations(
+                    configuration, sample_period, None, variant=variant
+                )
             if (
                 configuration.get("output_storage") is not None
                 or saved.get("output_storage") is not None

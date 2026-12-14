@@ -12,7 +12,7 @@ from report_workbench.dagster_backend.models import (
     NativeRun,
     PreparedReport,
 )
-from report_workbench.periods import ReportPeriod
+from report_workbench.report_workspace import native_partition_tags
 
 REPOSITORIES = """{
   repositoriesOrError {
@@ -141,9 +141,11 @@ class DagsterApi:
         launch_id: str,
         month: str,
         asset_keys: tuple[AssetKeyPath, ...],
+        *,
+        variant: str | None = None,
     ) -> str:
         tags = {
-            "dagster/partition": ReportPeriod.parse(month).start.isoformat(),
+            **native_partition_tags(month, variant),
             "analyst_launch": launch_id,
             "workbench/workspace_id": self.workspace_id,
             "workbench/service_generation": self.generation_id,

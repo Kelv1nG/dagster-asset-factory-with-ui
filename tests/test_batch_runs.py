@@ -31,6 +31,7 @@ class BatchRunsTest(unittest.TestCase):
         self.addCleanup(self.workspace.close)
         self.api = Mock(spec=DagsterApi)
         self.calls = []
+        self.variants = []
         self.statuses = {}
         self.changed = threading.Condition()
         self.lose_launch = False
@@ -42,7 +43,7 @@ class BatchRunsTest(unittest.TestCase):
         self.api.logs.return_value = LogPage("", "", "0")
         self.workspace.execution.api = self.api
 
-    def launch(self, prepared, launch_id, month, keys):
+    def launch(self, prepared, launch_id, month, keys, *, variant=None):
         with self.changed:
             if any(status == "STARTED" for status in self.statuses.values()):
                 raise AssertionError("Dagster was asked to run two jobs concurrently")
@@ -51,6 +52,7 @@ class BatchRunsTest(unittest.TestCase):
             self.calls.append(
                 (prepared.report_id, prepared.location, launch_id, month, keys)
             )
+            self.variants.append(variant)
             self.changed.notify_all()
         if self.lose_launch:
             raise EngineUnavailable(
@@ -166,6 +168,52 @@ class BatchRunsTest(unittest.TestCase):
         )
         self.assertTrue(batch["items"][1]["error"])
 
+    def test_expands_all_variants_and_retries_only_the_failed_variant(self):
+        draft = self.workspace.report("monthly_sales")
+        draft["configuration"]["variants"] = ["A", "B", "C"]
+        self.workspace.save("monthly_sales", draft)
+        reports = [
+            {"report_id": "monthly_sales", "location": "local"},
+            {"report_id": "single_row_report", "location": "local"},
+        ]
+        request_id = uuid4()
+        batch = self.workspace.batch_runs.create(request_id, "2026-10", reports)
+        self.assertEqual(
+            [item.get("variant") for item in batch["items"]], ["A", "B", "C", None]
+        )
+        for index in range(4):
+            self.wait_for_launch(index)
+            self.finish(f"native-{index}", "FAILURE" if index == 1 else "SUCCESS")
+        done = self.wait_for_batch(
+            batch["id"], lambda entry: entry["status"] == "COMPLETE"
+        )
+        self.assertEqual(
+            [item["status"] for item in done["items"]],
+            ["SUCCESS", "FAILURE", "SUCCESS", "SUCCESS"],
+        )
+        self.assertEqual(self.variants, ["A", "B", "C", None])
+        run = self.workspace.run(done["items"][1]["launch_id"])
+        assert run is not None
+        self.assertEqual(run["variant"], "B")
+
+        draft = self.workspace.report("monthly_sales")
+        draft["configuration"]["variants"] = ["D", "B"]
+        self.workspace.save("monthly_sales", draft)
+        self.assertEqual(
+            self.workspace.batch_runs.create(request_id, "2026-10", reports), done
+        )
+        with self.assertRaisesRegex(ValueError, "Choose a configured variant"):
+            self.workspace.batch_runs.create(
+                uuid4(), "2026-10", [{**reports[0], "variants": [None]}]
+            )
+        retry = self.workspace.batch_runs.create(
+            uuid4(), "2026-10", [{**reports[0], "variants": ["B"]}]
+        )
+        self.wait_for_launch(4)
+        self.finish("native-4")
+        self.wait_for_batch(retry["id"], lambda entry: entry["status"] == "COMPLETE")
+        self.assertEqual(self.variants, ["A", "B", "C", None, "B"])
+
     def test_waiting_reports_with_changed_or_removed_definitions_fail_individually(
         self,
     ):
@@ -199,6 +247,9 @@ class BatchRunsTest(unittest.TestCase):
         self.assertIsNone(batch["items"][1]["launch_id"])
 
     def test_restart_reconciles_the_same_native_run_and_pauses_waiting_items(self):
+        draft = self.workspace.report("monthly_sales")
+        draft["configuration"]["variants"] = ["A", "B"]
+        self.workspace.save("monthly_sales", draft)
         self.lose_launch = True
         self.api.find_launch.return_value = []
         original_find = self.api.find_launch.side_effect
@@ -210,6 +261,7 @@ class BatchRunsTest(unittest.TestCase):
         self.workspace.close()
         journal = self.workspace.root / "runs" / f"{launch_id}.json"
         self.assertEqual(json.loads(journal.read_text())["submission_state"], "unknown")
+        self.assertEqual(json.loads(journal.read_text())["variant"], "A")
 
         self.lose_launch = False
         self.api.find_launch.side_effect = original_find
@@ -224,6 +276,7 @@ class BatchRunsTest(unittest.TestCase):
             ),
         )
         self.assertEqual(paused["items"][0]["launch_id"], launch_id)
+        self.assertEqual([item["variant"] for item in paused["items"][:2]], ["A", "B"])
         self.finish("native-0")
         self.wait_for_batch(
             batch["id"], lambda entry: entry["items"][0]["status"] == "SUCCESS"
@@ -234,6 +287,9 @@ class BatchRunsTest(unittest.TestCase):
             self.workspace, f"/api/run-batches/{batch['id']}/resume", "POST"
         )
         self.assertEqual(status, 200, body)
-        self.assertEqual(self.wait_for_launch(1)[0], "single_row_report")
+        self.assertEqual(self.wait_for_launch(1)[0], "monthly_sales")
+        self.assertEqual(self.variants, ["A", "B"])
         self.finish("native-1")
+        self.assertEqual(self.wait_for_launch(2)[0], "single_row_report")
+        self.finish("native-2")
         self.wait_for_batch(batch["id"], lambda entry: entry["status"] == "COMPLETE")

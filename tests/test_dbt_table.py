@@ -3,6 +3,7 @@
 import shutil
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -15,6 +16,27 @@ from tests.report_helpers import BUNDLE, dbt_component, raw_component, workspace
 
 
 class DbtTableTest(unittest.TestCase):
+    def test_variant_is_available_to_the_model_in_its_own_database(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = replace(workspace(root), variant="B")
+            raw_component().run(target, "raw")
+            project = root / "variant_project"
+            shutil.copytree(BUNDLE / "dbt", project)
+            (project / "models/summary.sql").write_text(
+                "select '{{ var(\"variant\") }}' as variant", encoding="utf-8"
+            )
+            dbt_component(project_dir=str(project)).run(target, "summary")
+            with duckdb.connect(
+                str(target.database_path), read_only=True
+            ) as connection:
+                self.assertEqual(
+                    connection.execute(
+                        "select variant from processed.regional_sales"
+                    ).fetchone(),
+                    ("B",),
+                )
+
     def test_invocation_dependent_naming_is_reparsed(self):
         with tempfile.TemporaryDirectory() as root:
             project = Path(root)

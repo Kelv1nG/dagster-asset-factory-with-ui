@@ -8,6 +8,7 @@ from pathlib import Path
 from report_workbench.dagster_backend.models import UpstreamRebuildRequired
 from report_workbench.report_library import atomic_text
 from report_workbench.report_workspace import identifier
+from report_workbench.variants import variant_segment
 
 STEP_STATUS = {
     "STEP_START": "RUNNING",
@@ -38,13 +39,16 @@ class RunProjection:
         location = entry["report_location"]
         if location not in {"local", "shared"}:
             raise ValueError("Invalid report location")
-        return (
+        base = (
             self.root
             / "execution/projections"
             / location
             / identifier(entry["report_id"])
-            / (entry["month"] + ".json")
         )
+        variant = entry.get("variant")
+        if variant is not None:
+            return base / entry["month"] / (variant_segment(variant) + ".json")
+        return base / (entry["month"] + ".json")
 
     def read(self, entry: dict) -> dict:
         path = self.path(entry)
@@ -137,9 +141,21 @@ class RunProjection:
             atomic_text(path, json.dumps(state))
 
     def assert_reusable(
-        self, report_id: str, location: str, month: str, config: dict, asset_id: str
+        self,
+        report_id: str,
+        location: str,
+        month: str,
+        config: dict,
+        asset_id: str,
+        *,
+        variant: str | None = None,
     ) -> None:
-        entry = {"report_id": report_id, "report_location": location, "month": month}
+        entry = {
+            "report_id": report_id,
+            "report_location": location,
+            "month": month,
+            "variant": variant,
+        }
         ancestors: set[str] = set()
 
         def visit(name):

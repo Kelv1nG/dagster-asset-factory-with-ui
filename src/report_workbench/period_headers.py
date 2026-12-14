@@ -9,10 +9,11 @@ import dagster as dg
 from report_workbench.business_calendar import BusinessCalendar
 from report_workbench.output_layout import validate_workbook_filename
 from report_workbench.periods import ReportPeriod
+from report_workbench.variants import validate_variant
 
 _PLACEHOLDER = re.compile(r"\{\{(.*?)\}\}", re.DOTALL)
-_RUNTIME_PLACEHOLDER = re.compile(r"\{\{\s*\(?\s*reporting_period\b.*?\}\}", re.DOTALL)
-_PERIOD_START = re.compile(r"\{\{\s*\(?\s*reporting_period\b", re.DOTALL)
+_RUNTIME_START = re.compile(r"\{\{\s*(?:\(?\s*reporting_period\b|run\s*\.)", re.DOTALL)
+_VARIANT_EXPRESSION = re.compile(r"run\s*\.\s*variant")
 _EXPRESSION = re.compile(
     r"(?:reporting_period|\(\s*reporting_period\s*"
     r"(?P<sign>[+-])\s*(?P<months>[0-9]+)M\s*\))"
@@ -40,8 +41,13 @@ def resolve_path_template(
 
 
 def _resolve_header_text(context: dg.ResolutionContext, value: str) -> str:
-    protected = _RUNTIME_PLACEHOLDER.sub(
-        lambda match: "{% raw %}" + match[0] + "{% endraw %}", value
+    protected = _PLACEHOLDER.sub(
+        lambda match: (
+            "{% raw %}" + match[0] + "{% endraw %}"
+            if _RUNTIME_START.match(match[0])
+            else match[0]
+        ),
+        value,
     )
     return context.resolve_value(protected, as_type=str)
 
@@ -68,54 +74,64 @@ def resolve_period_header(
     header: str,
     reporting_period: date | ReportPeriod,
     calendar: BusinessCalendar | None = None,
+    *,
+    variant: str | None = None,
 ) -> str:
     """Inject formatted end dates relative to the selected report period.
 
     The grammar only permits reporting_period, an optional signed month offset,
     an end-date rule, and date-format tokens. It never evaluates expression code.
     """
-    return _resolve_period_text(header, reporting_period, calendar, "header")
+    return _resolve_period_text(header, reporting_period, calendar, "header", variant)
 
 
 def resolve_period_path(
     path: str,
     reporting_period: date | ReportPeriod,
     calendar: BusinessCalendar | None = None,
+    *,
+    variant: str | None = None,
 ) -> str:
     """Apply the same restricted date language to an original workbook path."""
-    return _resolve_period_text(path, reporting_period, calendar, "workbook path")
+    return _resolve_period_text(
+        path, reporting_period, calendar, "workbook path", variant
+    )
 
 
-def resolve_raw_period_path(path: str, reporting_period: date | ReportPeriod) -> str:
+def resolve_raw_period_path(
+    path: str, reporting_period: date | ReportPeriod, *, variant: str | None = None
+) -> str:
     """Resolve path dates in stored YAML before Dagster resolves scoped values."""
-    return _resolve_raw_period_text(path, reporting_period, "workbook path")
+    return _resolve_raw_period_text(path, reporting_period, "workbook path", variant)
 
 
 def resolve_report_filename(
-    filename: str, reporting_period: date | ReportPeriod
+    filename: str, reporting_period: date | ReportPeriod, *, variant: str | None = None
 ) -> str:
     """Resolve the report date before validating the final workbook basename."""
-    resolved = _resolve_raw_period_text(filename, reporting_period, "output filename")
+    resolved = _resolve_raw_period_text(
+        filename, reporting_period, "output filename", variant
+    )
     return validate_workbook_filename(resolved)
 
 
 def _resolve_raw_period_text(
-    value: str, reporting_period: date | ReportPeriod, label: str
+    value: str, reporting_period: date | ReportPeriod, label: str, variant: str | None
 ) -> str:
 
     def resolve(match: re.Match[str]) -> str:
         token = match[0]
         return (
-            _resolve_period_text(token, reporting_period, None, label)
-            if _PERIOD_START.match(token)
+            _resolve_period_text(token, reporting_period, None, label, variant)
+            if _RUNTIME_START.match(token)
             else token
         )
 
     resolved = _PLACEHOLDER.sub(resolve, value)
-    malformed_period = _PERIOD_START.search(resolved)
+    malformed_period = _RUNTIME_START.search(resolved)
     if malformed_period:
         _resolve_period_text(
-            resolved[malformed_period.start() :], reporting_period, None, label
+            resolved[malformed_period.start() :], reporting_period, None, label, variant
         )
     return resolved
 
@@ -125,6 +141,7 @@ def _resolve_period_text(
     reporting_period: date | ReportPeriod,
     calendar: BusinessCalendar | None,
     label: str,
+    variant: str | None,
 ) -> str:
     calendar = calendar if calendar is not None else BusinessCalendar()
     closing_day = (
@@ -149,7 +166,14 @@ def _resolve_period_text(
     position = 0
     for placeholder in _PLACEHOLDER.finditer(value):
         parts.append(literal(value[position : placeholder.start()]))
-        expression = _EXPRESSION.fullmatch(placeholder[1].strip())
+        token = placeholder[1].strip()
+        if _VARIANT_EXPRESSION.fullmatch(token):
+            if variant is None:
+                raise fail("run.variant requires a selected variant")
+            parts.append(validate_variant(variant))
+            position = placeholder.end()
+            continue
+        expression = _EXPRESSION.fullmatch(token)
         if expression is None:
             raise fail(f"unsupported placeholder {placeholder[0]!r}")
         pattern = expression["format"]

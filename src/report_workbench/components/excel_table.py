@@ -69,8 +69,17 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
             inject_before_resolve=False,
         ),
     ] = None
-    sheet: str
-    table_name: Annotated[str, Field(min_length=1)] | None = None
+    sheet: Annotated[
+        str, dg.Resolver(resolve_header_reference_template, inject_before_resolve=False)
+    ]
+    table_name: Annotated[
+        Annotated[str, Field(min_length=1)] | None,
+        dg.Resolver(
+            resolve_header_reference_template,
+            model_field_type=str | None,
+            inject_before_resolve=False,
+        ),
+    ] = None
     columns: Annotated[
         Annotated[list[str], Field(min_length=1)] | None,
         dg.Resolver(
@@ -187,7 +196,9 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
             )
         elif self.source is not None:
             filename = (
-                source_definition.filename_for(self.source, workspace.period)
+                source_definition.filename_for(
+                    self.source, workspace.period, variant=workspace.variant
+                )
                 if source_definition is not None
                 else source_filename
             )
@@ -197,7 +208,9 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
         else:
             assert self.source_path is not None  # Enforced by validate_source.
             source = project_path(
-                resolve_period_path(self.source_path, workspace.period),
+                resolve_period_path(
+                    self.source_path, workspace.period, variant=workspace.variant
+                ),
                 base_path,
             )
             if source == (workspace.inputs_dir / f"{asset_name}.xlsx").resolve():
@@ -209,29 +222,39 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
             copy_source(source, staged)
         columns = self.columns
         try:
+            sheet = resolve_period_header(
+                self.sheet, workspace.period, variant=workspace.variant
+            )
             if columns is not None:
                 resolved: list[str] = []
                 for header in columns:
-                    name = resolve_period_header(header, workspace.period)
+                    name = resolve_period_header(
+                        header, workspace.period, variant=workspace.variant
+                    )
                     if name in resolved:
                         raise ValueError(f"Duplicate resolved column header: {name!r}")
                     resolved.append(name)
                 columns = resolved
             column_types: dict[str, str] = {}
             for header, kind in self.column_types.items():
-                name = resolve_period_header(header, workspace.period)
+                name = resolve_period_header(
+                    header, workspace.period, variant=workspace.variant
+                )
                 if name in column_types:
                     raise ValueError(f"Duplicate resolved type override: {name!r}")
                 column_types[name] = kind
             with ExcelReader.open(staged) as reader:
                 if self.table_name is not None:
-                    table = reader.get_table(self.table_name, sheet=self.sheet)
+                    table_name = resolve_period_header(
+                        self.table_name, workspace.period, variant=workspace.variant
+                    )
+                    table = reader.get_table(table_name, sheet=sheet)
                 else:
                     # Discovery preserves requested column order and rejects ambiguity.
                     assert columns is not None  # Enforced by validate_selector.
                     if self.marker_header is None:
                         match = reader.find_tables(
-                            columns, sheet=self.sheet, max_blank_rows=self.blank_rows
+                            columns, sheet=sheet, max_blank_rows=self.blank_rows
                         ).require_one()
                         if (
                             self.blank_rows is not None
@@ -244,7 +267,7 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
                         marker_header = columns[self._marker_column_index()]
                         query = TableQuery(
                             required_headers=tuple(columns),
-                            sheet=self.sheet,
+                            sheet=sheet,
                             body=self._marker_body_policy(marker_header),
                         )
                         match = reader.query_tables(query).require_one()

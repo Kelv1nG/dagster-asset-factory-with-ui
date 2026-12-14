@@ -34,12 +34,15 @@ from report_workbench.report_library import (
     reference_path,
 )
 from report_workbench.report_sources import source_original_path_templates
+from report_workbench.variants import variant_segment
 from report_workbench.windows_dfs import cached_dfs_targets
 
 
-def resolve_delivery_path(folder: str, period: str, filename: str) -> Path:
+def resolve_delivery_path(
+    folder: str, period: str, filename: str, *, variant: str | None = None
+) -> Path:
     reporting_period = ReportPeriod.parse(period)
-    filename = resolve_report_filename(filename, reporting_period)
+    filename = resolve_report_filename(filename, reporting_period, variant=variant)
     path = Path(folder.strip())
     if not path.is_absolute() or path.drive.startswith(("\\\\?\\", "\\\\.\\")):
         raise ValueError("Delivery folder must be an absolute local or network path")
@@ -52,12 +55,16 @@ def resolve_delivery_path(folder: str, period: str, filename: str) -> Path:
             continue
         validate_segment(segment, template=True)
     result = path.with_name(period) if path.name == "{period}" else path
+    if variant is not None:
+        result /= variant_segment(variant)
     if len(str(result / filename)) >= 260:
         raise ValueError("Delivery path is too long for the Windows runtime")
     return result / filename
 
 
-def delivery_destinations(config: dict, period: str, asset_id: str | None) -> dict:
+def delivery_destinations(
+    config: dict, period: str, asset_id: str | None, *, variant: str | None = None
+) -> dict:
     paths = {}
     for name, step in config["steps"].items():
         if asset_id is not None and name != asset_id:
@@ -72,7 +79,9 @@ def delivery_destinations(config: dict, period: str, asset_id: str | None) -> di
             raise ValueError(
                 "Set report output storage before enabling delivery for a legacy report"
             )
-        path = resolve_delivery_path(folder, period, step["output_filename"])
+        path = resolve_delivery_path(
+            folder, period, step["output_filename"], variant=variant
+        )
         paths[name] = {
             "path": str(path),
             "create_period": Path(folder.strip()).name == "{period}",
@@ -146,7 +155,9 @@ def _check_pinned_delivery_path(path: Path) -> Path:
     return path
 
 
-def _checked_delivery_path(path: Path, *, create_period: bool = False) -> Path:
+def _checked_delivery_path(
+    path: Path, *, create_period: bool = False, variant: str | None = None
+) -> Path:
     if os.name != "nt":
         return exact_path(path)
     if len(path.drive) == 2 and path.drive.endswith(":"):
@@ -170,7 +181,7 @@ def _checked_delivery_path(path: Path, *, create_period: bool = False) -> Path:
         if _is_unc_path(resolved_anchor)
         else path
     )
-    generated_parts = 2 if create_period else 1
+    generated_parts = 1 + int(create_period) + int(variant is not None)
     if (
         resolved not in (path, share_alias)
         and not _matches_dfs_target(path, share_alias, resolved, generated_parts)
@@ -245,9 +256,13 @@ def _is_managed_stage(
         return False
     relative = Path(str(path).casefold()).relative_to(Path(str(scope).casefold()))
     layout = policy.template.casefold().split("/")
-    if len(relative.parts) < len(layout):
+    parts = list(relative.parts)
+    stage_index = layout.index("{stage}")
+    if len(parts) > stage_index and parts[stage_index].startswith("variant="):
+        parts.pop(stage_index)
+    if len(parts) < len(layout):
         return False
-    for token, segment in zip(layout, relative.parts):
+    for token, segment in zip(layout, parts):
         if token == "{period}":
             try:
                 ReportPeriod.parse(segment.upper())
@@ -417,25 +432,31 @@ class DeliveryStore:
                     raise ValueError(
                         "Choose a destination outside the managed output folders"
                     )
+                variants = config.get("variants") or [None]
                 originals = [
-                    resolve_raw_period_path(source["path"], reporting_period)
+                    resolve_raw_period_path(
+                        source["path"], reporting_period, variant=variant
+                    )
                     for source in config.get("sources", {}).values()
                     if source.get("path") is not None
+                    for variant in variants
                 ]
                 protected_fallbacks = {
                     os.path.normpath(
-                        resolve_raw_period_path(path, reporting_period)
+                        resolve_raw_period_path(path, reporting_period, variant=variant)
                     ).casefold()
                     for source in config.get("sources", {}).values()
                     if source.get("attachment")
                     for path in source_original_path_templates(source)
+                    for variant in variants
                 }
                 for step in config["steps"].values():
                     if step["type"] == "excel_table" and step.get("source_path"):
-                        originals.append(
+                        originals.extend(
                             resolve_raw_period_path(
-                                step["source_path"], reporting_period
+                                step["source_path"], reporting_period, variant=variant
                             )
+                            for variant in variants
                         )
                     elif step["type"] == "excel_report" and step.get("template_path"):
                         originals.append(step["template_path"])
@@ -469,6 +490,11 @@ class DeliveryStore:
             "artifact_id": artifact["id"],
             "path": plan["path"],
             "create_period": plan["create_period"],
+            **(
+                {"variant": artifact["variant"]}
+                if artifact.get("variant") is not None
+                else {}
+            ),
             "fingerprint": artifact.get("fingerprint"),
             "created_at": artifact["published_at"],
             "status": "copying",
@@ -511,8 +537,11 @@ class DeliveryStore:
         return receipt
 
     def _copy(self, receipt: dict, source: Path) -> None:
+        variant = receipt.get("variant")
         destination = _checked_delivery_path(
-            Path(receipt["path"]), create_period=receipt["create_period"]
+            Path(receipt["path"]),
+            create_period=receipt["create_period"],
+            **({"variant": variant} if variant is not None else {}),
         )
         if str(destination) != receipt["path"]:
             # Persist the share now so retry uses this destination even if
@@ -521,8 +550,17 @@ class DeliveryStore:
             self._write(receipt)
         folder = destination.parent
         self._check_destination(destination, receipt["period"])
-        if receipt["create_period"] and folder.parent.is_dir():
-            folder.mkdir(exist_ok=True)
+        if (
+            variant is not None
+            and folder.name.casefold() != variant_segment(variant).casefold()
+        ):
+            raise ValueError("Delivery path does not match its variant")
+        generated_count = int(receipt["create_period"]) + int(variant is not None)
+        if generated_count:
+            base = folder.parents[generated_count - 1]
+            if base.is_dir():
+                for child in reversed(destination.parents[:generated_count]):
+                    child.mkdir(exist_ok=True)
         if not folder.is_dir():
             raise ValueError(f"Delivery folder is unavailable: {folder}")
         if receipt.get("backup_name") and self._recover_replacement(
@@ -537,8 +575,8 @@ class DeliveryStore:
         if previous is not None and previous["created_at"] > receipt["created_at"]:
             raise ValueError("A newer delivery already uses this destination")
         owns_file = previous is not None and all(
-            previous[key] == receipt[key]
-            for key in ("report_id", "location", "asset_id", "period")
+            previous.get(key) == receipt.get(key)
+            for key in ("report_id", "location", "asset_id", "period", "variant")
         )
         with tempfile.NamedTemporaryFile(
             dir=folder, prefix=".delivery-", suffix=".tmp", delete=False

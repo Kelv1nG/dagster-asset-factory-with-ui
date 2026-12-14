@@ -170,6 +170,50 @@ class OutlookSourceTest(unittest.TestCase):
             "network_fallback",
         )
 
+    def test_variant_mail_archive_and_fallback_do_not_cross_variants(self):
+        alpha = replace(
+            self.workspace, variant="A", run_id="native-a", launch_id="alpha"
+        )
+        beta = replace(self.workspace, variant="B", run_id="native-b", launch_id="beta")
+        mail = self.mail.model_copy(update={"subject": "Close {{ run.variant }}"})
+        settings = self.sales.model_copy(
+            update={
+                "fallback_path": r"\\server\share\{{ run.variant }}\sales.xlsx",
+            }
+        )
+        result = fetch_outlook_mail(alpha, "close_mail", mail)
+        archive = Path(str(result["email_archive_path"]))
+        self.assertTrue(archive.is_relative_to(alpha.directory))
+        fetch_attachment(alpha, "sales", settings)
+        with self.assertRaisesRegex(FileNotFoundError, "Outlook Mail"):
+            fetch_attachment(beta, "sales", settings)
+
+        self.adapter.find_messages.return_value = []
+        fetch_outlook_mail(beta, "close_mail", mail)
+        fallback = self.root / "fallback.xlsx"
+        write_workbook(fallback, 2)
+        with patch(
+            "report_workbench.outlook_publication._fallback_file", return_value=fallback
+        ) as resolve:
+            fetch_attachment(beta, "sales", settings)
+        self.assertEqual(resolve.call_args.args[0], r"\\server\share\B\sales.xlsx")
+        self.assertEqual(
+            [
+                call.kwargs["subject"]
+                for call in self.adapter.find_messages.call_args_list
+            ],
+            ["Close A", "Close B"],
+        )
+        store = ArtifactStore(self.root)
+        (first,) = store.outputs("report", "2026-10", variant="A")
+        (second,) = store.outputs("report", "2026-10", variant="B")
+        self.assertEqual((first["variant"], first["source_origin"]), ("A", "outlook"))
+        self.assertEqual(
+            (second["variant"], second["source_origin"]), ("B", "network_fallback")
+        )
+        self.assertNotEqual(first["path"], second["path"])
+        self.assertEqual(store.outputs("report", "2026-10", run_id="alpha"), [first])
+
     def test_provider_failure_is_not_a_fallback_and_preserves_published_attachment(
         self,
     ):

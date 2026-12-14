@@ -64,6 +64,24 @@ class DagsterApiTest(unittest.TestCase):
             )
         self.assertEqual(execute.call_count, 1)
 
+    def test_launch_sends_both_dimensions_of_the_selected_variant(self):
+        reply = {
+            "launchRun": {"__typename": "LaunchRunSuccess", "run": {"runId": "native"}}
+        }
+        with patch.object(self.api, "execute", return_value=reply) as execute:
+            self.api.launch(
+                self.prepared,
+                "variant-id",
+                "2026-Q4",
+                self.prepared.asset_keys,
+                variant="B",
+            )
+        metadata = execute.call_args.args[1]["params"]["executionMetadata"]
+        tags = {tag["key"]: tag["value"] for tag in metadata["tags"]}
+        self.assertEqual(tags["dagster/partition"], "2026-10-01|B")
+        self.assertEqual(tags["dagster/partition/period"], "2026-10-01")
+        self.assertEqual(tags["dagster/partition/variant"], "B")
+
     def test_events_decode_materializations_and_build_full_compute_log_keys(self):
         reply = {
             "logsForRun": {

@@ -14,6 +14,7 @@ from report_workbench.dagster_backend.execution import (
     validate_run_period,
 )
 from report_workbench.report_library import atomic_text
+from report_workbench.variants import validate_run_variant, validate_variants
 
 logger = logging.getLogger(__name__)
 ACTIVE_ITEMS = {"STARTING", "RUNNING"}
@@ -71,6 +72,14 @@ class BatchRuns:
     def create(self, request_id: UUID, month: str, reports: list[dict]) -> dict:
         batch_id = str(request_id)
         identities = [(report["report_id"], report["location"]) for report in reports]
+        requests = [
+            {
+                "report_id": report_id,
+                "location": location,
+                "variants": report.get("variants"),
+            }
+            for (report_id, location), report in zip(identities, reports, strict=True)
+        ]
         with self.lock:
             if self.stopped.is_set():
                 raise BatchConflict(
@@ -78,10 +87,17 @@ class BatchRuns:
                 )
             existing = self.get(batch_id)
             if existing:
-                old = [
-                    (item["report_id"], item["location"]) for item in existing["items"]
-                ]
-                if existing["month"] != month or old != identities:
+                old = existing.get("requests")
+                if old is None:
+                    old = [
+                        {
+                            "report_id": item["report_id"],
+                            "location": item["location"],
+                            "variants": None,
+                        }
+                        for item in existing["items"]
+                    ]
+                if existing["month"] != month or old != requests:
                     raise BatchConflict(
                         "This request ID already belongs to a different batch."
                     )
@@ -93,15 +109,30 @@ class BatchRuns:
                     "Finish the current report batch before starting another."
                 )
             items = []
-            for report_id, location in identities:
+            for (report_id, location), request in zip(
+                identities, requests, strict=True
+            ):
                 try:
                     saved = self.execution.library.read(report_id, location)
-                    validate_run_period(
-                        month, saved["configuration"].get("period_type", "monthly")
-                    )
+                    config = saved["configuration"]
+                    validate_run_period(month, config.get("period_type", "monthly"))
+                    configured = validate_variants(config.get("variants", []))
+                    selected = request["variants"]
+                    if selected is not None:
+                        if not selected:
+                            raise ValueError("Select at least one variant")
+                        variants = (
+                            (None,)
+                            if selected == [None]
+                            else validate_variants(selected)
+                        )
+                        for variant in variants:
+                            validate_run_variant(configured, variant)
+                    else:
+                        variants = configured or (None,)
                 except (ValueError, OSError) as error:
                     raise ValueError(f"{report_id} ({location}): {error}") from error
-                items.append(
+                items.extend(
                     {
                         "report_id": report_id,
                         "location": location,
@@ -109,7 +140,9 @@ class BatchRuns:
                         "status": "WAITING",
                         "launch_id": None,
                         "error": None,
+                        **({"variant": variant} if variant is not None else {}),
                     }
+                    for variant in variants
                 )
             batch = {
                 "id": batch_id,
@@ -117,6 +150,7 @@ class BatchRuns:
                 "created_at": datetime.now(UTC).isoformat(),
                 "status": "QUEUED",
                 "items": items,
+                "requests": requests,
                 "error": None,
             }
             self._write(batch)
@@ -219,6 +253,11 @@ class BatchRuns:
                 waiting["location"],
                 waiting["revision"],
                 launch_id=launch_id,
+                **(
+                    {"variant": waiting["variant"]}
+                    if waiting.get("variant") is not None
+                    else {}
+                ),
             )
         except RunSlotBusy:
             self._update_item(batch["id"], waiting, status="WAITING", launch_id=None)
@@ -266,6 +305,7 @@ class BatchRuns:
                 for item in batch["items"]
                 if (item["report_id"], item["location"])
                 == (previous["report_id"], previous["location"])
+                and item.get("variant") == previous.get("variant")
             )
             if all(item.get(key) == value for key, value in changes.items()):
                 return True

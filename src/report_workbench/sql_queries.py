@@ -17,6 +17,8 @@ def select_query(
         "partition_start": workspace.partition_start.date(),
         "partition_end": workspace.partition_end.date(),
     }
+    if workspace.variant is not None:
+        available["variant"] = workspace.variant
     unknown = statement.named_parameters - available.keys()
     if unknown:
         raise ValueError(f"Unknown SQL parameters: {', '.join(sorted(unknown))}")

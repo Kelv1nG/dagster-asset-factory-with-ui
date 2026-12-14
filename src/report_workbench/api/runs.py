@@ -60,6 +60,7 @@ def start_run(request: RunRequest, workspace: WorkspaceDependency) -> dict[str, 
         request.location,
         request.revision,
         asset_id=request.asset_id,
+        variant=request.variant,
     )
 
 
@@ -132,8 +133,9 @@ def list_outputs(
     month: str = "",
     location: Location = "local",
     run_id: str | None = None,
+    variant: str | None = None,
 ) -> list[dict[str, Any]]:
-    files = workspace.outputs(report, month, location, run_id=run_id)
+    files = workspace.outputs(report, month, location, run_id=run_id, variant=variant)
     if hasattr(os, "startfile"):
         deliveries = DeliveryStore(workspace.root)
         for file in files:

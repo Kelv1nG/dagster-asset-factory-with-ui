@@ -10,6 +10,13 @@ from report_workbench.output_layout import exact_path
 MARKER = ".wb-owner"
 
 
+def output_identity(
+    report: str, location: str, period: str, stage: str, variant: str | None = None
+) -> tuple[str, ...]:
+    identity = (report, location, period, stage)
+    return identity if variant is None else (*identity, variant)
+
+
 def sandbox_owner(sandbox: Path) -> str:
     path = exact_path(sandbox / "state/output-owner.json")
     if not path.exists():
@@ -31,7 +38,7 @@ def sandbox_owner(sandbox: Path) -> str:
 def check_directory(
     sandbox: Path,
     directory: Path,
-    identity: tuple[str, str, str, str],
+    identity: tuple[str, ...],
     known_paths: set[Path],
     *,
     create_owner: bool = True,
@@ -64,7 +71,7 @@ def check_directory(
 def claim_directory(
     sandbox: Path,
     directory: Path,
-    identity: tuple[str, str, str, str],
+    identity: tuple[str, ...],
     known_paths: set[Path],
 ) -> None:
     expected = check_directory(sandbox, directory, identity, known_paths)

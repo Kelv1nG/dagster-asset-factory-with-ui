@@ -218,9 +218,10 @@ class Workspace:
         revision: str | None = None,
         *,
         asset_id: str | None = None,
+        variant: str | None = None,
     ) -> dict:
         return self.execution.launch(
-            report_id, month, location, revision, asset_id=asset_id
+            report_id, month, location, revision, asset_id=asset_id, variant=variant
         )
 
     def start_engine(self):
@@ -368,8 +369,23 @@ class Workspace:
         location: str = "local",
         *,
         run_id: str | None = None,
+        variant: str | None = None,
     ) -> list[dict]:
-        return ArtifactStore(self.root).outputs(report_id, month, location, run_id)
+        if run_id is not None:
+            run = self.execution.run(run_id, refresh=False)
+            if run is not None:
+                if (report_id, month, location) != (
+                    run["report_id"],
+                    run["month"],
+                    run["report_location"],
+                ) or (variant is not None and variant != run.get("variant")):
+                    raise ValueError(
+                        "The requested outputs do not match the selected run"
+                    )
+                variant = run.get("variant")
+        return ArtifactStore(self.root).outputs(
+            report_id, month, location, run_id, variant=variant
+        )
 
     def close(self) -> None:
         with self.lock:

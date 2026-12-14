@@ -42,6 +42,7 @@ def output_preview(
             "output_filename",
             "report_storage",
             "delivery_folder",
+            "variant",
         },
     )
     result = preview(
@@ -52,11 +53,15 @@ def output_preview(
         request.location,
         request.output_filename,
         request.report_storage,
+        variant=request.variant,
     )
     if request.delivery_folder and request.delivery_folder.strip():
         result["delivery_path"] = str(
             resolve_delivery_path(
-                request.delivery_folder, request.month, request.output_filename
+                request.delivery_folder,
+                request.month,
+                request.output_filename,
+                variant=request.variant,
             )
         )
     return result

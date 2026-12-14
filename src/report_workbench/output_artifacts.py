@@ -15,13 +15,19 @@ from report_workbench.output_layout import (
     validate_identity,
     validate_workbook_filename,
 )
-from report_workbench.output_ownership import MARKER, check_directory, claim_directory
+from report_workbench.output_ownership import (
+    MARKER,
+    check_directory,
+    claim_directory,
+    output_identity,
+)
 from report_workbench.period_headers import (
     resolve_raw_period_path,
     resolve_report_filename,
 )
 from report_workbench.periods import ReportPeriod
 from report_workbench.report_library import atomic_text
+from report_workbench.variants import validate_variant
 
 
 class ArtifactStore:
@@ -46,6 +52,7 @@ class ArtifactStore:
 
     def _path(self, entry: dict) -> Path:
         policy = OutputPolicy.from_dict(entry["policy"])
+        variant = entry.get("variant")
         if revision := entry.get("attachment_revision"):
             if entry["stage"] != "sources" or not entry["asset_id"].startswith(
                 "source:"
@@ -58,9 +65,14 @@ class ArtifactStore:
                 entry["asset_id"].removeprefix("source:"),
                 revision,
                 entry["name"],
+                variant=variant,
             )
             directory = policy.directory(
-                entry["report_id"], entry["period"], "sources", entry["location"]
+                entry["report_id"],
+                entry["period"],
+                "sources",
+                entry["location"],
+                variant=variant,
             )
         else:
             path = policy.file_path(
@@ -69,6 +81,7 @@ class ArtifactStore:
                 entry["stage"],
                 entry["name"],
                 entry["location"],
+                variant=variant,
             )
             directory = path.parent
         if path != Path(entry["path"]):
@@ -79,11 +92,12 @@ class ArtifactStore:
             check_directory(
                 self.sandbox,
                 directory,
-                (
+                output_identity(
                     entry["report_id"],
                     entry["location"],
                     entry["period"],
                     entry["stage"],
+                    variant,
                 ),
                 set(),
             )
@@ -100,6 +114,8 @@ class ArtifactStore:
         revision,
         path,
         metadata,
+        *,
+        variant: str | None = None,
     ) -> None:
         if not isinstance(launch_id, str) or not re.fullmatch(
             r"[A-Za-z0-9_-]{1,128}", launch_id
@@ -118,6 +134,7 @@ class ArtifactStore:
             "path": str(path),
             "published_at": time.time_ns(),
             "attachment_revision": revision,
+            **({"variant": variant} if variant is not None else {}),
             **{
                 key: metadata[key]
                 for key in ("source_origin", "email_archive_path", "email_received_at")
@@ -129,12 +146,22 @@ class ArtifactStore:
         exact_path(self.folder)
         atomic_text(self.folder / f"{revision}.json", json.dumps(record))
 
-    def attachment(self, report, period, location, source, filename=None) -> Path:
+    def attachment(
+        self,
+        report,
+        period,
+        location,
+        source,
+        filename=None,
+        *,
+        variant: str | None = None,
+    ) -> Path:
         validate_identity(report, period, location)
         entries = [
             entry
             for entry in self.entries()
             if entry.get("attachment_revision")
+            and entry.get("variant") == variant
             and (
                 entry["report_id"],
                 entry["period"],
@@ -161,6 +188,7 @@ class ArtifactStore:
         *,
         published_at: int | None = None,
         report_fingerprint: str | None = None,
+        variant: str | None = None,
     ) -> list[dict]:
         validate_identity(report, period, location)
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", launch_id):
@@ -168,7 +196,9 @@ class ArtifactStore:
         records: list[dict] = []
         when = published_at if published_at is not None else time.time_ns()
         for stage, path in files:
-            expected = policy.file_path(report, period, stage, path.name, location)
+            expected = policy.file_path(
+                report, period, stage, path.name, location, variant=variant
+            )
             if path != expected:
                 raise ValueError(
                     "Only files published under the run's output policy can be registered"
@@ -188,6 +218,7 @@ class ArtifactStore:
                     "name": path.name,
                     "path": str(path),
                     "published_at": when,
+                    **({"variant": variant} if variant is not None else {}),
                     **(
                         {"fingerprint": report_fingerprint}
                         if stage == "reports" and report_fingerprint
@@ -201,7 +232,10 @@ class ArtifactStore:
             known.update(Path(entry["path"]) for entry in self.entries())
         for stage, path in files:
             claim_directory(
-                self.sandbox, path.parent, (report, location, period, stage), known
+                self.sandbox,
+                path.parent,
+                output_identity(report, location, period, stage, variant),
+                known,
             )
         for record in records:
             atomic_text(self.folder / (record["id"] + ".json"), json.dumps(record))
@@ -258,8 +292,12 @@ class ArtifactStore:
         period: str,
         location: str = "local",
         run_id: str | None = None,
+        *,
+        variant: str | None = None,
     ) -> list[dict]:
         validate_identity(report, period, location)
+        if variant is not None:
+            validate_variant(variant)
         if run_id is not None and not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", run_id):
             raise ValueError("Invalid report run")
         entries = [
@@ -267,7 +305,12 @@ class ArtifactStore:
             for entry in self.entries()
             if (entry["report_id"], entry["period"], entry["location"])
             == (report, period, location)
-            and (run_id is None or entry["run_id"] == run_id)
+            and (
+                entry.get("variant") == variant
+                if run_id is None
+                else entry["run_id"] == run_id
+                and (variant is None or entry.get("variant") == variant)
+            )
         ]
         latest = {}
         for entry in sorted(
@@ -310,6 +353,7 @@ class ArtifactStore:
                             "source_origin",
                             "email_archive_path",
                             "email_received_at",
+                            "variant",
                         )
                         if key in entry
                     },
@@ -318,7 +362,7 @@ class ArtifactStore:
                     "available": available,
                 }
             )
-        if run_id is None:
+        if run_id is None and variant is None:
             files.extend(
                 file
                 for file in self.legacy(report, period, location)
@@ -335,6 +379,8 @@ class ArtifactStore:
         location: str,
         name: str,
         filename: str | None = None,
+        *,
+        variant: str | None = None,
     ) -> Path | None:
         validate_identity(report, period, location)
         filename = validate_workbook_filename(filename or name + ".xlsx")
@@ -342,6 +388,7 @@ class ArtifactStore:
             entry
             for entry in self.entries()
             if not entry.get("attachment_revision")
+            and entry.get("variant") == variant
             and (
                 entry["report_id"],
                 entry["period"],
@@ -374,7 +421,7 @@ class ArtifactStore:
                     f"Fetched source {name!r} is unavailable. Fetch this source again."
                 )
             return path
-        if entries:
+        if entries or variant is not None:
             return None  # A direct-path snapshot is not a named source fetch.
         if filename.casefold() != (name + ".xlsx").casefold():
             return None  # A custom name requires a registered named-source fetch.
@@ -408,6 +455,7 @@ class ArtifactStore:
                 if item["run_id"] == entry["id"]
             }
         config = entry.get("configuration", {})
+        variant = entry.get("variant")
         missing = []
         for asset, status in entry.get("nodes", {}).items():
             if status != "SUCCESS":
@@ -429,7 +477,9 @@ class ArtifactStore:
                             **{
                                 **source_config,
                                 "path": resolve_raw_period_path(
-                                    source_config.get("path", ""), period
+                                    source_config.get("path", ""),
+                                    period,
+                                    variant=variant,
                                 ),
                             }
                         ).filename_for(source_name)
@@ -450,7 +500,7 @@ class ArtifactStore:
                     try:
                         period = ReportPeriod.parse(entry["month"])
                         filename = resolve_report_filename(
-                            step["output_filename"], period
+                            step["output_filename"], period, variant=variant
                         )
                     except (KeyError, ValueError):
                         continue
@@ -480,6 +530,7 @@ class ArtifactStore:
                     stage,
                     filename,
                     entry["report_location"],
+                    variant=variant,
                 )
                 if path.is_file():
                     self.publish(
@@ -491,6 +542,7 @@ class ArtifactStore:
                         entry["id"],
                         [(stage, path)],
                         published_at=when,
+                        variant=variant,
                     )
             except (OSError, ValueError):
                 continue
