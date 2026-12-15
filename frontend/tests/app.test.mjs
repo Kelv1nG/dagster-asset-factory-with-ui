@@ -630,6 +630,109 @@ test('a new report starts with column headers and can switch to an Excel Table a
   } finally { app.close(); }
 });
 
+async function dragPatternRow(app, source, target, after = false) {
+  const rows = [...app.document.querySelectorAll('[data-pattern-row]')];
+  const dataTransfer = { setData() {} };
+  const dispatch = (index, type) => {
+    const event = new app.window.MouseEvent(type, { bubbles: true, cancelable: true, clientY: after ? 1 : -1 });
+    Object.defineProperty(event, 'dataTransfer', { value: dataTransfer });
+    return rows[index].dispatchEvent(event);
+  };
+  assert.equal(rows[source].draggable, true);
+  dispatch(source, 'dragstart');
+  assert.equal(dispatch(target, 'dragover'), false);
+  dispatch(target, 'drop');
+  dispatch(source, 'dragend');
+  await tick();
+}
+
+test('exact column layout edits, drags, saves and reloads an ordered pattern', async () => {
+  const app = await openApp();
+  const rows = () => [...app.document.querySelectorAll('[data-pattern-row]')];
+  const editRow = async (index, field, value, event) => {
+    const control = rows()[index].querySelector(`[data-pattern-${field}]`);
+    control.value = value;
+    control.dispatchEvent(new app.window.Event(event, { bubbles: true }));
+    await tick();
+  };
+  try {
+    assert.equal(rows().length, 0);
+    await editSetting(app, 'extraction_mode', 'column_pattern');
+    assert.equal(app.document.querySelector('[data-field="columns"]'), null);
+    assert.equal(rows().length, 2);
+    await editRow(0, 'name', 'definedcol1', 'input');
+    await editRow(1, 'name', 'definedcol2', 'input');
+    await app.click('[data-pattern-add]');
+    await app.click('#save');
+    assert.match(app.byId('notice').textContent, /enter a name/i);
+    assert.equal(app.calls.filter(({ options }) => options.method === 'PUT').length, 0);
+    await editRow(2, 'type', 'capture', 'change');
+    await editRow(2, 'name', 'someId', 'input');
+    await dragPatternRow(app, 2, 0);
+    for (const index of [3, 4]) {
+      await app.click('[data-pattern-add]');
+      await editRow(index, 'type', 'skip_blank', 'change');
+      assert.equal(rows()[index].querySelector('[data-pattern-name]'), null);
+      await dragPatternRow(app, index, index - 2);
+    }
+    await dragPatternRow(app, 0, 4, true);
+    assert.equal(rows()[4].querySelector('[data-pattern-name]').value, 'someId');
+    await dragPatternRow(app, 4, 0);
+    const pattern = [
+      { type: 'capture', name: 'someId' }, { type: 'skip_blank' }, { type: 'skip_blank' },
+      { type: 'header', name: 'definedcol1' }, { type: 'header', name: 'definedcol2' },
+    ];
+    await editSetting(app, 'stop_body', 'stop_before');
+    await editSetting(app, 'stop_before', 'END', 'input');
+    const marker = () => app.document.querySelector('[data-field="marker_header"]');
+    assert.deepEqual([...marker().options].map((option) => option.value), ['', 'someId', 'definedcol1', 'definedcol2']);
+    await editSetting(app, 'marker_header', 'someId');
+    await app.click('#save');
+    assert.deepEqual(app.report.configuration.steps.raw.column_pattern, pattern);
+    assert.equal(app.report.configuration.steps.raw.columns, undefined);
+
+    await app.click('[data-report="monthly_sales"]');
+    assert.equal(app.document.querySelector('[data-field="extraction_mode"]').value, 'column_pattern');
+    assert.deepEqual(rows().map((row) => row.querySelector('[data-pattern-name]')?.value), ['someId', undefined, undefined, 'definedcol1', 'definedcol2']);
+    assert.equal(marker().value, 'someId');
+    await editSetting(app, 'extraction_mode', 'table_name');
+    assert.equal(rows().length, 0);
+    assert.equal(app.document.querySelector('[data-group="body"]'), null);
+    await editSetting(app, 'extraction_mode', 'column_pattern');
+    assert.equal(rows().length, 5);
+    assert.equal(marker().value, 'someId');
+    await editSetting(app, 'extraction_mode', 'columns');
+    assert.equal(rows().length, 0);
+    assert.ok(app.document.querySelector('[data-field="columns"]'));
+    assert.equal(marker().value, '');
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('extraction mode changes and keyboard pattern moves preserve authored marker references', async () => {
+  const app = await openApp();
+  try {
+    const saved = app.report.configuration.steps.raw;
+    Object.assign(saved, { columns: ['Straße', 'amount'], stop_before: 'END', marker_header: 'STRASSE' });
+    await app.click('[data-report="monthly_sales"]');
+    await editSetting(app, 'extraction_mode', 'table_name');
+    await editSetting(app, 'extraction_mode', 'columns');
+    const marker = () => app.document.querySelector('[data-field="marker_header"]');
+    assert.equal(marker().value, 'STRASSE');
+    await editSetting(app, 'extraction_mode', 'column_pattern');
+    const second = app.document.querySelector('[data-pattern-row="1"]');
+    second.focus();
+    second.dispatchEvent(new app.window.KeyboardEvent('keydown', { altKey: true, key: 'ArrowUp', bubbles: true }));
+    await tick();
+    assert.equal(app.document.activeElement.getAttribute('data-pattern-row'), '0');
+    assert.equal(marker().value, 'STRASSE');
+    await app.click('#save');
+    assert.equal(app.report.configuration.steps.raw.marker_header, 'STRASSE');
+    assert.deepEqual(app.report.configuration.steps.raw.column_pattern.map((entry) => entry.name), ['amount', 'Straße']);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
 test('switching from invalid column JSON to a native table clears the inactive draft', async () => {
   const app = await openApp();
   try {

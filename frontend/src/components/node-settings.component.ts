@@ -8,6 +8,8 @@ import { AddOnFieldsComponent } from './addon-fields.component';
 import { AddOnPanelComponent } from './addon-panel.component';
 import {
   FIELD_LABELS,
+  columnPatternError,
+  excelOutputColumns,
   excelSelectionMode,
   fieldsFor,
   sourceFilename,
@@ -18,6 +20,8 @@ import { SettingFieldComponent } from './setting-field.component';
 import { ReportBindingsComponent } from './report-bindings.component';
 import { FormsModule } from '@angular/forms';
 import { BodyDisclosureDirective, RevealInvalidDraftDirective } from '../editor-directives';
+
+type PatternEntry = { type: 'header' | 'capture' | 'skip_blank'; name?: string };
 
 @Component({
   selector: 'wb-node-settings',
@@ -191,10 +195,83 @@ export class NodeSettingsComponent {
 
   updateField = (key: string, text: string | boolean) => this.onfield(this.node, key, text);
 
-  columnsFor(field: { value: unknown }) {
-    return Array.isArray(field.value)
-      ? field.value.filter((column) => typeof column === 'string' && column.trim())
-      : [];
+  columnsFor(field: { key: string; value: unknown }) {
+    return excelOutputColumns(field.key, field.value);
+  }
+
+  readonly columnPatternError = columnPatternError;
+
+  patternDrag: { entries: PatternEntry[]; source: number; before: number | null } | null = null;
+
+  addPatternEntry(entries: PatternEntry[]) {
+    this.onfield(this.node, 'column_pattern', [...entries, { type: 'header', name: '' }]);
+  }
+
+  setPatternEntry(entries: PatternEntry[], index: number, type: PatternEntry['type'], name = '') {
+    const next = entries.slice();
+    next[index] = type === 'skip_blank' ? { type } : { type, name };
+    this.onfield(this.node, 'column_pattern', next);
+  }
+
+  private movePatternEntry(entries: PatternEntry[], source: number, destination: number) {
+    if (source === destination) return;
+    const next = entries.slice();
+    const [entry] = next.splice(source, 1);
+    next.splice(destination, 0, entry);
+    this.onfield(this.node, 'column_pattern', next);
+  }
+
+  startPatternDrag(event: DragEvent, entries: PatternEntry[], source: number) {
+    if (this.busy || event.target !== event.currentTarget) {
+      event.preventDefault();
+      return;
+    }
+    this.patternDrag = { entries, source, before: null };
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('application/x-workbench-column', String(source));
+    }
+  }
+
+  private patternDropPosition(event: DragEvent, index: number) {
+    const row = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    return event.clientY >= row.top + row.height / 2 ? index + 1 : index;
+  }
+
+  previewPatternDrop(event: DragEvent, entries: PatternEntry[], index: number) {
+    const drag = this.patternDrag;
+    if (this.busy || drag?.entries !== entries) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+    const before = this.patternDropPosition(event, index);
+    drag.before = before === drag.source || before === drag.source + 1 ? null : before;
+  }
+
+  dropPatternEntry(event: DragEvent, entries: PatternEntry[], index: number) {
+    const drag = this.patternDrag;
+    if (this.busy || drag?.entries !== entries) return;
+    event.preventDefault();
+    this.patternDrag = null;
+    const before = this.patternDropPosition(event, index);
+    this.movePatternEntry(entries, drag.source, before > drag.source ? before - 1 : before);
+  }
+
+  reorderPatternWithKeyboard(event: KeyboardEvent, entries: PatternEntry[], index: number) {
+    if (this.busy || !event.altKey || event.target !== event.currentTarget) return;
+    const row = event.currentTarget as HTMLElement;
+    if (event.key === 'ArrowUp' && index > 0) {
+      event.preventDefault();
+      this.movePatternEntry(entries, index, index - 1);
+      (row.previousElementSibling as HTMLElement).focus();
+    } else if (event.key === 'ArrowDown' && index < entries.length - 1) {
+      event.preventDefault();
+      this.movePatternEntry(entries, index, index + 1);
+      (row.nextElementSibling as HTMLElement).focus();
+    }
+  }
+
+  removePatternEntry(entries: PatternEntry[], index: number) {
+    this.onfield(this.node, 'column_pattern', entries.filter((_, position) => position !== index));
   }
 
   worksheetField() {

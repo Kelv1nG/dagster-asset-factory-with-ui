@@ -97,6 +97,85 @@ header small {
   line-height: 1.5;
 }
 
+.column-pattern {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.column-pattern li {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) auto;
+  grid-template-areas: 'type name remove';
+  align-items: center;
+  gap: 4px 6px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.column-pattern li[draggable='true'] {
+  cursor: grab;
+}
+
+.column-pattern li:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.column-pattern li.pattern-dragging {
+  opacity: 0.5;
+}
+
+.column-pattern li.pattern-drop-before {
+  box-shadow: 0 -3px var(--accent);
+}
+
+.column-pattern li.pattern-drop-after {
+  box-shadow: 0 3px var(--accent);
+}
+
+.column-pattern input,
+.column-pattern select {
+  min-width: 0;
+  padding: 5px 7px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.column-pattern input:focus,
+.column-pattern select:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.column-pattern input {
+  grid-area: name;
+  width: 100%;
+}
+
+.column-pattern select {
+  grid-area: type;
+  field-sizing: content;
+}
+
+.column-pattern [data-pattern-remove] {
+  grid-area: remove;
+  min-width: 24px;
+  padding: 1px 4px;
+}
+
+.pattern-error {
+  margin: 6px 0 0;
+  color: var(--danger);
+  font-size: 12px;
+}
+
 .excel-settings .inspector-content {
   display: flex;
   flex-direction: column;

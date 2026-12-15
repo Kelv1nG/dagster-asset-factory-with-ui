@@ -2,7 +2,7 @@ import { addonDefaults, addonFor, parseAddonField, validateAddonSettings } from 
 import { api, outputsUrl, reportUrl } from './api.js';
 import { connect, disconnect, nodesFor, edgesFor, removeNode, renameNode, OUTLOOK_CHOICE, ATTACHMENT_CHOICE, isWorkbookSource } from './graph.mjs';
 import { periodFor, PERIOD_TYPES } from './periods.mjs';
-import { FIELD_LABELS, bindingEntries, bindingNameError, bindingsFromYaml, bindingTypes, excelSelectionMode, parseSetting, stopBodyMode } from './settings.js';
+import { FIELD_LABELS, bindingEntries, bindingNameError, bindingsFromYaml, bindingTypes, columnPatternError, excelOutputColumns, excelSelectionMode, normalizeExcelHeader, parseSetting, stopBodyMode } from './settings.js';
 
 export function createWorkbench() {
   const model = {
@@ -208,6 +208,10 @@ export function createWorkbench() {
         }
       }
       if (settings.type !== 'excel_table' || settings.table_name != null) continue;
+      if (settings.column_pattern != null) {
+        const error = columnPatternError(settings.column_pattern);
+        if (error) throw new Error(`${name}: ${error}`);
+      }
       const mode = stopBodyMode(settings);
       if (mode === 'default') continue;
       if (!settings[mode].trim()) {
@@ -237,6 +241,73 @@ export function createWorkbench() {
     }
     model.conflict = false;
     model.dirty = false;
+  }
+
+  function clearRemovedMarker(settings, previousNames, nextNames) {
+    if (!settings.marker_header) return;
+    const marker = normalizeExcelHeader(settings.marker_header);
+    // Preserve authored references that the reader may normalize differently.
+    if (previousNames.map(normalizeExcelHeader).includes(marker)
+      && !nextNames.map(normalizeExcelHeader).includes(marker)) {
+      delete settings.marker_header;
+    }
+  }
+
+  function switchExcelSelection(node, mode) {
+    if (!['table_name', 'columns', 'column_pattern'].includes(mode)) {
+      throw new Error('Choose a workbook extraction method.');
+    }
+    const settings = node.settings;
+    const previous = excelSelectionMode(settings);
+    if (mode === previous) return;
+    const inactive = extractionDrafts.get(settings) || {};
+    const columnsDraftKey = `${node.id}:columns`;
+    const blankRowsDraftKey = `${node.id}:blank_rows`;
+    if (settings[previous] !== undefined) inactive[previous] = settings[previous];
+    if (previous === 'columns') {
+      inactive.columnsDraft = model.invalidValues[columnsDraftKey];
+      delete model.invalidValues[columnsDraftKey];
+    }
+    for (const selector of ['table_name', 'columns', 'column_pattern']) delete settings[selector];
+
+    const markerKeys = ['stop_at', 'stop_before', 'marker_header'];
+    if (mode === 'table_name') {
+      inactive.headerMode = previous;
+      settings.table_name = inactive.table_name ?? '';
+      for (const key of markerKeys) {
+        inactive[key] = settings[key];
+        delete settings[key];
+      }
+      if (settings.blank_rows != null) inactive.blank_rows = settings.blank_rows;
+      if (inactive.stop_at == null && inactive.stop_before == null) {
+        inactive.blankRowsDraft = model.invalidValues[blankRowsDraftKey];
+      }
+      delete settings.blank_rows;
+      delete model.invalidValues[blankRowsDraftKey];
+    } else {
+      if (mode === 'columns') {
+        settings.columns = inactive.columns ?? [];
+        if (inactive.columnsDraft !== undefined) model.invalidValues[columnsDraftKey] = inactive.columnsDraft;
+      } else {
+        settings.column_pattern = inactive.column_pattern ?? excelOutputColumns('columns', inactive.columns)
+          .map((name) => ({ type: 'header', name }));
+      }
+      if (previous === 'table_name') {
+        for (const key of markerKeys) {
+          if (inactive[key] != null) settings[key] = inactive[key];
+        }
+        if (stopBodyMode(settings) === 'default') {
+          if (inactive.blank_rows != null) settings.blank_rows = inactive.blank_rows;
+          if (inactive.blankRowsDraft !== undefined) model.invalidValues[blankRowsDraftKey] = inactive.blankRowsDraft;
+        }
+      }
+      if (Array.isArray(settings[mode])) {
+        const oldMode = previous === 'table_name' ? inactive.headerMode : previous;
+        clearRemovedMarker(settings, excelOutputColumns(oldMode, inactive[oldMode]), excelOutputColumns(mode, settings[mode]));
+      }
+    }
+    extractionDrafts.set(settings, inactive);
+    delete model.invalidValues[`${node.id}:table_name`];
   }
 
   function updateField(node, key, text) {
@@ -275,50 +346,7 @@ export function createWorkbench() {
         if (owner) throw new Error(`${value} is already used by ${owner}.`);
       }
       if (key === 'extraction_mode') {
-        if (!['table_name', 'columns'].includes(value)) {
-          throw new Error('Choose Excel Table or Column headers.');
-        }
-        const settings = node.settings;
-        const previousMode = excelSelectionMode(settings);
-        if (value !== previousMode) {
-          const inactive = extractionDrafts.get(settings) || {};
-          if (value === 'columns') {
-            inactive.table_name = settings.table_name;
-            delete settings.table_name;
-            settings.columns = inactive.columns ?? [];
-            for (const markerKey of ['stop_at', 'stop_before', 'marker_header']) {
-              if (inactive[markerKey] != null) settings[markerKey] = inactive[markerKey];
-            }
-            if (settings.stop_at == null && settings.stop_before == null) {
-              if (inactive.blank_rows != null) settings.blank_rows = inactive.blank_rows;
-              if (inactive.blankRowsDraft !== undefined) {
-                model.invalidValues[`${node.id}:blank_rows`] = inactive.blankRowsDraft;
-              }
-            }
-            if (inactive.columnsDraft !== undefined) {
-              model.invalidValues[`${node.id}:columns`] = inactive.columnsDraft;
-            }
-          } else {
-            const activeBodyMode = stopBodyMode(settings);
-            inactive.columns = settings.columns;
-            inactive.columnsDraft = model.invalidValues[`${node.id}:columns`];
-            for (const markerKey of ['stop_at', 'stop_before', 'marker_header']) {
-              inactive[markerKey] = settings[markerKey];
-              delete settings[markerKey];
-            }
-            if (settings.blank_rows != null) inactive.blank_rows = settings.blank_rows;
-            if (activeBodyMode === 'default') {
-              inactive.blankRowsDraft = model.invalidValues[`${node.id}:blank_rows`];
-            }
-            delete settings.blank_rows;
-            delete model.invalidValues[`${node.id}:blank_rows`];
-            delete settings.columns;
-            settings.table_name = inactive.table_name ?? '';
-          }
-          extractionDrafts.set(settings, inactive);
-        }
-        if (value === 'table_name') delete model.invalidValues[`${node.id}:columns`];
-        delete model.invalidValues[`${node.id}:table_name`];
+        switchExcelSelection(node, value);
       } else if (key === 'stop_body') {
         const settings = node.settings;
         const previousMode = stopBodyMode(settings);
@@ -346,6 +374,9 @@ export function createWorkbench() {
         if (key === 'columns' && node.settings.columns?.includes(node.settings.marker_header)
           && !value.includes(node.settings.marker_header)) {
           delete node.settings.marker_header;
+        }
+        if (key === 'column_pattern') {
+          clearRemovedMarker(node.settings, excelOutputColumns(key, node.settings[key]), excelOutputColumns(key, value));
         }
         node.settings[key] = value;
       }

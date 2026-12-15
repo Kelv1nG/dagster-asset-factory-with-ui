@@ -4,6 +4,7 @@ export const FIELD_LABELS = {
   source: 'Workbook source',
   sheet: 'Worksheet',
   columns: 'Column headers',
+  column_pattern: 'Exact column layout',
   table_name: 'Excel table name',
   extraction_mode: 'How to extract',
   stop_body: 'Stop body',
@@ -29,7 +30,36 @@ export function stopBodyMode(settings) {
 }
 
 export function excelSelectionMode(settings) {
-  return settings.table_name != null ? 'table_name' : 'columns';
+  if (settings.table_name != null) return 'table_name';
+  return settings.column_pattern != null ? 'column_pattern' : 'columns';
+}
+
+export function excelOutputColumns(key, value) {
+  if (!Array.isArray(value)) return [];
+  const names = key === 'column_pattern'
+    ? value.filter((entry) => entry?.type === 'header' || entry?.type === 'capture').map((entry) => entry.name)
+    : value;
+  return names.filter((name) => typeof name === 'string' && name.trim());
+}
+
+export function normalizeExcelHeader(name) {
+  return name.normalize('NFKC').replace(/[\s_-]+/g, ' ').trim().toLowerCase();
+}
+
+export function columnPatternError(entries) {
+  if (!Array.isArray(entries) || !entries.length) return 'Add at least one column.';
+  const names = new Set();
+  for (const [index, entry] of entries.entries()) {
+    if (entry?.type === 'skip_blank') continue;
+    if (entry?.type !== 'header' && entry?.type !== 'capture') {
+      return `Choose a type for column ${index + 1}.`;
+    }
+    const name = typeof entry.name === 'string' ? normalizeExcelHeader(entry.name) : '';
+    if (!name) return `Enter a name for column ${index + 1}.`;
+    if (names.has(name)) return `Use a unique name for column ${index + 1}.`;
+    names.add(name);
+  }
+  return entries.some((entry) => entry.type === 'header') ? '' : 'Add at least one Match header column.';
 }
 
 export function parseSetting(key, text) {
@@ -76,7 +106,7 @@ export function fieldsFor(node) {
     key,
     label: FIELD_LABELS[key],
     kind: JSON_FIELDS.has(key) ? 'json' : key === 'source' ? 'source' : 'text',
-    value: settings[key] ?? (key === 'columns' ? [] : JSON_FIELDS.has(key) ? {} : key === 'project_dir' ? 'dbt' : ''),
+    value: settings[key] ?? (key === 'columns' || key === 'column_pattern' ? [] : JSON_FIELDS.has(key) ? {} : key === 'project_dir' ? 'dbt' : ''),
   }));
 }
 

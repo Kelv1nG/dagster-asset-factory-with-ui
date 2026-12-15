@@ -30,7 +30,7 @@ Named sources are fetched before table extraction. The original `sources.<name>.
 resolves relative to the folder containing `defs.yaml`; absolute paths are also
 supported. Each table step refers to the saved workbook through `source`.
 `column_types` is optional. Omit it, or supply `{}`, to
-infer every selected column. Supply exactly one of `columns` or `table_name`:
+infer every selected column. Supply exactly one of `columns`, `column_pattern`, or `table_name`.
 
 ```yaml
 type: my_project.components.report.ReportComponent
@@ -103,15 +103,41 @@ blank rows are excluded. This separates the sample's vertically scattered
 blocks. Missing or ambiguous matches fail before destination replacement. An
 empty `columns` list is invalid.
 
-To use a native Excel Table instead, omit `columns` and set
-`table_name: SalesTransactions`. Its authored table bounds and full source column
-order are retained. Supplying neither selector or both is an error.
+For a native Excel Table, set `table_name: SalesTransactions`. Workbench keeps
+the authored table bounds and full source column order.
+
+### Exact column layout
+
+In the **Import workbook data** node, choose **Exact column layout** under
+**Extraction method**. Each entry represents one consecutive worksheet column,
+from left to right. Drag cards to change the order, or focus a card and use
+Alt+Up or Alt+Down. The whole layout can move anywhere on the selected worksheet.
+
+- **Match header** finds a named Excel header and keeps the column.
+- **Capture blank** requires an empty header cell and keeps the column under the output name you enter.
+- **Skip blank** requires an empty header cell and omits the column. Values underneath that header are ignored.
+
+The pattern needs at least one named header. In `defs.yaml`, the example below
+produces `someId`, `definedcol1`, and `definedcol2` in that order.
+
+```yaml
+      column_pattern:
+        - {type: capture, name: someId}
+        - {type: skip_blank}
+        - {type: skip_blank}
+        - {type: header, name: definedcol1}
+        - {type: header, name: definedcol2}
+```
+
+`blank_rows` counts consecutive rows that are blank across the kept columns.
+`column_types` and `marker_header` can refer to a captured name such as `someId`.
+The names in the layout can use the reporting-period placeholders described below.
 
 ### Stop markers in selected columns
 
 Set `stop_before` to exclude the marker row, or `stop_at` to include it.
-Set exactly one of these fields and supply `marker_header` with one of the
-configured `columns` entries.
+Set exactly one of these fields and supply `marker_header` with a selected column
+from `columns` or `column_pattern`.
 
 ```yaml
       columns: [transaction_id, region]
@@ -185,7 +211,7 @@ existing DuckDB type names:
         unit_price: DECIMAL(18,2)
 ```
 
-`columns` selects and orders fields; `column_types` constrains their types. Type
+`columns` and `column_pattern` select and order fields. `column_types` constrains their types. Type
 overrides never select, drop, or reorder extracted fields. Unknown override columns
 and unsupported type declarations fail. Full-column overrides remain supported.
 See [report configuration](REPORTS.md) for migrating the surrounding YAML shape.

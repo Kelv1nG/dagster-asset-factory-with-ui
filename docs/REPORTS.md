@@ -156,6 +156,11 @@ automatically. The original is copied atomically before extraction, and the thre
 demo tables share one `sales_pack.xlsx` snapshot. Unknown source references and
 invalid identifiers fail at load time.
 
+In **Import workbook data**, use **Column headers** for named columns that can
+move independently, **Exact column layout** for consecutive columns with named
+headers or blank header cells, or **Excel Table** for a table named in the workbook.
+See [Excel ingestion](INGESTION.md#exact-column-layout) for the layout rules.
+
 `storage_path` is an optional complete report folder. Relative values resolve from
 the project root; absolute paths also work. Null/omitted uses local
 `resources/<report_id>`, or `<REPORT_STORAGE_ROOT>/<report_id>` if that environment

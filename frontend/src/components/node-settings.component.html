@@ -74,22 +74,23 @@
       }
       @for (
         field of fields;
-        track node.type === 'excel_table' && (field.key === 'columns' || field.key === 'table_name')
+        track node.type === 'excel_table' && (field.key === 'columns' || field.key === 'column_pattern' || field.key === 'table_name')
           ? 'excel_selector'
           : field.key
       ) {
-        @if (node.type === 'excel_table' && (field.key === 'columns' || field.key === 'table_name')) {
+        @if (node.type === 'excel_table' && (field.key === 'columns' || field.key === 'column_pattern' || field.key === 'table_name')) {
           @let selectionMode = excelSelectionMode(node.settings);
           @let stopMode = stopBodyMode(node.settings);
+          @let availableColumns = columnsFor(field);
           @let selectedHeaders =
-            selectionMode === 'columns' && Array.isArray(field.value) ? field.value.length : null;
+            selectionMode !== 'table_name' && Array.isArray(field.value) ? availableColumns.length : null;
           @for (key1 of [node.settings]; track key1) {
             <details class="settings-group" data-group="extraction" open>
               <summary
                 ><span class="summary-line"
                   ><span>How to extract</span
                   ><small
-                    >{{ selectionMode === 'columns' ? 'Column headers' : 'Excel Table' }}
+                    >{{ selectionMode === 'table_name' ? 'Excel Table' : FIELD_LABELS[selectionMode] }}
                     @if (selectedHeaders !== null) {
                       · {{ selectedHeaders }} selected
                     }
@@ -108,24 +109,68 @@
                   >
                     <option value="table_name">Excel Table</option>
                     <option value="columns">Column headers</option>
+                    <option value="column_pattern">Exact column layout</option>
                   </select>
                 </label>
-                <wb-setting-field
-                  [field]="field"
-                  [nodeId]="node.id"
-                  [sources]="config.sources"
-                  [invalidValues]="invalidValues"
-                  [disabled]="busy"
-                  [onchange]="updateField"
-                ></wb-setting-field>
+                @if (selectionMode === 'column_pattern') {
+                  @let entries = Array.isArray(field.value) ? field.value : [];
+                  @let drag = patternDrag?.entries === entries ? patternDrag : null;
+                  <p class="group-note">Match consecutive columns from left to right. Drag cards to reorder.</p>
+                  <ol class="column-pattern" aria-label="Column layout">
+                    @for (entry of entries; track $index; let index = $index) {
+                      <li [attr.data-pattern-row]="index" [attr.draggable]="!busy" [attr.tabindex]="busy ? -1 : 0"
+                        [class.pattern-dragging]="drag?.source === index"
+                        [class.pattern-drop-before]="drag?.before === index"
+                        [class.pattern-drop-after]="$last && drag?.before === entries.length"
+                        aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+                        title="Drag to reorder, or use Alt + Up or Down"
+                        (dragstart)="startPatternDrag($event, entries, index)"
+                        (dragover)="previewPatternDrop($event, entries, index)"
+                        (drop)="dropPatternEntry($event, entries, index)"
+                        (dragend)="patternDrag = null"
+                        (keydown)="reorderPatternWithKeyboard($event, entries, index)">
+                        <select data-pattern-type [attr.aria-label]="'Column ' + (index + 1) + ' type'"
+                          [disabled]="busy" [value]="entry?.type || ''"
+                          (change)="setPatternEntry(entries, index, $any($event).currentTarget.value, entry?.name)">
+                          <option value="header">Match header</option>
+                          <option value="capture">Capture blank</option>
+                          <option value="skip_blank">Skip blank</option>
+                        </select>
+                        @if (entry?.type === 'header' || entry?.type === 'capture') {
+                          <input type="text" data-pattern-name [disabled]="busy" [value]="entry.name || ''"
+                            [placeholder]="entry.type === 'capture' ? 'Output name' : 'Header name'"
+                            [attr.aria-label]="'Column ' + (index + 1) + (entry.type === 'capture' ? ' output name' : ' header name')"
+                            (input)="setPatternEntry(entries, index, entry.type, $any($event).currentTarget.value)" />
+                        }
+                        <button type="button" class="button small secondary" data-pattern-remove
+                          [attr.aria-label]="'Remove column ' + (index + 1)"
+                          [disabled]="busy" (click)="removePatternEntry(entries, index)">×</button>
+                      </li>
+                    }
+                  </ol>
+                  <button type="button" class="button small secondary" data-pattern-add [disabled]="busy"
+                    (click)="addPatternEntry(entries)">+ Add column</button>
+                  @if (columnPatternError(entries); as error) {
+                    <p class="pattern-error" role="status">{{ error }}</p>
+                  }
+                } @else {
+                  <wb-setting-field
+                    [field]="field"
+                    [nodeId]="node.id"
+                    [sources]="config.sources"
+                    [invalidValues]="invalidValues"
+                    [disabled]="busy"
+                    [onchange]="updateField"
+                  ></wb-setting-field>
+                }
                 @if (selectionMode === 'table_name') {
                   <p class="group-note"
-                    >Excel Tables use their authored bounds. Choose Column headers to configure body rules.</p
+                    >Excel Tables use their authored bounds.</p
                   >
                 }
               </div>
             </details>
-            @if (selectionMode === 'columns') {
+            @if (selectionMode !== 'table_name') {
               <details class="settings-group" data-group="body" [bodyDisclosure]="node.settings">
                 <summary
                   ><span class="summary-line"
@@ -174,7 +219,6 @@
                     </label>
                   } @else {
                     @let markerHeader = node.settings.marker_header || '';
-                    @let availableColumns = columnsFor(field);
                     <wb-setting-field
                       [field]="{
                         key: stopMode,
@@ -188,7 +232,7 @@
                       [disabled]="busy"
                       [onchange]="updateField"
                     ></wb-setting-field>
-                    @if (Array.isArray(field.value)) {
+                    @if (selectionMode === 'column_pattern' || Array.isArray(field.value)) {
                       <label class="field">
                         <span>{{ FIELD_LABELS.marker_header }}</span>
                         <select
