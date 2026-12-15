@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
 
+import excel_data_reader
 from excel_data_reader import BodyPolicy
 
 from report_workbench.packaging_smoke import check_imports
@@ -146,6 +147,14 @@ class ReleaseBuildTest(unittest.TestCase):
 
 
 class ReleaseSmokeTest(unittest.TestCase):
+    def test_import_check_rejects_reader_without_column_patterns(self):
+        with (
+            patch.object(Path, "is_relative_to", return_value=True),
+            patch.object(excel_data_reader, "TableQuery", side_effect=TypeError),
+            self.assertRaisesRegex(ValueError, r"excel_data_reader.*column_pattern"),
+        ):
+            check_imports(ROOT)
+
     def test_import_check_rejects_reader_without_header_keyword(self):
         for method in ("stop_at", "stop_before"):
             with (

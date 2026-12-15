@@ -20,7 +20,7 @@ def payload_hashes(root: Path) -> dict[str, str]:
 
 
 def check_imports(root: Path) -> None:
-    """Check bundled module origins and the reader's header-scoped marker API."""
+    """Check bundled module origins and the reader APIs required by Workbench."""
     for name in (
         "report_workbench",
         "report_workbench.api.app",
@@ -57,6 +57,17 @@ def check_imports(root: Path) -> None:
             raise ValueError(error) from cause
         if marker_header != "column1":
             raise ValueError(error)
+
+    error = "Bundled excel_data_reader.TableQuery must support column_pattern with Capture and SkipBlank"
+    try:
+        from excel_data_reader import Capture, SkipBlank, TableQuery
+
+        pattern = (Capture("id"), SkipBlank(), "header")
+        query = TableQuery(column_pattern=pattern)
+        if query.column_pattern != pattern:
+            raise ValueError(error)
+    except (ImportError, AttributeError, TypeError) as cause:
+        raise ValueError(error) from cause
 
 
 def run_smoke(root: Path, workspace: Path, imports_only: bool = False) -> dict:

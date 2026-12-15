@@ -87,6 +87,161 @@ def selected_step(source, **overrides):
 
 
 class HeaderSelectionTest(unittest.TestCase):
+    def test_exact_column_layout_extracts_captured_and_named_columns_in_order(self):
+        with tempfile.TemporaryDirectory() as root:
+            source = Path(root) / "layout.xlsx"
+            workbook = Workbook()
+            sheet = workbook.active
+            sheet.title = "Data"
+            for row in (
+                ("other", None, None, None, "DEFINEDCOL1", "definedcol2"),
+                (None, "001", "spacer data", "more data", 10, 20),
+                (None, "END", None, None, 30, 40),
+                (None, "002", None, None, 50, 60),
+            ):
+                sheet.append(row)
+            workbook.save(source)
+            workbook.close()
+
+            step = ExcelTableStep.resolve_from_yaml(
+                yaml.safe_dump(
+                    {
+                        "source_path": str(source),
+                        "sheet": "Data",
+                        "target_table": "inputs.orders",
+                        "column_pattern": [
+                            {"type": "capture", "name": "someId"},
+                            {"type": "skip_blank"},
+                            {"type": "skip_blank"},
+                            {"type": "header", "name": "definedcol1"},
+                            {"type": "header", "name": "definedcol2"},
+                        ],
+                        "stop_before": "END",
+                        "marker_header": "someId",
+                        "column_types": {"someId": "INTEGER"},
+                    }
+                )
+            )
+            target = workspace(root)
+            result = step.run(target, "orders")
+            with duckdb.connect(
+                str(target.database_path), read_only=True
+            ) as connection:
+                rows = connection.execute("SELECT * FROM inputs.orders")
+                self.assertEqual(
+                    [column[0] for column in rows.description],
+                    ["someId", "definedcol1", "definedcol2"],
+                )
+                self.assertEqual(rows.fetchall(), [(1, 10, 20)])
+            preview = load_workbook(result["preview_path"], read_only=True)
+            try:
+                self.assertEqual(
+                    list(preview.active.values),
+                    [("someId", "definedcol1", "definedcol2"), (1, 10, 20)],
+                )
+            finally:
+                preview.close()
+
+    def test_exact_column_layout_validates_entries_and_selectors(self):
+        header = {"type": "header", "name": "definedcol1"}
+        cases = (
+            ({"column_pattern": [header], "columns": ["definedcol1"]}, "exactly one"),
+            (
+                {"column_pattern": [{"type": "skip_blank"}]},
+                "at least one matched header",
+            ),
+            ({"column_pattern": [header, {"type": "capture"}]}, "nonempty name"),
+            (
+                {"column_pattern": [header, {"type": "skip_blank", "name": "id"}]},
+                "cannot have a name",
+            ),
+            (
+                {
+                    "column_pattern": [
+                        header,
+                        {"type": "capture", "name": "DEFINEDCOL1"},
+                    ]
+                },
+                "Duplicate column pattern",
+            ),
+        )
+        for overrides, error in cases:
+            with (
+                self.subTest(overrides=overrides),
+                self.assertRaisesRegex(ValueError, error),
+            ):
+                selected_step("unused.xlsx", **{"columns": None, **overrides})
+
+    def test_exact_column_layout_rejects_missing_occupied_and_repeated_matches(self):
+        with tempfile.TemporaryDirectory() as root:
+            source = Path(root) / "layout.xlsx"
+            target = workspace(root)
+            pattern = [
+                {"type": "header", "name": "definedcol1"},
+                {"type": "skip_blank"},
+                {"type": "header", "name": "definedcol2"},
+            ]
+            step = selected_step(
+                source, columns=None, column_pattern=pattern, column_types={}
+            )
+            cases = (
+                (["definedcol1", None, "other"], "TABLE_NOT_FOUND"),
+                (["definedcol1", "occupied", "definedcol2"], "TABLE_NOT_FOUND"),
+                (
+                    [
+                        "definedcol1",
+                        None,
+                        "definedcol2",
+                        "definedcol1",
+                        None,
+                        "definedcol2",
+                    ],
+                    "matched 2 tables",
+                ),
+            )
+            for headers, error in cases:
+                with self.subTest(headers=headers):
+                    workbook = Workbook()
+                    workbook.active.title = "Data"
+                    workbook.active.append(headers)
+                    workbook.active.append([1] * len(headers))
+                    workbook.save(source)
+                    workbook.close()
+                    with self.assertRaisesRegex(RuntimeError, error):
+                        step.run(target, "orders")
+
+    def test_exact_column_layout_resolves_period_names_and_rechecks_duplicates(self):
+        with tempfile.TemporaryDirectory() as root:
+            source = Path(root) / "layout.xlsx"
+            workbook = Workbook()
+            workbook.active.title = "Data"
+            workbook.active.append(["Amount 20261031", None])
+            workbook.active.append([20, 10])
+            workbook.save(source)
+            workbook.close()
+            target = workspace(root)
+            pattern = [
+                {
+                    "type": "header",
+                    "name": "Amount {{ reporting_period.calendar_end:YYYYMMDD }}",
+                },
+                {"type": "capture", "name": "Amount 20261031"},
+            ]
+            step = ExcelTableStep.resolve_from_yaml(
+                yaml.safe_dump(
+                    {
+                        "source_path": str(source),
+                        "sheet": "Data",
+                        "target_table": "inputs.orders",
+                        "column_pattern": pattern,
+                    }
+                )
+            )
+            with self.assertRaisesRegex(
+                RuntimeError, "Duplicate column pattern output name"
+            ):
+                step.run(target, "orders")
+
     def test_blank_row_count_changes_header_body_boundary(self):
         with tempfile.TemporaryDirectory() as root:
             source = Path(root) / "blank_rows.xlsx"

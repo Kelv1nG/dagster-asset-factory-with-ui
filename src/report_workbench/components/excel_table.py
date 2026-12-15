@@ -8,8 +8,10 @@ import dagster as dg
 import duckdb
 from excel_data_reader import (
     BodyPolicy,
+    Capture,
     ExcelReader,
     MatchSource,
+    SkipBlank,
     TableQuery,
     normalize_header,
 )
@@ -35,6 +37,36 @@ from report_workbench.report_workspace import (
 from report_workbench.table_frames import ArrowFrame, table_frame
 
 
+class ColumnPatternEntry(dg.Model, dg.Resolvable):
+    """Declare one physical column in an exact worksheet layout."""
+
+    type: Literal["header", "capture", "skip_blank"]
+    name: Annotated[
+        str | None,
+        dg.Resolver(resolve_header_reference_template, inject_before_resolve=False),
+    ] = None
+
+    @model_validator(mode="after")
+    def validate_name(self) -> Self:
+        if self.type == "skip_blank":
+            if "name" in self.model_fields_set:
+                raise ValueError("A skipped blank header cannot have a name")
+        elif self.name is None or not normalize_header(self.name):
+            raise ValueError("Matched and captured headers require a nonempty name")
+        return self
+
+
+def _validate_pattern_names(names: list[str]) -> None:
+    normalized: set[str] = set()
+    for name in names:
+        key = normalize_header(name)
+        if not key:
+            raise ValueError(f"Column pattern output name {name!r} is empty")
+        if key in normalized:
+            raise ValueError(f"Duplicate column pattern output name: {name!r}")
+        normalized.add(key)
+
+
 class ExcelTableStep(dg.Model, dg.Resolvable):
     """Load a selected worksheet table into the report month's DuckDB database.
 
@@ -45,10 +77,11 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
         source_path: Direct original path; exclusive with source. Direct ingestion
             stages its own copy before reading, relative to the configuration folder.
         sheet: Worksheet containing the selected table.
-        table_name: Workbook-authored Excel Table name; exclusive with columns.
+        table_name: Workbook-authored Excel Table name.
         columns: Required header names used to find a table, in output order.
             Headers may be reordered or nonadjacent on the worksheet.
             Reporting-period date placeholders resolve before discovery.
+        column_pattern: Consecutive named, captured, and skipped worksheet columns.
         stop_at: Literal text marker whose row is included in the body.
         stop_before: Literal text marker whose row is excluded from the body.
         marker_header: Selected header whose physical column is searched for the marker.
@@ -88,6 +121,9 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
             inject_before_resolve=False,
         ),
     ] = None
+    column_pattern: Annotated[list[ColumnPatternEntry], Field(min_length=1)] | None = (
+        None
+    )
     stop_at: Annotated[str | None, dg.Resolver.passthrough()] = None
     stop_before: Annotated[str | None, dg.Resolver.passthrough()] = None
     blank_rows: Annotated[int, Field(strict=True, ge=1)] | None = None
@@ -109,9 +145,21 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
 
     @model_validator(mode="after")
     def validate_selector(self) -> Self:
-        """Require exactly one named-table or header-column selector."""
-        if (self.table_name is None) == (self.columns is None):
-            raise ValueError("Configure exactly one of table_name or columns")
+        """Require one selector and a named anchor for exact layouts."""
+        if (
+            sum(
+                value is not None
+                for value in (self.table_name, self.columns, self.column_pattern)
+            )
+            != 1
+        ):
+            raise ValueError(
+                "Configure exactly one of table_name, columns, or column_pattern"
+            )
+        if self.column_pattern is not None:
+            if not any(entry.type == "header" for entry in self.column_pattern):
+                raise ValueError("Column pattern requires at least one matched header")
+            _validate_pattern_names(self._configured_output_names())
         return self
 
     @model_validator(mode="after")
@@ -119,7 +167,7 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
         """Require a single marker mode and an unambiguous selected header."""
         if self.blank_rows is not None:
             if self.table_name is not None:
-                raise ValueError("blank_rows requires columns, not table_name")
+                raise ValueError("blank_rows requires columns or column_pattern")
             if self.stop_at is not None or self.stop_before is not None:
                 raise ValueError("blank_rows cannot be combined with a marker boundary")
         if self.stop_at is not None and self.stop_before is not None:
@@ -130,7 +178,7 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
             return self
         if self.table_name is not None:
             raise ValueError(
-                "Marker boundaries require columns and cannot use table_name"
+                "Marker boundaries require columns or column_pattern and cannot use table_name"
             )
         if self.marker_header is None:
             raise ValueError("marker_header is required with stop_at or stop_before")
@@ -146,18 +194,29 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
         return BodyPolicy.stop_before(self.stop_before, header=header)
 
     def _marker_column_index(self) -> int:
-        assert self.columns is not None and self.marker_header is not None
+        assert self.marker_header is not None
         header = normalize_header(self.marker_header)
         indexes = [
             index
-            for index, name in enumerate(self.columns)
+            for index, name in enumerate(self._configured_output_names())
             if normalize_header(name) == header
         ]
         if len(indexes) != 1:
+            selector = (
+                "column_pattern" if self.column_pattern is not None else "columns"
+            )
             raise ValueError(
-                f"marker_header {self.marker_header!r} must match exactly one entry in columns"
+                f"marker_header {self.marker_header!r} must match exactly one entry in {selector}"
             )
         return indexes[0]
+
+    def _configured_output_names(self) -> list[str]:
+        if self.column_pattern is not None:
+            return [
+                entry.name for entry in self.column_pattern if entry.name is not None
+            ]
+        assert self.columns is not None
+        return self.columns
 
     def run(
         self,
@@ -221,6 +280,7 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
             # Direct-path compatibility keeps the latest complete ingestion attempt.
             copy_source(source, staged)
         columns = self.columns
+        pattern: list[str | Capture | SkipBlank] | None = None
         try:
             sheet = resolve_period_header(
                 self.sheet, workspace.period, variant=workspace.variant
@@ -235,6 +295,21 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
                         raise ValueError(f"Duplicate resolved column header: {name!r}")
                     resolved.append(name)
                 columns = resolved
+            if self.column_pattern is not None:
+                pattern = []
+                columns = []
+                for entry in self.column_pattern:
+                    if entry.name is None:
+                        pattern.append(SkipBlank())
+                    else:
+                        name = resolve_period_header(
+                            entry.name, workspace.period, variant=workspace.variant
+                        )
+                        pattern.append(
+                            Capture(name) if entry.type == "capture" else name
+                        )
+                        columns.append(name)
+                _validate_pattern_names(columns)
             column_types: dict[str, str] = {}
             for header, kind in self.column_types.items():
                 name = resolve_period_header(
@@ -252,28 +327,33 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
                 else:
                     # Discovery preserves requested column order and rejects ambiguity.
                     assert columns is not None  # Enforced by validate_selector.
-                    if self.marker_header is None:
+                    if pattern is None and self.marker_header is None:
                         match = reader.find_tables(
                             columns, sheet=sheet, max_blank_rows=self.blank_rows
                         ).require_one()
-                        if (
-                            self.blank_rows is not None
-                            and match.source is MatchSource.NATIVE_TABLE
-                        ):
-                            raise ValueError(
-                                f"Blank-row boundary cannot be applied to native Excel Table {match.name!r}"
-                            )
                     else:
-                        marker_header = columns[self._marker_column_index()]
+                        body = (
+                            self._marker_body_policy(
+                                columns[self._marker_column_index()]
+                            )
+                            if self.marker_header is not None
+                            else BodyPolicy.until_blank_rows(self.blank_rows or 2)
+                        )
                         query = TableQuery(
-                            required_headers=tuple(columns),
+                            required_headers=tuple(columns) if pattern is None else (),
+                            column_pattern=pattern,
                             sheet=sheet,
-                            body=self._marker_body_policy(marker_header),
+                            body=body,
                         )
                         match = reader.query_tables(query).require_one()
-                        if match.source is MatchSource.NATIVE_TABLE:
+                    if match.source is MatchSource.NATIVE_TABLE:
+                        if self.marker_header is not None:
                             raise ValueError(
                                 f"Marker boundary cannot be applied to native Excel Table {match.name!r}"
+                            )
+                        if self.blank_rows is not None:
+                            raise ValueError(
+                                f"Blank-row boundary cannot be applied to native Excel Table {match.name!r}"
                             )
                     # Keep configured names stable across normalized source spellings.
                     # Replacing only names retains raw labels and physical coordinates.
@@ -313,11 +393,14 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
                 preview = workspace.inputs_dir / f"{asset_name}.xlsx"
                 count = export_table(connection, self.target_table, preview)
         except Exception as error:
-            selection = (
-                f"table {self.table_name}"
-                if self.table_name is not None
-                else f"columns {self.columns}, resolved to {columns}"
-            )
+            if self.table_name is not None:
+                selection = f"table {self.table_name}"
+            elif self.column_pattern is not None:
+                selection = (
+                    f"column pattern {self.column_pattern}, resolved to {pattern}"
+                )
+            else:
+                selection = f"columns {self.columns}, resolved to {columns}"
             raise RuntimeError(
                 f"Reading {source}, sheet {self.sheet}, {selection}: {error}"
             ) from error
