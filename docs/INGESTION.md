@@ -28,7 +28,12 @@ environment.
 
 Named sources are fetched before table extraction. The original `sources.<name>.path`
 resolves relative to the folder containing `defs.yaml`; absolute paths are also
-supported. Each table step refers to the saved workbook through `source`.
+supported. Each import uses one workbook from a named `source`, a direct
+`source_path`, or a single processor in `depends_on`. Header discovery and exact
+column layouts support both Excel 97-2003 BIFF (`.xls`) and OOXML (`.xlsx`).
+`table_name` requires `.xlsx` because the BIFF reader cannot expose native tables.
+For [typed add-ons](REPORTS.md#typed-sources-and-processing-nodes), Workbench
+checks the published artifact type before opening its file.
 `column_types` is optional. Omit it, or supply `{}`, to
 infer every selected column. Supply exactly one of `columns`, `column_pattern`, or `table_name`.
 
@@ -55,15 +60,15 @@ With `filename_mode: original`, the fetch copies the original once to the
 report's `sources/<month>/source.xlsx`; all selections read that same copy.
 Use `filename_mode: custom` with `output_filename: saved-copy.xlsx` to choose a
 different name for the published copy. The output filename must be a plain,
-Windows-safe `.xlsx` filename, with no folder path. Existing sources without a
-filename mode continue using `<source asset name>.xlsx`. Table-only reruns reuse
+Windows-safe filename with the original `.xls` or `.xlsx` extension and no folder
+path. Without a filename mode, Workbench uses the source asset name and the
+original extension. Table-only reruns reuse
 the latest successful fetch even if the original has changed or is unavailable.
 After changing the configured filename, fetch the source again before running
 its table steps. A full run includes the fetch and refreshes it.
 
 Direct `source_path: source.xlsx` remains supported instead of `source`. It stages
-an individual `<step>_source.xlsx` in `sources/<month>` on each ingestion attempt.
-Configure exactly one of `source` or `source_path`. A direct step's generated
+an individual `<step>_source.xls` or `<step>_source.xlsx` in `sources/<month>` on each ingestion attempt. A direct step's generated
 snapshot name cannot collide with a named report source's selected filename.
 
 Original workbook paths can use the same reporting-period date expressions as
