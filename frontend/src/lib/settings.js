@@ -102,20 +102,25 @@ export function fieldsFor(node) {
     dbt_table: [],
     excel_report: ['template_path', 'output_filename', 'delivery_folder'],
   }[node.type];
+  const parent = settings.depends_on?.[0];
+  const workbook = settings.source || (parent?.startsWith('source:') ? parent.slice(7) : parent ? 'step:' + parent : '');
   return keys.map((key) => ({
     key,
     label: FIELD_LABELS[key],
     kind: JSON_FIELDS.has(key) ? 'json' : key === 'source' ? 'source' : 'text',
-    value: settings[key] ?? (key === 'columns' || key === 'column_pattern' ? [] : JSON_FIELDS.has(key) ? {} : key === 'project_dir' ? 'dbt' : ''),
+    value: key === 'source' ? workbook : settings[key] ?? (key === 'columns' || key === 'column_pattern' ? [] : JSON_FIELDS.has(key) ? {} : key === 'project_dir' ? 'dbt' : ''),
   }));
 }
 
-export function sourceFilename(node) {
-  if (node.settings.addon) return `${node.name}.${node.settings.addon.output_format}`;
+export function sourceFilename(node, addons = []) {
+  if (node.settings.addon) {
+    const types = addons.find(item => item.id === node.settings.addon.id)?.output_types;
+    return types?.map(type => `${node.name}.${type}`).join(' / ') || node.name;
+  }
   if (node.settings.filename_mode === 'original') {
     return node.settings.path.split(/[\\/]/).pop();
   }
-  return node.settings.output_filename ?? `${node.name}.xlsx`;
+  return node.settings.output_filename ?? `${node.name}.${node.settings.path?.split(".").pop()?.toLowerCase() || "xlsx"}`;
 }
 
 export const bindingTypes = ['table', 'row', 'scalar'];

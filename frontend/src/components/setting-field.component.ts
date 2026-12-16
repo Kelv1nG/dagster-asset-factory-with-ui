@@ -1,7 +1,6 @@
 import { Component, Input } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { FitColumnsDirective } from '../editor-directives';
-import { isWorkbookSource } from '../lib/graph.mjs';
 
 @Component({
   selector: 'wb-setting-field',
@@ -14,7 +13,7 @@ export class SettingFieldComponent {
 
   @Input() nodeId: any;
 
-  @Input() sources: any = {};
+  @Input() workbookChoices: any[] = [];
 
   @Input() invalidValues: any;
 
@@ -38,7 +37,5 @@ export class SettingFieldComponent {
         : this.field.value;
   }
 
-  get workbookSources() {
-    return Object.entries(this.sources || {}).filter(([, settings]) => isWorkbookSource(settings)).map(([name]) => name);
-  }
+
 }

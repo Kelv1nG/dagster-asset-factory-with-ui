@@ -92,6 +92,7 @@ class Workspace:
             "build_id": self.build_id,
             "report_settings": self.library.describe(),
             "addons": self.addons.public(),
+            "node_types": self.addons.node_types(),
             "addons_digest": self.addons.digest,
         }
 

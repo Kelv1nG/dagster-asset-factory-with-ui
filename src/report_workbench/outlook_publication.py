@@ -84,7 +84,7 @@ def fetch_outlook_mail(
 ) -> dict[str, str | int]:
     result_id = uuid4().hex
     receipt = _mail_results(workspace, source_name) / f"{result_id}.json"
-    result: dict[str, str | int] = {}
+    result: dict[str, str | int] = {"artifact_type": "mail"}
     try:
         subject = resolve_period_header(
             settings.subject, workspace.period, variant=workspace.variant
@@ -209,7 +209,12 @@ def _fallback_file(value: str) -> Path:
 def _validate_attachment(path: Path, filename: str) -> None:
     suffix = Path(filename).suffix.casefold()
     try:
-        if suffix == ".xlsx":
+        if suffix == ".xls":
+            from excel_data_reader import ExcelReader
+
+            with ExcelReader.open(path):
+                pass
+        elif suffix == ".xlsx":
             workbook = load_workbook(path)
             workbook.close()
         elif suffix == ".pptx":
@@ -339,7 +344,9 @@ def fetch_attachment(
         _validate_attachment(staged, settings.output_filename)
 
     metadata.update(
-        attachment_path=str(destination), size_bytes=destination.stat().st_size
+        artifact_type=destination.suffix[1:].lower(),
+        attachment_path=str(destination),
+        size_bytes=destination.stat().st_size,
     )
     try:
         if workspace.sandbox_path and workspace.output_policy:

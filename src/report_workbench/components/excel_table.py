@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 from pathlib import Path
-from typing import Annotated, ClassVar, Literal, Self
+from typing import Annotated, Literal, Self
 
 import dagster as dg
 import duckdb
@@ -72,7 +72,7 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
 
     Attributes:
         type: Selects Excel Table ingestion within a report's steps.
-        depends_on: Local names of steps that must finish before ingestion.
+        depends_on: One upstream workbook producer when no source or path is set.
         source: Name of a fetched workbook in the containing report's sources mapping.
         source_path: Direct original path; exclusive with source. Direct ingestion
             stages its own copy before reading, relative to the configuration folder.
@@ -91,7 +91,6 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
         target_table: Destination in schema.table form, such as inputs.sales.
     """
 
-    accepted_input_formats: ClassVar = frozenset({"xlsx"})
     type: Literal["excel_table"] = "excel_table"
     depends_on: list[str] = Field(default_factory=list)
     source: Annotated[str, Field(min_length=1)] | None = None
@@ -137,7 +136,13 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
 
     @model_validator(mode="after")
     def validate_source(self) -> Self:
-        """Require one named snapshot or direct original, never both."""
+        """Require a named snapshot, a direct original, or one upstream artifact."""
+        if (
+            self.source is None
+            and self.source_path is None
+            and len(self.depends_on) == 1
+        ):
+            return self
         if (self.source is None) == (self.source_path is None):
             raise ValueError("Configure exactly one of source or source_path")
         if self.source is not None:
@@ -245,7 +250,10 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
         workspace.create()
         identifier(asset_name)
         destination = table_identifier(self.target_table)
-        if (
+        if workspace.inputs:
+            (artifact,) = workspace.inputs.values()
+            source = staged = artifact.path
+        elif (
             self.source is not None
             and source_definition is not None
             and source_definition.attachment
@@ -266,7 +274,8 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
             if not staged.is_file():
                 raise FileNotFoundError(f"Fetch source {self.source!r} first: {staged}")
         else:
-            assert self.source_path is not None  # Enforced by validate_source.
+            if self.source_path is None:
+                raise ValueError(f"Missing published workbook input for {asset_name!r}")
             source = project_path(
                 resolve_period_path(
                     self.source_path, workspace.period, variant=workspace.variant
@@ -277,9 +286,15 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
                 raise ValueError(
                     "The original source and inspection output must be different"
                 )
-            staged = workspace.source_path(f"{asset_name}_source")
+            staged = workspace.source_path(
+                f"{asset_name}_source", f"{asset_name}_source{source.suffix.lower()}"
+            )
             # Direct-path compatibility keeps the latest complete ingestion attempt.
             copy_source(source, staged)
+        if staged.suffix.lower() == ".xls" and self.table_name is not None:
+            raise ValueError(
+                "Native Excel Table names require xlsx. Select headers for xls files."
+            )
         columns = self.columns
         pattern: list[str | Capture | SkipBlank] | None = None
         try:

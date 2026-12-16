@@ -24,6 +24,7 @@ from report_workbench.output_ownership import (
 from report_workbench.period_headers import resolve_report_filename
 from report_workbench.periods import ReportPeriod
 from report_workbench.report_library import atomic_text
+from report_workbench.report_workspace import Artifact, ReportWorkspace
 from report_workbench.variants import validate_variant
 
 
@@ -131,6 +132,7 @@ class ArtifactStore:
             "path": str(path),
             "published_at": time.time_ns(),
             "attachment_revision": revision,
+            "artifact_type": path.suffix.lower()[1:],
             **({"variant": variant} if variant is not None else {}),
             **{
                 key: metadata[key]
@@ -213,6 +215,7 @@ class ArtifactStore:
                     "run_id": launch_id,
                     "stage": stage,
                     "name": path.name,
+                    "artifact_type": path.suffix.lower()[1:],
                     "path": str(path),
                     "published_at": when,
                     **({"variant": variant} if variant is not None else {}),
@@ -346,6 +349,7 @@ class ArtifactStore:
                     **{
                         key: entry[key]
                         for key in (
+                            "artifact_type",
                             "attachment_revision",
                             "source_origin",
                             "email_archive_path",
@@ -368,6 +372,76 @@ class ArtifactStore:
         return sorted(
             files, key=lambda file: (STAGES.index(file["stage"]), file["name"])
         )
+
+    def type_record(self, launch_id: str, stage: str, name: str) -> Path:
+        """Keep the exact dynamic result available for journal reconciliation."""
+        if (
+            not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", launch_id)
+            or stage not in {"sources", "processed"}
+            or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name)
+        ):
+            raise ValueError("Invalid publication identity")
+        return exact_path(
+            self.sandbox / "state" / "artifact-types" / launch_id / stage / name
+        )
+
+    def _recorded_type(self, launch_id: str, stage: str, name: str) -> str | None:
+        try:
+            actual = self.type_record(launch_id, stage, name).read_text(
+                encoding="ascii"
+            )
+        except (OSError, ValueError):
+            return None
+        return actual if re.fullmatch("[a-z0-9]+", actual) else None
+
+    def published_file(
+        self, workspace: ReportWorkspace, asset_id: str, stage: str
+    ) -> Artifact:
+        """Resolve the run's receipt, or the latest publication for a partial rerun."""
+        entries = [
+            item
+            for item in self.entries()
+            if (
+                item["report_id"],
+                item["period"],
+                item["location"],
+                item.get("variant"),
+                item["stage"],
+            )
+            == (
+                workspace.report_name,
+                workspace.period.key,
+                workspace.report_location,
+                workspace.variant,
+                stage,
+            )
+            and not item.get("attachment_revision")
+        ]
+        candidates = [item for item in entries if item["asset_id"] == asset_id]
+        if not candidates:
+            raise FileNotFoundError(
+                f"Run {asset_id!r} first; no published artifact for this period"
+            )
+        latest = max(
+            candidates,
+            key=lambda item: (
+                item["run_id"] == workspace.launch_id,
+                item["published_at"],
+                item["id"],
+            ),
+        )
+        path = self._path(latest)
+        if not path.is_file() or any(
+            Path(item["path"]) == path and item["published_at"] > latest["published_at"]
+            for item in entries
+        ):
+            raise FileNotFoundError(
+                f"Run {asset_id!r} again; its publication is missing or was replaced"
+            )
+        actual = latest.get("artifact_type", path.suffix.lower()[1:])
+        if actual != path.suffix.lower()[1:]:
+            raise ValueError(f"Published type {actual!r} disagrees with {path.name!r}")
+        return Artifact(actual, path)
 
     def source(
         self,
@@ -463,6 +537,15 @@ class ArtifactStore:
                 source_config = config.get("sources", {}).get(source_name)
                 if source_config is None:
                     filename = source_name + ".xlsx"
+                elif addon := source_config.get("addon"):
+                    if any(item[:2] == (asset, "sources") for item in known):
+                        continue
+                    actual = self._recorded_type(
+                        entry["id"], "sources", source_name
+                    ) or addon.get("output_format")
+                    if not actual:
+                        continue
+                    filename = source_name + "." + actual
                 elif source_config.get("attachment") or source_config.get("outlook"):
                     continue
                 else:
@@ -483,7 +566,14 @@ class ArtifactStore:
                 if step["type"] == "excel_table":
                     outputs.append(("inputs", asset + ".xlsx"))
                     if step.get("source_path"):
-                        outputs.append(("sources", asset + "_source.xlsx"))
+                        outputs.append(
+                            (
+                                "sources",
+                                asset
+                                + "_source"
+                                + Path(step["source_path"]).suffix.lower(),
+                            )
+                        )
                 elif step["type"] == "dbt_table" or asset in entry.get(
                     "addon_workbooks", ()
                 ):
@@ -497,6 +587,9 @@ class ArtifactStore:
                     except (KeyError, ValueError):
                         continue
                     outputs.append(("reports", filename))
+                elif not any(item[:2] == (asset, "processed") for item in known):
+                    if actual := self._recorded_type(entry["id"], "processed", asset):
+                        outputs.append(("processed", f"{asset}.{actual}"))
             for stage, filename in outputs:
                 if (asset, stage, filename) in known:
                     continue

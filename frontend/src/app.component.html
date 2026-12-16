@@ -364,6 +364,7 @@
           }</ng-template
         ><ng-template #settings>
           <wb-node-settings
+            [registry]="model.workspace?.node_types"
             [addons]="model.workspace?.addons || []"
             [addonsDigest]="model.workspace?.addons_digest"
             [node]="selectedNode"

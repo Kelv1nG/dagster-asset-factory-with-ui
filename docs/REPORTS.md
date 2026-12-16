@@ -198,30 +198,130 @@ The template's built-in `report_name` receives the report ID, preserving the
 existing template API. The built-in `partition` and SQL `$partition_start` /
 `$partition_end` parameters retain their existing meanings.
 
-### Source add-ons
+### Typed sources and processing nodes
+
+Workbench exposes the registry in `GET /api/workspace` under `node_types`.
+The picker, canvas and backend allow an edge when at least one upstream
+`output_types` value occurs in the downstream `input_types`. Every connected
+input must also pass that check with its **actual** type before the step runs.
+
+| Built-in node | Accepts | Produces |
+| --- | --- | --- |
+| Workbook source | No input | `xls` or `xlsx`, determined by the file extension |
+| Outlook Mail | No input | `mail` |
+| Outlook Attachment | `mail` | The configured attachment extension |
+| Import workbook data | `xls`, `xlsx` | `duckdb` |
+| Transform with SQL | `duckdb` | `duckdb` |
+| Build Excel report | `duckdb` | `xlsx` |
+
+Import and SQL steps write to the partition database. Their downloadable
+inspection workbooks are previews. Choose headers or an exact column layout
+for legacy BIFF workbooks. Native Excel Table names require `xlsx`.
 
 Set `WORKBENCH_ADDONS_CONFIG` to the absolute path of a trusted version 1
-[manifest](../examples/source_addons/addons.json). Each source declares
-`kind: "source"`, a unique `id`, its Add node `label`, a `module:function` backend,
-and an `output_format` such as `json` or `xlsx` (lowercase letters and digits,
-without a dot). The optional `settings` list uses the existing text, checkbox
-and select fields. Entries without `kind` remain processing add-ons.
+[manifest](../examples/source_addons/addons.json). Use unique lowercase type
+names containing letters and digits, without dots. Empty or omitted lists mean
+no inputs or outputs. A file source requires at least one output and accepts
+no inputs. A processor can be a sink. `mail` is reserved for Outlook. A processor
+that writes to the partition database declares `["duckdb"]` as its sole output.
 
-The [example report](../examples/source_addons/source_demo/defs.yaml) saves
-each provider ID, format and settings under `sources.<name>.addon`. Workbench
-checks the saved format against the manifest. Keep secrets outside the report.
-Reports retain their settings when a provider is missing. A run that needs
-that provider identifies it by ID.
+```json
+{
+  "version": 1,
+  "addons": [
+    {
+      "id": "fetch_book", "kind": "source", "label": "Fetch workbook",
+      "backend": "company.books:fetch", "input_types": [], "output_types": ["xls", "xlsx"],
+      "settings": [{"key": "key", "kind": "text", "label": "Object key", "required": true}]
+    },
+    {
+      "id": "normalize", "kind": "processing", "label": "Normalize workbook",
+      "backend": "company.books:Normalize", "input_types": ["xls", "xlsx"], "output_types": ["xlsx"]
+    }
+  ]
+}
+```
 
-Keep the provider and its dependencies in a separate Python package available
-to Workbench and its workers. The synchronous function receives four keyword
-arguments and writes one completed file to `staging_path` (a `pathlib.Path`).
+A synchronous source writes one completed file to the extensionless
+`staging_path` and returns the actual type. Resolve the object key first.
+For example, a provider with a workplace storage client could use this code.
+
+```python
+from pathlib import PurePosixPath
+
+def fetch(*, settings, period, variant, staging_path):
+    key = resolve_object_key(settings["key"], period, variant)
+    client.download(key, staging_path)
+    return PurePosixPath(key).suffix.lower().lstrip(".")
+```
+
 `settings` contains validated values and defaults. `period` supplies the key,
 period type, start date, exclusive end date and last day. `variant` is the
-selected key or `None`. Close the file before returning and raise an exception
-on failure. Workbench checks for a nonempty regular file, then atomically
-publishes it under the report's source output policy as `<name>.<format>`.
-The provider is responsible for the file contents.
+selected key or `None`. Providers are responsible for file contents. Workbench
+checks the returned type and the nonempty staged file before publishing it
+atomically as `<asset>.<type>` in Sources or Processed. It records the actual
+publication for this run. A step run on its own uses the latest publication for
+that asset, report location, period and variant.
+
+Processors implement `AddOnStep.run`. The keys of `workspace.inputs` match
+`depends_on`. Each artifact has a `type` and a published `path`. File producers
+write to `workspace.staging_path` and return `artifact_type` in their metadata.
+
+```python
+from typing import Literal
+from report_workbench.addons import AddOnStep
+
+class Normalize(AddOnStep):
+    type: Literal["normalize"] = "normalize"
+
+    def run(self, workspace, asset_name, base_path):
+        book = workspace.inputs[self.depends_on[0]]
+        convert_to_xlsx(book.path, book.type, workspace.staging_path)
+        return {"artifact_type": "xlsx"}
+```
+
+Implement `convert_to_xlsx` in the workplace package. DuckDB processors use
+`workspace.database_path` and return `{"artifact_type": "duckdb"}`. A sink
+can return `{}`. Keep credentials outside the report and install the provider
+and its dependencies in Workbench and its workers.
+
+### Migrate saved reports
+
+1. Stop Workbench and back up each affected report folder. In `addons.json`,
+   replace the per-format registrations with one ID and its `output_types`.
+   Update the provider return value and declare each processor's types.
+2. In each `defs.yaml`, remove `attributes.sources.<name>.addon.output_format`.
+   Set `addon.id` to the shared registration and retain each source's name and
+   settings. Two source nodes can still fetch different keys with the same ID.
+   Keep capability lists in the manifest.
+3. Connect sources as `source:<name>` in `depends_on` and processors by step
+   name. Excel import accepts exactly one workbook. Keep `source: metrics` for a
+   named source, or replace it with `depends_on: [clean]` for a processor output.
+   Remove ordering dependencies that do not carry a compatible artifact.
+4. Restart Workbench with the updated manifest. Open the report, verify the
+   connections and run the entire report once to publish fresh artifacts.
+
+For the sample manifest above, the relevant part of `attributes` becomes
+
+```yaml
+sources:
+  metrics:
+    addon:
+      id: fetch_book
+      settings: {key: sales.xls}
+steps:
+  clean:
+    type: normalize
+    depends_on: ["source:metrics"]
+  raw:
+    type: excel_table
+    depends_on: [clean]
+    sheet: Sales
+    columns: [region, period]
+    target_table: inputs.sales
+```
+
+### Try the bundled source examples
 
 From the repository root with the project environment set up, use PowerShell
 to try both packages in a separate workspace. The copy runs only on first use.
@@ -240,7 +340,8 @@ uv run --no-sync --with "$examples\json_source" --with "$examples\workbook_sourc
 Open **source_demo** and select **feed** → **Run this asset** to download
 `feed.json` from **Assets**. Run the report to publish `metrics.xlsx` and
 import the **Sales** sheet into `inputs.sales`. **Import workbook data** accepts
-`xlsx` sources. The JSON file needs no consumer. Both providers are available
+`xls` and `xlsx`. Change the Period workbook object key to `sales.xls` and rerun
+to publish `metrics.xls` with equivalent rows. The JSON file needs no consumer. Both providers are available
 under **Add node** as **Period JSON** and **Period workbook**.
 
 ### Outlook Mail and Outlook Attachment sources
@@ -285,9 +386,9 @@ adapter in the Workbench runtime. The mailbox and folder must be readable by tha
 profile, and the Workbench process must have access to the configured UNC paths.
 [Outlook saved message API](https://learn.microsoft.com/en-us/office/vba/api/outlook.namespace.openshareditem)
 
-Outlook Attachment outputs support `.xlsx`, `.pdf`, `.ppt`, and `.pptx`. A compatible
-add-on declares `depends_on: ["source:briefing"]` and reads its input through
-`workspace.fetched_attachment_path("briefing")`. Use `steps: {}` to save and run
+Outlook Attachment outputs support `.xls`, `.xlsx`, `.pdf`, `.ppt`, and `.pptx`. A compatible
+processor declares the extension in `input_types`. Set `depends_on: ["source:briefing"]`
+and read `workspace.inputs["source:briefing"].path`. Use `steps: {}` to save and run
 just the mail and attachment nodes.
 
 ## Workbench storage and delivery
@@ -350,17 +451,17 @@ header projection, and another projection with exactly one marker can still matc
       marker_header: transaction_id
 ```
 
-`depends_on` is a list of local step names and defaults to `[]`. Multiple
+`depends_on` lists local step names or `source:<name>` references and defaults to `[]`. Multiple
 dependencies support branches and joins, for example `depends_on: [raw, rates]`.
 Step declaration order does not control execution; forward references work.
-Dependencies may refer only to steps in the containing report. Unknown names,
+Dependencies must belong to the same report. Unknown names,
 report-prefixed names, self-dependencies, and cycles fail while loading definitions,
 before workbooks are read or dbt runs. Unknown step types, missing required
 processing settings, and extra configuration fields also fail validation.
 
 Step settings retain Dagster's template resolution, including `env()` values and
 expressions returning complete lists or dictionaries. The step `type` is a required
-literal tag; choose one of the three supported types when authoring the YAML.
+literal tag. Use a built-in or registered processor ID.
 
 Dependencies control execution order. SQL and query bindings still explicitly
 name the database tables they read; dependencies do not infer those table names.

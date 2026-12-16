@@ -32,6 +32,8 @@ path and settings to match the installed Python package.
       "label": "Workplace step",
       "backend": "workplace_addon.workplace_step:WorkplaceStep",
       "revision": "1",
+      "input_types": ["duckdb"],
+      "output_types": [],
       "settings": [
         {
           "key": "operation",
@@ -57,7 +59,13 @@ specifies its choices as an `options` array. A custom panel receives `node`,
 `invalidValues`, and `busy` inputs and emits a `fieldChange` output containing
 `{ key, value }`.
 
-If the step writes a DuckDB table, set `target_table` to its destination so
+This example consumes a database and has no downstream output. Match the
+lists to the actual adapter. Read published inputs by dependency ID from
+`workspace.inputs`. See the [typed node contract](../REPORTS.md#typed-sources-and-processing-nodes)
+for file providers, processors and migration.
+
+If the step writes a DuckDB table, declare `"output_types": ["duckdb"]`,
+return `"artifact_type": "duckdb"` in the metadata and set `target_table` to its destination so
 Workbench can check for collisions. To publish a preview in Assets, set
 `"output": "processed_workbook"` on the add-on registration. Write the
 completed workbook to `workspace.processed_dir / f"{asset_name}.xlsx"` using an

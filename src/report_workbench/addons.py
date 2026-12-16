@@ -25,9 +25,8 @@ HASH_ENV = "WORKBENCH_ADDONS_SHA256"
 BUNDLED_MANIFEST = "workplace-addons.json"
 BUNDLED_UI = "workplace-ui"
 ALLOW_UNAVAILABLE = ContextVar("allow_unavailable_workplace_addons", default=False)
-BUILTIN_STEPS = frozenset({"excel_table", "dbt_table", "excel_report"})
 IDENTIFIER = r"^[A-Za-z_][A-Za-z0-9_]*$"
-SourceFormat = Annotated[str, Field(pattern=r"^[a-z0-9]+$")]
+ArtifactType = Annotated[str, Field(pattern=r"^[a-z0-9]+$")]
 IMPORT_PATH = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*:[A-Za-z_]\w*", re.ASCII)
 
 
@@ -66,6 +65,45 @@ def allow_unavailable_addons(allowed: bool):
 
 class ManifestModel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class NodeTypes(ManifestModel):
+    """Registry-owned artifact types. Empty lists indicate no input or no output."""
+
+    input_types: tuple[ArtifactType, ...] = ()
+    output_types: tuple[ArtifactType, ...] = ()
+
+    @model_validator(mode="after")
+    def unique_types(self):
+        for types in (self.input_types, self.output_types):
+            if len(set(types)) != len(types):
+                raise ValueError("Node types must be unique")
+        return self
+
+    def check_input(
+        self, parent: str, outputs: tuple[str, ...], name: str, *, actual: bool = False
+    ):
+        if not set(outputs).intersection(self.input_types):
+            verb = "produced" if actual else "produces"
+            raise ValueError(
+                f"{parent!r} {verb} [{', '.join(outputs)}], "
+                f"but {name!r} accepts [{', '.join(self.input_types)}]"
+            )
+
+
+BUILTINS = {
+    "source": NodeTypes(output_types=("xls", "xlsx")),
+    "source:outlook": NodeTypes(output_types=("mail",)),
+    "source:attachment": NodeTypes(
+        input_types=("mail",), output_types=("xls", "xlsx", "pdf", "ppt", "pptx")
+    ),
+    "excel_table": NodeTypes(input_types=("xls", "xlsx"), output_types=("duckdb",)),
+    "dbt_table": NodeTypes(input_types=("duckdb",), output_types=("duckdb",)),
+    "excel_report": NodeTypes(input_types=("duckdb",), output_types=("xlsx",)),
+}
+
+
+BUILTIN_STEPS = frozenset(kind for kind in BUILTINS if not kind.startswith("source"))
 
 
 class Setting(ManifestModel):
@@ -126,10 +164,10 @@ class SourceProvider(Protocol):
         period: ReportPeriod,
         variant: str | None,
         staging_path: Path,
-    ) -> None: ...
+    ) -> str: ...
 
 
-class Registration(ManifestModel):
+class Registration(NodeTypes):
     id: str = Field(pattern=IDENTIFIER)
     label: str = Field(min_length=1)
     backend: str
@@ -138,17 +176,30 @@ class Registration(ManifestModel):
     panel: Panel | None = None
     output: Literal["processed_workbook"] | None = None
     kind: Literal["processing", "source"] = "processing"
-    output_format: SourceFormat | None = None
 
     @model_validator(mode="after")
     def validate_settings(self):
-        if self.kind == "source":
-            if not self.output_format or self.output:
-                raise ValueError(
-                    "Source add-ons require output_format and cannot declare output"
-                )
-        elif self.output_format:
-            raise ValueError("Only source add-ons declare output_format")
+        if self.kind == "source" and (
+            not self.output_types or self.input_types or self.output
+        ):
+            raise ValueError(
+                "File sources require output_types and cannot declare inputs or previews"
+            )
+        if (
+            "mail" in self.output_types
+            or "mail" in self.input_types
+            or (
+                "duckdb" in self.output_types
+                and (self.kind == "source" or len(self.output_types) != 1)
+            )
+        ):
+            raise ValueError(
+                "Mail is reserved for Outlook and duckdb is a standalone processing output"
+            )
+        if self.output and self.output_types not in ((), ("duckdb",)):
+            raise ValueError(
+                "Processed workbook previews cannot be combined with file outputs"
+            )
         if len({setting.key for setting in self.settings}) != len(self.settings):
             raise ValueError("Setting keys must be unique")
         if not IMPORT_PATH.fullmatch(self.backend):
@@ -156,6 +207,10 @@ class Registration(ManifestModel):
                 "Backend must be an installed entry point in module:name form"
             )
         return self
+
+    @property
+    def file_types(self) -> tuple[str, ...]:
+        return () if self.output_types == ("duckdb",) else self.output_types
 
     def source_settings(self, values: dict) -> dict:
         settings = {}
@@ -219,7 +274,8 @@ class AddOnRegistry:
                         "settings",
                         "output",
                         "kind",
-                        "output_format",
+                        "input_types",
+                        "output_types",
                     },
                     exclude_none=True,
                 ),
@@ -227,6 +283,23 @@ class AddOnRegistry:
             }
             for entry in self.entries
         ]
+
+    def types_for(self, kind: str) -> NodeTypes | None:
+        if kind in BUILTINS:
+            return BUILTINS[kind]
+        entry = self.get(kind)
+        return entry.descriptor if entry else None
+
+    def node_types(self) -> dict[str, dict]:
+        return {
+            key: declaration.model_dump(
+                mode="json", include={"input_types", "output_types"}
+            )
+            for key, declaration in {
+                **BUILTINS,
+                **{entry.descriptor.id: entry.descriptor for entry in self.entries},
+            }.items()
+        }
 
     def assert_current(self) -> None:
         if self.path is not None and _read(self.path)[1] != self.digest:

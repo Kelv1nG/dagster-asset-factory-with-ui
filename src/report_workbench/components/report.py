@@ -1,6 +1,7 @@
 """Build a report's asset graph from named steps sharing one report identity."""
 
 import os
+from dataclasses import replace
 from functools import lru_cache, partial
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
@@ -14,6 +15,7 @@ from report_workbench.addons import (
     AddOn,
     AddOnRegistry,
     AddOnStep,
+    NodeTypes,
     UnavailableAddOnStep,
     load_registry,
     unavailable_message,
@@ -27,8 +29,9 @@ from report_workbench.components.excel_table import ExcelTableStep
 from report_workbench.outlook_publication import fetch_attachment, fetch_outlook_mail
 from report_workbench.period_headers import resolve_period_path, resolve_report_filename
 from report_workbench.periods import PeriodType
-from report_workbench.report_sources import ReportSource
+from report_workbench.report_sources import ReportSource, publish_file, type_record
 from report_workbench.report_workspace import (
+    Artifact,
     ReportWorkspace,
     component_definitions,
     identifier,
@@ -98,25 +101,38 @@ def _run_addon(
             step.target_table,
             destination_label=f"Add-on {step.type!r}",
         )
-    metadata = step.run(workspace, asset_name, base_path)
+
+    def invoke(staged: Path | None = None) -> dict[str, str | int]:
+        metadata = step.run(
+            replace(workspace, staging_path=staged), asset_name, base_path
+        )
+        if set(metadata) & {"report_path", "published_source_path", "artifact_path"}:
+            raise ValueError(f"Add-on {step.type!r} cannot choose a publication path")
+        if metadata.get("preview_path") and not registration.descriptor.output:
+            raise ValueError(
+                f"Add-on {step.type!r} published an undeclared workbook preview"
+            )
+        return metadata
+
+    if registration.descriptor.file_types:
+        return publish_file(workspace, asset_name, registration.descriptor, invoke)
+    metadata = invoke()
+    if (
+        registration.descriptor.output_types
+        and metadata.get("artifact_type") != "duckdb"
+    ):
+        raise ValueError(f"Add-on {step.type!r} must report artifact_type duckdb")
+    if not registration.descriptor.output_types and "artifact_type" in metadata:
+        raise ValueError(f"Add-on {step.type!r} reported an undeclared output")
     expected = workspace.processed_dir / f"{asset_name}.xlsx"
     preview = metadata.get("preview_path")
-    if registration.descriptor.output == "processed_workbook":
-        if (
-            not isinstance(preview, str)
-            or Path(preview) != expected
-            or not expected.is_file()
-        ):
-            raise ValueError(
-                f"Add-on {step.type!r} must publish its workbook at {expected}"
-            )
-    elif preview:
+    if registration.descriptor.output == "processed_workbook" and (
+        not isinstance(preview, str)
+        or Path(preview) != expected
+        or not expected.is_file()
+    ):
         raise ValueError(
-            f"Add-on {step.type!r} published an undeclared workbook preview"
-        )
-    if set(metadata) & {"report_path", "published_source_path"}:
-        raise ValueError(
-            f"Add-on {step.type!r} may only publish its declared processed workbook"
+            f"Add-on {step.type!r} must publish its workbook at {expected}"
         )
     return metadata
 
@@ -196,12 +212,12 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
             if source.path is not None
         ]
         outputs = [
-            workspace.source_path(
-                name,
-                source.filename_for(name, reporting_period, variant=workspace.variant),
-            )
+            workspace.source_path(name, filename)
             for name, source in self.sources.items()
             if source.path is not None or source.addon
+            for filename in source.filenames(
+                name, registry, reporting_period, variant=workspace.variant
+            )
         ]
         for name, step in self.steps.items():
             if isinstance(step, ExcelTableStep):
@@ -217,7 +233,12 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                             base_path,
                         )
                     )
-                    outputs.append(workspace.source_path(f"{name}_source"))
+                    outputs.append(
+                        workspace.source_path(
+                            f"{name}_source",
+                            f"{name}_source{originals[-1].suffix.lower()}",
+                        )
+                    )
             elif isinstance(step, DbtTableStep):
                 outputs.append(workspace.processed_dir / f"{name}.xlsx")
             elif isinstance(step, ExcelReportStep):
@@ -232,6 +253,10 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                     )
                 )
             elif registration := registry.get(step.type):
+                outputs.extend(
+                    workspace.processed_dir / f"{name}.{kind}"
+                    for kind in registration.descriptor.file_types
+                )
                 if registration.descriptor.output == "processed_workbook":
                     outputs.append(workspace.processed_dir / f"{name}.xlsx")
         destinations = [str(path.resolve()).casefold() for path in outputs]
@@ -253,6 +278,92 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                     raise ValueError(
                         "Network fallback overlaps a generated workbook path"
                     )
+
+    def _artifact(
+        self, workspace: ReportWorkspace, parent: str, types: NodeTypes
+    ) -> Artifact:
+        """Resolve one input using the same publication identity as the upstream asset."""
+        source = parent.startswith("source:")
+        name = parent.removeprefix("source:")
+        if source:
+            definition = self.sources[name]
+            if definition.attachment:
+                path = workspace.fetched_attachment_path(
+                    name, definition.attachment.output_filename
+                )
+                return Artifact(path.suffix.lower()[1:], path)
+            if definition.path:
+                filename = definition.filename_for(
+                    name, workspace.period, variant=workspace.variant
+                )
+                path = workspace.fetched_source_path(name, filename)
+                if not path.is_file():
+                    raise FileNotFoundError(f"Fetch source {name!r} first: {path}")
+                return Artifact(path.suffix.lower()[1:], path)
+        elif types.output_types == ("duckdb",):
+            return Artifact("duckdb", workspace.database_path)
+
+        report = self.steps.get(name) if not source else None
+        stage = (
+            "sources"
+            if source
+            else "reports"
+            if isinstance(report, ExcelReportStep)
+            else "processed"
+        )
+        if workspace.sandbox_path:
+            from report_workbench.output_artifacts import ArtifactStore
+
+            return ArtifactStore(workspace.sandbox_path).published_file(
+                workspace, parent, stage
+            )
+        elif isinstance(report, ExcelReportStep):
+            path = workspace.report_path(
+                resolve_report_filename(
+                    report.output_filename, workspace.period, variant=workspace.variant
+                )
+            )
+        else:
+            actual = type_record(workspace, name, source).read_text(encoding="ascii")
+            if actual not in types.output_types:
+                raise ValueError(
+                    f"{parent!r} produced {actual!r}, expected {types.output_types}"
+                )
+            path = (
+                workspace.sources_dir if source else workspace.processed_dir
+            ) / f"{name}.{actual}"
+        if not path.is_file() or path.resolve() != path:
+            raise FileNotFoundError(f"Run {parent!r} first: {path}")
+        return Artifact(path.suffix.lower()[1:], path)
+
+    def _run_step(
+        self,
+        workspace: ReportWorkspace,
+        *,
+        run,
+        name: str,
+        parents: list[str],
+        declarations: dict[str, NodeTypes | None],
+    ) -> dict[str, str | int]:
+        consumer = declarations[name]
+        if consumer is None:
+            raise ValueError(unavailable_message(self.steps[name].type))
+        inputs = {}
+        for parent in parents:
+            producer = declarations[parent]
+            if producer is None:
+                raise ValueError(unavailable_message(parent))
+            artifact = self._artifact(workspace, parent, producer)
+            if artifact.type not in producer.output_types:
+                raise ValueError(
+                    f"{parent!r} produced {artifact.type!r}, expected {producer.output_types}"
+                )
+            consumer.check_input(parent, (artifact.type,), name, actual=True)
+            inputs[parent] = artifact
+        metadata = run(replace(workspace, inputs=inputs))
+        if consumer.output_types and not isinstance(self.steps[name], AddOnStep):
+            metadata["artifact_type"] = consumer.output_types[0]
+        return metadata
 
     def build_defs(self, context: dg.ComponentLoadContext) -> dg.Definitions:
         """Validate the report graph and bind shared context to each step.
@@ -284,6 +395,12 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 source.addon.bind(registry)
             if source.attachment:
                 parent = self.sources.get(source.attachment.mail)
+                if parent and (upstream_types := parent.types(registry)):
+                    attachment_types = source.types(registry)
+                    assert attachment_types is not None
+                    attachment_types.check_input(
+                        source.attachment.mail, upstream_types.output_types, name
+                    )
                 if parent is None or parent.outlook is None:
                     raise ValueError(
                         f"Connect Outlook Attachment {name!r} to an Outlook Mail source"
@@ -324,7 +441,9 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 destinations[target_table.casefold()] = name
                 declared_tables[name] = target_table
             if isinstance(step, ExcelTableStep) and step.source_path is not None:
-                direct_filename = f"{name}_source.xlsx"
+                direct_filename = (
+                    f"{name}_source{Path(step.source_path).suffix.lower()}"
+                )
                 for source_name, source in self.sources.items():
                     if source.path is None and not source.addon:
                         continue
@@ -335,10 +454,10 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                     ):
                         # A date-named copy is checked for this month at execution.
                         continue
-                    if (
-                        direct_filename.casefold()
-                        == source.filename_for(source_name).casefold()
-                    ):
+                    if direct_filename.casefold() in {
+                        filename.casefold()
+                        for filename in source.filenames(source_name, registry)
+                    }:
                         raise ValueError(
                             f"Direct source snapshot name conflicts with named source {source_name!r}"
                         )
@@ -348,18 +467,11 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 and step.source not in self.sources
             ):
                 raise ValueError(f"Unknown source {step.source!r} for step {name!r}")
-            if isinstance(step, ExcelTableStep) and step.source is not None:
-                source = self.sources[step.source]
-                if source.output_format not in step.accepted_input_formats:
-                    raise ValueError(
-                        f"Step {name!r} requires a workbook source or an Outlook Attachment with an .xlsx file"
-                    )
             for upstream in step.depends_on:
                 if upstream.startswith("source:"):
-                    source = self.sources.get(upstream.removeprefix("source:"))
-                    if source is None or source.attachment is None:
+                    if upstream.removeprefix("source:") not in self.sources:
                         raise ValueError(
-                            f"Unknown Outlook Attachment dependency {upstream!r} for step {name!r}"
+                            f"Unknown source dependency {upstream!r} for step {name!r}"
                         )
                     continue
                 identifier(upstream)
@@ -379,6 +491,31 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 f"Report dependencies contain a cycle: {error.args[1]}"
             ) from error
 
+        declarations = {
+            **{
+                f"source:{key}": source.types(registry)
+                for key, source in self.sources.items()
+            },
+            **{key: registry.types_for(step.type) for key, step in self.steps.items()},
+        }
+        parents = {key: list(step.depends_on) for key, step in self.steps.items()}
+        for name, step in self.steps.items():
+            if isinstance(step, ExcelTableStep) and step.source:
+                parents[name].append(f"source:{step.source}")
+            consumer = declarations[name]
+            if consumer is None:
+                continue  # Keep unavailable nodes editable; launching requires their registry.
+            for upstream in parents[name]:
+                producer = declarations[upstream]
+                if producer is not None:
+                    consumer.check_input(upstream, producer.output_types, name)
+            if (
+                isinstance(step, ExcelTableStep)
+                and len(parents[name]) + int(step.source_path is not None) != 1
+            ):
+                raise ValueError(
+                    f"Excel import {name!r} requires exactly one workbook input"
+                )
         storage = (
             project_path(self.storage_path) if self.storage_path is not None else None
         )
@@ -435,17 +572,12 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 )
                 if upstream.startswith("source:")
                 else dg.AssetKey([self.report_id, upstream])
-                for upstream in step.depends_on
+                for upstream in parents[name]
             ]
             run_kwargs: dict[str, Any] = {
                 "asset_name": name,
                 "base_path": context.path,
             }
-            if isinstance(step, ExcelTableStep) and step.source is not None:
-                dependencies.append(
-                    dg.AssetKey([self.report_id, "sources", step.source])
-                )
-                run_kwargs["source_definition"] = self.sources[step.source]
             if isinstance(step, ExcelTableStep):
                 run_kwargs["dbt_models"] = dbt_models
             if isinstance(step, DbtTableStep):
@@ -475,7 +607,13 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                     self.report_id,
                     dg.AssetKey([self.report_id, name]),
                     dependencies,
-                    run,
+                    partial(
+                        self._run_step,
+                        run=run,
+                        name=name,
+                        parents=parents[name],
+                        declarations=declarations,
+                    ),
                     storage_path=storage,
                     validate_paths=validate_paths,
                     period_type=self.period_type,

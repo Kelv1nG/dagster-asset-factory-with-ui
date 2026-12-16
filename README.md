@@ -122,6 +122,10 @@ own file. Reload Dagster definitions after changing YAML configuration.
   total. Targets are compared with actual sales, including regions with none.
   `report_name` and `partition` are built-in template values.
 
+One source add-on can fetch both `.xls` and `.xlsx` files. See the
+[typed node contract](docs/REPORTS.md#typed-sources-and-processing-nodes) and
+[saved report migration](docs/REPORTS.md#migrate-saved-reports).
+
 See [ingestion rules](docs/INGESTION.md) for empty/null columns, supported overrides,
 and conversion failures, and [minimal dbt integration](docs/DBT.md) for execution details.
 
