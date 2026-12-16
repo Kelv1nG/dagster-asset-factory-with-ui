@@ -285,11 +285,21 @@ def validate_policy(
                     elif step["type"] == "excel_table":
                         filenames.append(("inputs", name + ".xlsx"))
                         if step.get("source_path"):
-                            filenames.append(("sources", name + "_source.xlsx"))
-                    elif (
-                        addon := library.addons.get(step["type"])
-                    ) and addon.descriptor.output == "processed_workbook":
-                        filenames.append(("processed", name + ".xlsx"))
+                            filenames.append(
+                                (
+                                    "sources",
+                                    name
+                                    + "_source"
+                                    + Path(step["source_path"]).suffix.lower(),
+                                )
+                            )
+                    elif addon := library.addons.get(step["type"]):
+                        if addon.descriptor.output == "processed_workbook":
+                            filenames.append(("processed", name + ".xlsx"))
+                        filenames.extend(
+                            ("processed", f"{name}.{kind}")
+                            for kind in addon.descriptor.file_types
+                        )
                 for stage, filename in filenames:
                     policy.file_path(
                         report, period, stage, filename, location, variant=key_variant

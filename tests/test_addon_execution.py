@@ -53,7 +53,7 @@ class Transform(AddOnStep):
         path = workspace.processed_dir / (asset_name + ".xlsx")
         workbook.save(path)
         workbook.close()
-        return {"preview_path": str(path), "operation": self.operation}
+        return {"artifact_type": "duckdb", "preview_path": str(path), "operation": self.operation}
 """
 
 
@@ -135,6 +135,8 @@ class AddOnExecutionTest(unittest.TestCase):
                                 "label": "Fixture copy",
                                 "backend": "wb_fixture_transform:Transform",
                                 "output": "processed_workbook",
+                                "input_types": ["duckdb"],
+                                "output_types": ["duckdb"],
                                 "settings": [
                                     {
                                         "key": "operation",

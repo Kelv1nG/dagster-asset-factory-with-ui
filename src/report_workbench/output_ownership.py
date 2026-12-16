@@ -36,7 +36,7 @@ def sandbox_owner(sandbox: Path) -> str:
 
 
 def existing_outputs(directory: Path, stage: str):
-    if stage == "sources":
+    if stage in {"sources", "processed"}:
         # Source add-ons can publish any extension. Outlook archives live in subfolders.
         return (
             path

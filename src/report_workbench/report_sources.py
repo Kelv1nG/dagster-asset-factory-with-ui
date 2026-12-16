@@ -2,6 +2,8 @@
 
 import shutil
 import tempfile
+from collections.abc import Callable
+from contextlib import ExitStack
 from datetime import date
 from pathlib import Path, PureWindowsPath
 from typing import Annotated, Any, Literal, Self
@@ -11,15 +13,19 @@ from pydantic import Field, field_validator, model_validator
 
 from report_workbench.addons import (
     ALLOW_UNAVAILABLE,
+    BUILTINS,
     IDENTIFIER,
     AddOnRegistry,
-    SourceFormat,
+    NodeTypes,
+    Registration,
+    load_registry,
     unavailable_message,
 )
 from report_workbench.inspection_exports import atomic_output
 from report_workbench.output_layout import (
+    exact_path,
     validate_attachment_filename,
-    validate_workbook_filename,
+    validate_source_filename,
 )
 from report_workbench.period_headers import (
     resolve_path_template,
@@ -127,8 +133,11 @@ def copy_source(source: Path, destination: Path) -> None:
     """Publish a complete workbook snapshot while preserving an existing copy on failure."""
     if not source.is_file():
         raise FileNotFoundError(f"Excel source does not exist: {source}")
-    if source.suffix.lower() != ".xlsx":
-        raise ValueError("The POC supports .xlsx sources")
+    if (
+        source.suffix.lower()[1:] not in BUILTINS["source"].output_types
+        or source.suffix.lower() != destination.suffix.lower()
+    ):
+        raise ValueError("Use a matching .xls or .xlsx source and snapshot extension")
     if source.resolve() == destination.resolve():
         raise ValueError(
             "The source original and snapshot destination must be different"
@@ -137,9 +146,76 @@ def copy_source(source: Path, destination: Path) -> None:
         shutil.copyfile(source, temporary)
 
 
+def publish_file(
+    workspace: ReportWorkspace,
+    name: str,
+    descriptor: Registration,
+    produce: Callable[[Path], dict[str, str | int]],
+) -> dict[str, str | int]:
+    """Check a provider's completed file and reported type before atomic publication."""
+    identifier(name)
+    source = descriptor.kind == "source"
+    directory = workspace.sources_dir if source else workspace.processed_dir
+    # Leave the staging directory before committing the replacement. On Windows
+    # a provider that forgot to close its file can fail during cleanup.
+    with (
+        ExitStack() as publication,
+        tempfile.TemporaryDirectory(dir=workspace.directory) as folder,
+    ):
+        staged = Path(folder) / "artifact"
+        metadata = produce(staged)
+        actual = metadata.get("artifact_type")
+        if not isinstance(actual, str) or actual not in descriptor.file_types:
+            raise ValueError(
+                f"{descriptor.id!r} reported {actual!r}, expected one of {list(descriptor.file_types)}"
+            )
+        if (
+            staged.resolve() != staged
+            or not staged.is_file()
+            or not staged.stat().st_size
+        ):
+            raise ValueError(
+                f"{descriptor.id!r} did not produce a complete {actual} file"
+            )
+        filename = f"{name}.{actual}"
+        if workspace.output_policy:
+            destination = workspace.output_policy.file_path(
+                workspace.report_name,
+                workspace.period.key,
+                "sources" if source else "processed",
+                filename,
+                workspace.report_location,
+                variant=workspace.variant,
+            )
+        else:
+            destination = directory / filename
+            if destination.resolve() != destination:
+                raise ValueError("Artifact destination cannot be redirected")
+        temporary = publication.enter_context(atomic_output(destination))
+        shutil.copyfile(staged, temporary)
+        size = temporary.stat().st_size
+    with atomic_output(type_record(workspace, name, source)) as record:
+        record.write_text(actual, encoding="ascii")
+    return {
+        **metadata,
+        "source_path" if source else "artifact_path": str(destination),
+        "size_bytes": size,
+    }
+
+
+def type_record(workspace: ReportWorkspace, name: str, source: bool) -> Path:
+    stage = "sources" if source else "processed"
+    if workspace.sandbox_path and workspace.launch_id:
+        from report_workbench.output_artifacts import ArtifactStore
+
+        return ArtifactStore(workspace.sandbox_path).type_record(
+            workspace.launch_id, stage, name
+        )
+    return exact_path(workspace.directory / "artifacts" / stage / identifier(name))
+
+
 class SourceAddOn(dg.Model, dg.Resolvable):
     id: Annotated[str, Field(pattern=IDENTIFIER)]
-    output_format: SourceFormat
     settings: Annotated[dict[str, Any], dg.Resolver.passthrough()] = Field(
         default_factory=dict
     )
@@ -151,11 +227,7 @@ class SourceAddOn(dg.Model, dg.Resolvable):
             if ALLOW_UNAVAILABLE.get() and not entry:
                 return None
             raise ValueError(unavailable_message(self.id))
-        if self.output_format != entry.descriptor.output_format:
-            raise ValueError(
-                f"Source {self.id!r} requires output format {entry.descriptor.output_format}"
-            )
-        return entry.provider, entry.descriptor.source_settings(self.settings)
+        return entry, entry.descriptor.source_settings(self.settings)
 
     def fetch(
         self, workspace: ReportWorkspace, source_name: str, registry: AddOnRegistry
@@ -163,36 +235,21 @@ class SourceAddOn(dg.Model, dg.Resolvable):
         bound = self.bind(registry)
         if not bound:
             raise ValueError(unavailable_message(self.id))
-        provider, settings = bound
-        destination = workspace.source_path(
-            source_name, f"{source_name}.{self.output_format}"
-        )
-        # Publish only once the provider has finished and staging cleanup has succeeded.
-        with (
-            atomic_output(destination) as temporary,
-            tempfile.TemporaryDirectory(dir=workspace.directory) as directory,
-        ):
-            staged = Path(directory) / destination.name
-            provider(
-                settings=settings,
-                period=workspace.period,
-                variant=workspace.variant,
-                staging_path=staged,
-            )
-            if (
-                staged.resolve() != staged
-                or not staged.is_file()
-                or not staged.stat().st_size
-            ):
-                raise ValueError(
-                    f"Source {self.id!r} did not produce a complete {self.output_format} file"
+        entry, settings = bound
+        provider = entry.provider
+        assert provider is not None
+
+        def produce(staged: Path) -> dict[str, str | int]:
+            return {
+                "artifact_type": provider(
+                    settings=settings,
+                    period=workspace.period,
+                    variant=workspace.variant,
+                    staging_path=staged,
                 )
-            shutil.copyfile(staged, temporary)
-            size = temporary.stat().st_size
-        return {
-            "source_path": str(destination),
-            "size_bytes": size,
-        }
+            }
+
+        return publish_file(workspace, source_name, entry.descriptor, produce)
 
 
 class ReportSource(dg.Model, dg.Resolvable):
@@ -231,13 +288,36 @@ class ReportSource(dg.Model, dg.Resolvable):
             self.filename_for("source")
         return self
 
-    @property
-    def output_format(self) -> str | None:
+    def types(self, registry: AddOnRegistry) -> NodeTypes | None:
         if self.addon:
-            return self.addon.output_format
-        if self.attachment:
-            return Path(self.attachment.output_filename).suffix[1:].lower()
-        return "xlsx" if self.path else None
+            return registry.types_for(self.addon.id)
+        if self.outlook:
+            return BUILTINS["source:outlook"]
+        kind = "source:attachment" if self.attachment else "source"
+        declared = BUILTINS[kind]
+        filename = self.attachment.output_filename if self.attachment else self.path
+        assert filename is not None
+        suffix = Path(filename).suffix[1:].lower()
+        if suffix in declared.output_types:
+            return declared.model_copy(update={"output_types": (suffix,)})
+        if "{{" in filename:
+            return declared
+        raise ValueError(f"{filename!r} must use one of {declared.output_types}")
+
+    def filenames(
+        self,
+        name: str,
+        registry: AddOnRegistry,
+        period: ReportPeriod | None = None,
+        *,
+        variant: str | None = None,
+    ) -> tuple[str, ...]:
+        if self.addon:
+            types = self.types(registry)
+            return (
+                tuple(f"{name}.{kind}" for kind in types.output_types) if types else ()
+            )
+        return (self.filename_for(name, period, variant=variant),)
 
     def filename_for(
         self,
@@ -247,7 +327,7 @@ class ReportSource(dg.Model, dg.Resolvable):
         variant: str | None = None,
     ) -> str:
         if self.addon:
-            return f"{source_name}.{self.addon.output_format}"
+            raise ValueError("Use the published artifact for a source add-on")
         if self.attachment:
             return self.attachment.output_filename
         if self.filename_mode == "original":
@@ -262,8 +342,18 @@ class ReportSource(dg.Model, dg.Resolvable):
             assert self.output_filename is not None
             filename = self.output_filename
         else:
-            filename = source_name + ".xlsx"
-        return validate_workbook_filename(filename)
+            filename = source_name + Path(self.path or "").suffix.lower()
+        if Path(filename).suffix.lower() not in {".xls", ".xlsx"}:
+            raise ValueError("Expected a plain .xls or .xlsx source filename")
+        if (
+            self.path
+            and "{{" not in self.path
+            and Path(filename).suffix.lower() != Path(self.path).suffix.lower()
+        ):
+            raise ValueError(
+                "The original and saved workbook must have the same extension"
+            )
+        return validate_source_filename(filename)
 
     def fetch(
         self,
@@ -284,6 +374,7 @@ class ReportSource(dg.Model, dg.Resolvable):
         copy_source(original, snapshot)
         return {
             "original_path": str(original),
+            "artifact_type": snapshot.suffix[1:].lower(),
             "source_path": str(snapshot),
             "size_bytes": snapshot.stat().st_size,
         }
@@ -301,7 +392,7 @@ def configured_source_filenames(
     if settings.get("outlook"):
         return ()
     if settings.get("addon"):
-        return (ReportSource.model_validate(settings).filename_for(name),)
+        return ReportSource.model_validate(settings).filenames(name, load_registry())
     if attachment := settings.get("attachment"):
         return (validate_attachment_filename(attachment["output_filename"]),)
     source = ReportSource.model_validate(

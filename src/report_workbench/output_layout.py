@@ -38,6 +38,9 @@ def validate_workbook_filename(filename: str) -> str:
 
 
 def validate_source_filename(filename: str) -> str:
+    if filename.lower().endswith(".xls") and not filename.startswith((".", "~$")):
+        validate_segment(filename)
+        return filename
     if filename.lower().endswith(".xlsx"):
         return validate_workbook_filename(filename)
     validate_segment(filename)
@@ -47,6 +50,7 @@ def validate_source_filename(filename: str) -> str:
 
 
 ATTACHMENT_TYPES = {
+    ".xls": "application/vnd.ms-excel",
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     ".pdf": "application/pdf",
     ".ppt": "application/vnd.ms-powerpoint",
@@ -59,7 +63,7 @@ def validate_attachment_filename(filename: str) -> str:
     if Path(filename).suffix.casefold() not in ATTACHMENT_TYPES or filename.startswith(
         (".", "~$")
     ):
-        raise ValueError("Expected a plain .xlsx, .pdf, .ppt or .pptx filename")
+        raise ValueError("Expected a plain .xls, .xlsx, .pdf, .ppt or .pptx filename")
     return filename
 
 
@@ -169,7 +173,7 @@ class OutputPolicy:
         *,
         variant: str | None = None,
     ) -> Path:
-        if stage == "sources":
+        if stage in {"sources", "processed"}:
             validate_source_filename(filename)
         else:
             validate_workbook_filename(filename)

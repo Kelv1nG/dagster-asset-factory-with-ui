@@ -26,14 +26,12 @@ REPORT = "single_row_report"
 JSON_SOURCE = {
     "addon": {
         "id": "period_json",
-        "output_format": "json",
         "settings": {"payload": "[42]"},
     }
 }
 BOOK_SOURCE = {
     "addon": {
         "id": "period_book",
-        "output_format": "xlsx",
         "settings": {"region": "South"},
     }
 }
@@ -91,8 +89,10 @@ class SourceAddOnTest(unittest.TestCase):
         source = original["addons"][0]
         os.environ[CONFIG_ENV] = str(manifest)
         for change in (
-            {"output_format": None},
-            {"output_format": "../json"},
+            {"output_types": []},
+            {"output_types": ["json", "json"]},
+            {"input_types": ["xlsx"]},
+            {"output_types": ["../json"]},
             {"output": "processed_workbook"},
             {"backend": "json:loads"},
         ):
@@ -116,7 +116,6 @@ class SourceAddOnTest(unittest.TestCase):
     def test_settings_and_output_are_checked_against_provider_declaration(self):
         registry = load_registry()
         for change in (
-            {"output_format": "xlsx"},
             {"settings": {"payload": False}},
             {"settings": {"payload": "  "}},
             {"settings": {"backend": "other:fetch"}},
@@ -143,7 +142,12 @@ class SourceAddOnTest(unittest.TestCase):
             "month": "2026-10",
             "end_time": 1,
             "nodes": {"source:feed": "SUCCESS"},
-            "configuration": {"sources": {"feed": JSON_SOURCE}, "steps": {}},
+            "configuration": {
+                "sources": {
+                    "feed": {"addon": {"id": "period_json", "output_format": "json"}}
+                },
+                "steps": {},
+            },
             "output_policy": policy.as_dict(),
         }
         store.reconcile(entry)
@@ -160,9 +164,15 @@ class SourceAddOnTest(unittest.TestCase):
         client = self.enterContext(TestClient(create_app(workspace)))
         public = client.get("/api/workspace").json()["addons"]
         self.assertEqual(
-            [(item["id"], item["kind"], item["output_format"]) for item in public],
-            [("period_json", "source", "json"), ("period_book", "source", "xlsx")],
+            [(item["id"], item["kind"], item["output_types"]) for item in public],
+            [
+                ("period_json", "source", ["json"]),
+                ("period_book", "source", ["xls", "xlsx"]),
+            ],
         )
+        types = client.get("/api/workspace").json()["node_types"]
+        self.assertEqual(types["excel_table"]["input_types"], ["xls", "xlsx"])
+        self.assertEqual(types["period_book"]["output_types"], ["xls", "xlsx"])
         self.assertNotIn("backend", public[0])
         draft = workspace.report(REPORT)
         draft["configuration"].update(sources={"feed": JSON_SOURCE}, steps={})

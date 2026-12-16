@@ -8,3 +8,4 @@ def fetch(*, settings, period, variant, staging_path):
         json.dump(
             {"period": period.key, "payload": json.loads(settings["payload"])}, stream
         )
+    return "json"

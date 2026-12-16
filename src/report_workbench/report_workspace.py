@@ -88,6 +88,14 @@ def project_path(value: str, base: Path = PROJECT_ROOT) -> Path:
 
 
 @dataclass(frozen=True)
+class Artifact:
+    """A published upstream artifact, scoped to the current period and variant."""
+
+    type: str
+    path: Path
+
+
+@dataclass(frozen=True)
 class ReportWorkspace:
     root: Path
     report_name: str
@@ -103,6 +111,8 @@ class ReportWorkspace:
     period_type: PeriodType = "monthly"
     run_id: str | None = None
     launch_id: str | None = None
+    inputs: dict[str, Artifact] = field(default_factory=dict, compare=False)
+    staging_path: Path | None = None
     variant: str | None = None
 
     def __post_init__(self):
@@ -272,7 +282,7 @@ class ReportWorkspace:
         source_key = (
             "source_path" if len(asset_key.path) == 3 else "published_source_path"
         )
-        for key in (source_key, "preview_path", "report_path"):
+        for key in (source_key, "preview_path", "report_path", "artifact_path"):
             if not metadata.get(key):
                 continue
             path = Path(metadata[key])
