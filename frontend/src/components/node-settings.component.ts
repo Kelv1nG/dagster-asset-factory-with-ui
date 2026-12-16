@@ -1,7 +1,7 @@
 import { Component, Input } from '@angular/core';
 import { PreviewInputs } from '../lib/preview';
 import { api } from '../lib/api.js';
-import { TYPES } from '../lib/graph.mjs';
+import { TYPES, compatible, nodesFor, nodeTypes, wouldCycle } from '../lib/graph.mjs';
 import { addonFor, nodeAppearance, nodeType } from '../lib/addons.mjs';
 import { manifestDigest, panels } from '@workbench/addon-registry';
 import { AddOnFieldsComponent } from './addon-fields.component';
@@ -40,6 +40,8 @@ type PatternEntry = { type: 'header' | 'capture' | 'skip_blank'; name?: string }
 })
 export class NodeSettingsComponent {
   @Input() node: any;
+
+  @Input() registry: any;
 
   @Input() addons: any[] = [];
 
@@ -85,17 +87,28 @@ export class NodeSettingsComponent {
   get attachment() { return this.node?.settings.attachment; }
 
   get outlookSources() {
-    return Object.entries<any>(this.config.sources || {}).filter(([, source]) => source.outlook).map(([name]) => name);
+    return nodesFor(this.config).filter(parent => parent.type === 'source' &&
+      compatible(parent, this.node, this.registry)).map(parent => parent.name);
+  }
+
+  get declaration() {
+    return this.node && nodeTypes(this.node, this.registry);
+  }
+
+  get workbookChoices() {
+    if (this.node?.type !== 'excel_table') return [];
+    return nodesFor(this.config)
+      .filter(parent => compatible(parent, this.node, this.registry) && !wouldCycle(this.config, parent.id, this.node.id))
+      .map(parent => ({
+        value: parent.type === 'source' ? parent.name : 'step:' + parent.name,
+        label: parent.name,
+      }));
   }
 
   get upstream() {
-    if (!this.node) return [];
-    const steps = Object.keys(this.config.steps).filter((name) => name !== this.node.id);
-    if (this.node.type !== 'excel_table') {
-      steps.push(...Object.entries<any>(this.config.sources || {}).filter(([, source]) => source.attachment)
-        .map(([name]) => 'source:' + name));
-    }
-    return steps;
+    return nodesFor(this.config).filter(parent => parent.id !== this.node.id &&
+      (parent.type !== 'source' || compatible(parent, this.node, this.registry) ||
+       this.node.settings.depends_on?.includes(parent.id))).map(parent => parent.id);
   }
 
   get fields() {

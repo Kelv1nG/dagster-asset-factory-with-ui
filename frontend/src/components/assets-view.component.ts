@@ -122,8 +122,9 @@ export class AssetsViewComponent {
       return this.outputs.find((file) => file.attachment_revision && file.asset_id === node.id);
     }
     const stage = this.stageFor(node);
-    if (!stage) {
-      return this.outputs.find((file) => file.stage === "processed" && file.asset_id === node.id);
+    if (!stage || node.settings.addon) {
+      return this.outputs.filter(file => file.stage === (stage || 'processed') && file.asset_id === node.id)
+        .sort((a, b) => Number(b.published_at || 0) - Number(a.published_at || 0))[0];
     }
     const name =
       node.type === 'source'

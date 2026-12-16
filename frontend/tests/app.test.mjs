@@ -1,3 +1,4 @@
+import { nodeTypes } from './types.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -147,7 +148,7 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
         .filter(([key]) => settings.shared_reports_path || key.startsWith('local/'))
         .map(([key, value]) => ({ id: value.configuration.report_id, location: key.split('/')[0], steps: Object.keys(value.configuration.steps).length, period_type: value.configuration.period_type, variants: value.configuration.variants }));
       entries.sort((a, b) => Number(b.location === settings.default_location) - Number(a.location === settings.default_location));
-      result = { name: 'analyst-sandbox', path: '/sandbox', reports: entries, report_settings: settings, warnings: [], build_id: buildId, addons, addons_digest: addonsDigest };
+      result = { name: 'analyst-sandbox', path: '/sandbox', reports: entries, report_settings: settings, warnings: [], build_id: buildId, node_types: nodeTypes(addons), addons, addons_digest: addonsDigest };
     } else if (url === '/api/output-preview') {
       const proposal = JSON.parse(options.body);
       if (proposal.output_template?.includes('..')) {
@@ -2589,15 +2590,23 @@ test('source add-ons appear in Add node, reopen with saved settings and filter E
     }
     await app.click('[aria-label="Configure raw"]');
     const choices = [...app.document.querySelectorAll('[data-field="source"] option')].map(option => option.value);
+    assert.equal('output_format' in app.report.configuration.sources.period_book.addon, false);
     assert.ok(choices.includes('period_book'));
     assert.ok(!choices.includes('period_json'));
+    assert.ok(!choices.includes('step:report')); // Would create a cycle.
+    const edgeCount = app.document.querySelectorAll('.edge').length;
+    await app.click('[data-node="source:period_json"] .port-out');
+    await app.click('[data-node="raw"] .port-in');
+    assert.match(app.byId('notice').textContent, /period_json.*json.*raw.*xls, xlsx/);
+    assert.equal(app.document.querySelectorAll('.edge').length, edgeCount);
+    assert.equal(app.document.querySelector('[data-field="source"]').value, 'sales_pack');
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });
 
 test('a missing source add-on keeps its settings and published file accessible', async () => {
   const app = await openApp(undefined, undefined, undefined, {
-    mailSources: { feed: { addon: { id: 'lost_source', output_format: 'json', settings: { key: 'my value' } } } },
+    mailSources: { feed: { addon: { id: 'lost_source', settings: { key: 'my value' } } } },
     outputFiles: [{ stage: 'sources', asset_id: 'source:feed', name: 'feed.json', path: '/sources/feed.json', url: '/api/output-files/feed' }],
   });
   try {

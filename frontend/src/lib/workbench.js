@@ -1,6 +1,6 @@
 import { addonDefaults, addonFor, nodeType, parseAddonField, validateAddonSettings } from './addons.mjs';
 import { api, outputsUrl, reportUrl } from './api.js';
-import { connect, disconnect, nodesFor, edgesFor, removeNode, renameNode, OUTLOOK_CHOICE, ATTACHMENT_CHOICE, isWorkbookSource } from './graph.mjs';
+import { connect, disconnect, nodesFor, edgesFor, removeNode, renameNode, OUTLOOK_CHOICE, ATTACHMENT_CHOICE, isWorkbookSource, validateConnections } from './graph.mjs';
 import { periodFor, PERIOD_TYPES } from './periods.mjs';
 import { FIELD_LABELS, bindingEntries, bindingNameError, bindingsFromYaml, bindingTypes, columnPatternError, excelOutputColumns, excelSelectionMode, normalizeExcelHeader, parseSetting, stopBodyMode } from './settings.js';
 
@@ -185,11 +185,9 @@ export function createWorkbench() {
         }
       }
     }
+    validateConnections(model.config, model.workspace?.node_types);
     const destinations = new Map();
     for (const [name, settings] of Object.entries(model.config.steps)) {
-      if (settings.type === 'excel_table' && settings.source && !isWorkbookSource(sources[settings.source])) {
-        throw new Error(`${name}: Choose a workbook source or an Outlook Attachment with an .xlsx file.`);
-      }
       const addon = addonFor(model.workspace?.addons, settings.type);
       if (addon) validateAddonSettings(addon, settings);
       if (settings.type === 'excel_report' && !bindingsFromYaml(settings)) {
@@ -353,7 +351,15 @@ export function createWorkbench() {
         const owner = destinationOwner(node.id, value);
         if (owner) throw new Error(`${value} is already used by ${owner}.`);
       }
-      if (key === 'extraction_mode') {
+      if (key === 'source') {
+        if (value) {
+          const parent = value.startsWith('step:') ? value.slice(5) : 'source:' + value;
+          connect(model.config, parent, node.id, model.workspace.node_types);
+        } else {
+          delete node.settings.source;
+          delete node.settings.depends_on;
+        }
+      } else if (key === 'extraction_mode') {
         switchExcelSelection(node, value);
       } else if (key === 'stop_body') {
         const settings = node.settings;
@@ -376,7 +382,7 @@ export function createWorkbench() {
           }
         } else settings[value] = marker;
         extractionDrafts.set(settings, inactive);
-      } else if (['source', 'marker_header', 'delivery_folder'].includes(key) && !value.trim()) {
+      } else if (['marker_header', 'delivery_folder'].includes(key) && !value.trim()) {
         delete node.settings[key];
       } else {
         if (key === 'columns' && node.settings.columns?.includes(node.settings.marker_header)
@@ -388,10 +394,9 @@ export function createWorkbench() {
         }
         node.settings[key] = value;
       }
-      if (key === 'source' && value) delete node.settings.source_path;
       if (node.type === 'source' && key === 'filename_mode') {
         if (value === 'original') delete node.settings.output_filename;
-        else node.settings.output_filename ??= `${node.name}.xlsx`;
+        else node.settings.output_filename ??= `${node.name}.${node.settings.path.split(".").pop().toLowerCase()}`;
       }
       if (node.type === 'source' && key === 'output_filename') node.settings.filename_mode = 'custom';
       delete model.invalidValues[draftKey];
@@ -406,7 +411,7 @@ export function createWorkbench() {
 
   function changeConnection(source, target, enabled = true) {
     try {
-      if (enabled) connect(model.config, source, target);
+      if (enabled) connect(model.config, source, target, model.workspace.node_types);
       else disconnect(model.config, source, target);
       notify();
       changed();
@@ -426,7 +431,7 @@ export function createWorkbench() {
     if (addon?.kind === 'source' || ['source', OUTLOOK_CHOICE, ATTACHMENT_CHOICE].includes(type)) {
       config.sources ||= {};
       if (addon?.kind === 'source') {
-        config.sources[name] = { addon: { id: type, output_format: addon.output_format, settings: addonDefaults(addon) } };
+        config.sources[name] = { addon: { id: type, settings: addonDefaults(addon) } };
       } else if (type === OUTLOOK_CHOICE) {
         config.sources[name] = { outlook: { mailbox: '', folder: 'Inbox', subject: '' } };
       } else if (type === ATTACHMENT_CHOICE) {
@@ -438,7 +443,7 @@ export function createWorkbench() {
     } else {
       const settings = {
         excel_table: {
-          source: Object.entries(config.sources || {}).find(([, source]) => isWorkbookSource(source))?.[0] || '',
+          source: Object.entries(config.sources || {}).find(([, source]) => isWorkbookSource(source, model.workspace.node_types))?.[0] || '',
           sheet: 'Sales', columns: [], target_table: `inputs.${name}`,
         },
         dbt_table: { depends_on: firstInput ? [firstInput[0]] : [], dbt_model: name, target_table: `processed.${name}` },

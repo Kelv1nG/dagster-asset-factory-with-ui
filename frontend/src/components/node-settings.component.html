@@ -13,6 +13,9 @@
       >
     </header>
     <div class="inspector-content">
+      @if (declaration; as types) {
+        <p class="inspector-note">Accepts {{ types.input_types.join(', ') || 'no input' }} / Produces {{ types.output_types.join(', ') || 'no output' }}</p>
+      }
       <p class="section-label">CONFIGURATION</p>
       @if (outlook) {
         @for (field of [['mailbox', 'Mailbox'], ['folder', 'Folder'], ['subject', 'Subject']]; track field[0]) {
@@ -157,7 +160,6 @@
                   <wb-setting-field
                     [field]="field"
                     [nodeId]="node.id"
-                    [sources]="config.sources"
                     [invalidValues]="invalidValues"
                     [disabled]="busy"
                     [onchange]="updateField"
@@ -165,7 +167,7 @@
                 }
                 @if (selectionMode === 'table_name') {
                   <p class="group-note"
-                    >Excel Tables use their authored bounds.</p
+                    >Excel Tables use their authored bounds and require .xlsx. For .xls, select headers or a column layout.</p
                   >
                 }
               </div>
@@ -280,7 +282,7 @@
               <wb-setting-field
                 [field]="field"
                 [nodeId]="node.id"
-                [sources]="config.sources"
+                [workbookChoices]="workbookChoices"
                 [invalidValues]="invalidValues"
                 [disabled]="busy"
                 [onchange]="updateField"
@@ -323,7 +325,6 @@
                 <wb-setting-field
                   [field]="field"
                   [nodeId]="node.id"
-                  [sources]="config.sources"
                   [invalidValues]="invalidValues"
                   [disabled]="busy"
                   [onchange]="updateField"
@@ -397,7 +398,6 @@
               value: sourceFilename(node),
             }"
             [nodeId]="node.id"
-            [sources]="config.sources"
             [invalidValues]="invalidValues"
             [disabled]="busy"
             [onchange]="updateField"
@@ -476,9 +476,9 @@
           </div>
         </details>
       }
-      @if (node.type !== 'source') {
+      @if (node.type !== 'source' && node.type !== 'excel_table') {
         <hr />
-        <p class="section-label">RUN AFTER</p>
+        <p class="section-label">INPUTS</p>
         @for (name of upstream; track $index) {
           <label class="dependency-item">
             <input
@@ -492,7 +492,7 @@
           </label>
         }
         <p class="inspector-note"
-          >Dependencies set execution order. SQL and bindings determine which tables a step reads.</p
+          >Connect upstream artifacts. SQL and bindings select the DuckDB tables to read.</p
         >
       }
     </div>

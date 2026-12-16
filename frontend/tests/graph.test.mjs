@@ -2,7 +2,16 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as graph from '../src/lib/graph.mjs';
 
-const { connect, disconnect, edgesFor, layoutFor, nodesFor, removeNode } = graph;
+import { nodeTypes } from './types.mjs';
+const registry = nodeTypes([
+  { id: 'data', output_types: ['json'] },
+  { id: 'sheet', output_types: ['xls', 'xlsx'] },
+  { id: 'normalize', input_types: ['xls', 'xlsx'], output_types: ['xlsx'] },
+  { id: 'consume', input_types: ['xlsx'] },
+  { id: 'parse', input_types: ['json'], output_types: ['json'] },
+]);
+const connect = (config, source, target) => graph.connect(config, source, target, registry);
+const { disconnect, edgesFor, layoutFor, nodesFor, removeNode } = graph;
 
 const sample = () => ({ sources: { workbook: { path: 'source.xlsx' } }, steps: {
   raw: { type: 'excel_table', source: 'workbook' },
@@ -29,10 +38,10 @@ test('workflow node types keep distinct actions under shared processing categori
 });
 test('source connections use the consumer formats and preserve incompatible graphs', () => {
   const config = sample();
-  config.sources.data = { addon: { id: 'data', output_format: 'json', settings: {} } };
-  config.sources.book = { addon: { id: 'sheet', output_format: 'xlsx', settings: {} } };
+  config.sources.data = { addon: { id: 'data', settings: {} } };
+  config.sources.book = { addon: { id: 'sheet', settings: {} } };
   const before = structuredClone(config);
-  assert.throws(() => connect(config, 'source:data', 'raw'), /workbook|xlsx/i);
+  assert.throws(() => connect(config, 'source:data', 'raw'), /json.*xls, xlsx/);
   assert.throws(() => connect(config, 'source:book', 'summary'));
   assert.deepEqual(config, before);
   connect(config, 'source:book', 'raw');
@@ -40,6 +49,32 @@ test('source connections use the consumer formats and preserve incompatible grap
   graph.renameNode(config, 'source:book', 'new_book');
   assert.equal(config.steps.raw.source, 'new_book');
   assert.equal(config.sources.new_book.filename_mode, undefined);
+});
+
+test('all edges use declared types, including processor outputs and a partial overlap', () => {
+  const config = sample();
+  config.sources.data = { addon: { id: 'data' } };
+  config.sources.book = { addon: { id: 'sheet' } };
+  Object.assign(config.steps, {
+    normalize: { type: 'normalize' }, consume: { type: 'consume' }, parse: { type: 'parse' },
+  });
+  connect(config, 'source:book', 'normalize');
+  connect(config, 'normalize', 'consume');
+  connect(config, 'source:book', 'consume');
+  connect(config, 'source:data', 'parse');
+  connect(config, 'normalize', 'raw');
+  assert.equal(config.steps.raw.source, undefined);
+  assert.deepEqual(config.steps.raw.depends_on, ['normalize']);
+  assert.deepEqual(config.steps.normalize.depends_on, ['source:book']);
+  assert.deepEqual(config.steps.consume.depends_on, ['normalize', 'source:book']);
+  assert.deepEqual(config.steps.parse.depends_on, ['source:data']);
+  graph.validateConnections(config, registry);
+  const before = structuredClone(config);
+  assert.throws(() => connect(config, 'parse', 'normalize'), /json.*xls, xlsx/);
+  assert.throws(() => connect(config, 'source:data', 'raw'), /json.*xls, xlsx/);
+  assert.deepEqual(config, before);
+  config.steps.normalize.depends_on.push('parse');
+  assert.throws(() => graph.validateConnections(config, registry), /json.*xls, xlsx/);
 });
 
 test('connections support branches and joins and prevent cycles without changing the graph', () => {
@@ -59,7 +94,7 @@ test('workbook connections update the source reference and only target extractio
   connect(config, 'source:workbook', 'raw');
   assert.equal(config.steps.raw.source, 'workbook');
   assert.equal(config.steps.raw.source_path, undefined);
-  assert.throws(() => connect(config, 'source:workbook', 'summary'), /Excel table/);
+  assert.throws(() => connect(config, 'source:workbook', 'summary'), /xlsx.*duckdb/);
   disconnect(config, 'source:workbook', 'raw');
   assert.equal(config.steps.raw.source, undefined);
 });

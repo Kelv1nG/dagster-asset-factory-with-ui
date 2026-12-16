@@ -1,6 +1,6 @@
 export const TYPES = {
   source: { label: 'Workbook source', category: 'Sources', color: 'blue', symbol: 'file' },
-  excel_table: { label: 'Import workbook data', category: 'Processing', color: 'teal', symbol: 'table', acceptedInputFormats: ['xlsx'] },
+  excel_table: { label: 'Import workbook data', category: 'Processing', color: 'teal', symbol: 'table' },
   dbt_table: { label: 'Transform with SQL', category: 'Processing', color: 'purple', symbol: 'code' },
   excel_report: { label: 'Build Excel report', category: 'Reports', color: 'orange', symbol: 'report' },
 };
@@ -10,14 +10,46 @@ export const ATTACHMENT_CHOICE = 'source:attachment';
 export const OUTLOOK_APPEARANCE = { label: 'Outlook Mail', category: 'Sources', color: 'blue', symbol: 'file' };
 export const ATTACHMENT_APPEARANCE = { label: 'Outlook Attachment', category: 'Sources', color: 'blue', symbol: 'file' };
 
-export function acceptsSource(type, settings) {
-  const format = settings?.addon?.output_format ??
-    (typeof settings?.path === 'string' ? 'xlsx' : settings?.attachment?.output_filename?.split('.').pop()?.toLowerCase());
-  return TYPES[type]?.acceptedInputFormats?.includes(format) ?? false;
+export function nodeTypes(node, registry) {
+  const { settings, type } = node;
+  const kind = type !== 'source' ? type : settings.addon?.id ??
+    (settings.attachment ? ATTACHMENT_CHOICE : settings.outlook ? OUTLOOK_CHOICE : 'source');
+  if (!registry || !Object.hasOwn(registry, kind)) return null;
+  const declaration = registry[kind];
+  if (type !== 'source' || settings.addon || settings.outlook) return declaration;
+  const filename = settings.attachment?.output_filename ?? settings.path ?? '';
+  const suffix = filename.split('.').pop().toLowerCase();
+  if (!declaration.output_types.includes(suffix) && filename.includes('{{')) return declaration;
+  return { ...declaration, output_types: declaration.output_types.filter(value => value === suffix) };
 }
 
-export function isWorkbookSource(settings) {
-  return acceptsSource('excel_table', settings);
+export function compatible(upstream, downstream, registry) {
+  const outputs = nodeTypes(upstream, registry)?.output_types || [];
+  const inputs = nodeTypes(downstream, registry)?.input_types || [];
+  return outputs.some(value => inputs.includes(value));
+}
+
+export function isWorkbookSource(settings, registry) {
+  return compatible({ type: 'source', settings }, { type: 'excel_table', settings: {} }, registry);
+}
+
+function checkTypes(upstream, downstream, registry, saved = false) {
+  if (!upstream || !downstream) throw new Error('Connect existing nodes.');
+  const from = nodeTypes(upstream, registry), to = nodeTypes(downstream, registry);
+  if (!from || !to) {
+    if (saved) return; // Unavailable add-ons remain editable.
+    throw new Error('Enable both nodes to check their input and output types.');
+  }
+  if (!compatible(upstream, downstream, registry)) {
+    throw new Error(`${upstream.name} produces [${from.output_types.join(', ')}], but ${downstream.name} accepts [${to.input_types.join(', ')}].`);
+  }
+}
+
+export function validateConnections(config, registry) {
+  const nodes = new Map(nodesFor(config).map(node => [node.id, node]));
+  for (const edge of edgesFor(config)) {
+    checkTypes(nodes.get(edge.source), nodes.get(edge.target), registry, true);
+  }
 }
 
 export function isNetworkSource(node) {
@@ -46,38 +78,38 @@ export function edgesFor(config) {
   ];
 }
 
-export function connect(config, source, target) {
+export function wouldCycle(config, source, target) {
+  const edges = edgesFor(config);
+  const seen = new Set();
+  function reaches(id) {
+    if (id === source) return true;
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return edges.filter(edge => edge.source === id).some(edge => reaches(edge.target));
+  }
+  return reaches(target);
+}
+
+export function connect(config, source, target, registry) {
   const nodes = nodesFor(config);
   const upstream = nodes.find(node => node.id === source);
   const downstream = nodes.find(node => node.id === target);
   if (!upstream || !downstream) throw new Error('Connect existing nodes.');
   if (source === target) throw new Error('A step cannot depend on itself.');
-  if (downstream.settings.attachment) {
-    if (!upstream.settings.outlook) throw new Error('Connect an Outlook Mail node to this Outlook Attachment.');
+  if (wouldCycle(config, source, target)) throw new Error('That connection would create a cycle.');
+  checkTypes(upstream, downstream, registry);
+  if (downstream.type === 'source') {
     downstream.settings.attachment.mail = upstream.name;
     return;
   }
-  if (downstream.type === 'source') throw new Error('Connect Outlook Mail to an Outlook Attachment node.');
-  if (upstream.type === 'source') {
-    if (acceptsSource(downstream.type, upstream.settings)) {
-      downstream.settings.source = upstream.name;
-      delete downstream.settings.source_path;
-      return;
-    }
-    if (!upstream.settings.attachment || downstream.type === 'excel_table') {
-      throw new Error('Connect a workbook to an Excel table step.');
-    }
-    downstream.settings.depends_on = [...new Set([...(downstream.settings.depends_on || []), source])];
+  if (downstream.type === 'excel_table') {
+    delete downstream.settings.source_path;
+    delete downstream.settings.source;
+    delete downstream.settings.depends_on;
+    if (upstream.type === 'source') downstream.settings.source = upstream.name;
+    else downstream.settings.depends_on = [source];
     return;
   }
-  const edges = edgesFor(config);
-  const reaches = (id, seen = new Set()) => {
-    if (id === source) return true;
-    if (seen.has(id)) return false;
-    seen.add(id);
-    return edges.filter(e => e.source === id).some(e => reaches(e.target, seen));
-  };
-  if (reaches(target)) throw new Error('That connection would create a cycle.');
   const deps = config.steps[target].depends_on || [];
   config.steps[target].depends_on = [...new Set([...deps, source])];
 }
@@ -86,7 +118,7 @@ export function disconnect(config, source, target) {
   if (target.startsWith('source:')) {
     const attachment = config.sources[target.slice(7)]?.attachment;
     if (attachment) delete attachment.mail;
-  } else if (source.startsWith('source:') && config.steps[target].source === source.slice(7)) {
+  } else if (config.steps[target].type === 'excel_table' && source.startsWith('source:') && config.steps[target].source === source.slice(7)) {
     delete config.steps[target].source;
   }
   else config.steps[target].depends_on = (config.steps[target].depends_on || []).filter(id => id !== source);
@@ -145,7 +177,7 @@ export function renameNode(config, oldId, newName) {
   const collection = source ? config.sources : config.steps;
   if (source && !node.settings.addon && !node.settings.outlook && !node.settings.attachment && node.settings.filename_mode == null) {
     node.settings.filename_mode = 'custom';
-    node.settings.output_filename = `${node.name}.xlsx`;
+    node.settings.output_filename = `${node.name}.${node.settings.path?.split(".").pop()?.toLowerCase() || "xlsx"}`;
   }
   const renamed = Object.fromEntries(Object.entries(collection).map(
     ([name, settings]) => [name === node.name ? newName : name, settings],
