@@ -386,6 +386,15 @@ adapter in the Workbench runtime. The mailbox and folder must be readable by tha
 profile, and the Workbench process must have access to the configured UNC paths.
 [Outlook saved message API](https://learn.microsoft.com/en-us/office/vba/api/outlook.namespace.openshareditem)
 
+For a subfolder such as **ORT** under **Inbox**, enter `Inbox\ORT` in the Folder
+field or use `folder: 'Inbox\ORT'` in YAML. Classic Outlook searches only the
+selected folder. The subject must match exactly, including capitalization.
+
+The run log distinguishes a completed search with no matching email from a
+search that could not finish. If Outlook denies access, open the same folder in
+Classic Outlook with the account running Workbench and check read permissions.
+Only a completed search with no matches can trigger the network fallback.
+
 Outlook Attachment outputs support `.xls`, `.xlsx`, `.pdf`, `.ppt`, and `.pptx`. A compatible
 processor declares the extension in `input_types`. Set `depends_on: ["source:briefing"]`
 and read `workspace.inputs["source:briefing"].path`. Use `steps: {}` to save and run

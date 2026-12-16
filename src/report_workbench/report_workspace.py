@@ -11,6 +11,11 @@ from typing import TYPE_CHECKING
 
 import dagster as dg
 
+from report_workbench.outlook_mailbox import (
+    NO_MATCH_MESSAGE,
+    NoMatchingOutlookEmail,
+    OutlookSearchError,
+)
 from report_workbench.output_layout import OutputPolicy, validate_source_filename
 from report_workbench.periods import PeriodType, ReportPeriod
 from report_workbench.variants import validate_variants, variant_segment
@@ -493,7 +498,7 @@ def component_definitions(
             if metadata.get("mail_outcome") == "matched":
                 context.log.info(f"Saved message: {metadata['email_archive_path']}")
             elif metadata.get("mail_outcome") == "no_match":
-                context.log.info("No matching Outlook email")
+                context.log.info(f"{asset_key.path[-1]}: {NO_MATCH_MESSAGE}")
             elif metadata.get("source_origin") == "outlook":
                 context.log.info(
                     f"Retrieved from Outlook email: {metadata['attachment_path']}"
@@ -530,6 +535,8 @@ def component_definitions(
                         context.log.warning(f"Delivery failed: {error}")
             return dg.MaterializeResult(metadata=metadata)
         except Exception as error:
+            if isinstance(error, (OutlookSearchError, NoMatchingOutlookEmail)):
+                context.log.error(f"{asset_key.path[-1]}: {error}")
             raise dg.Failure(
                 description=f"{asset_key.to_user_string()} [{context.partition_key}]: {error}"
             ) from error
