@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "addons": [
+    {
+      "kind": "source",
+      "id": "period_json",
+      "label": "Period JSON",
+      "backend": "period_json:fetch",
+      "output_format": "json",
+      "settings": [
+        {"key": "payload", "label": "JSON payload", "kind": "text", "required": true, "default": "[]"}
+      ]
+    },
+    {
+      "kind": "source",
+      "id": "period_book",
+      "label": "Period workbook",
+      "backend": "period_book:fetch",
+      "output_format": "xlsx",
+      "settings": [
+        {"key": "region", "label": "Region", "kind": "text", "required": true, "default": "North"}
+      ]
+    }
+  ]
+}

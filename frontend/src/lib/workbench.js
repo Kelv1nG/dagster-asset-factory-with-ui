@@ -1,4 +1,4 @@
-import { addonDefaults, addonFor, parseAddonField, validateAddonSettings } from './addons.mjs';
+import { addonDefaults, addonFor, nodeType, parseAddonField, validateAddonSettings } from './addons.mjs';
 import { api, outputsUrl, reportUrl } from './api.js';
 import { connect, disconnect, nodesFor, edgesFor, removeNode, renameNode, OUTLOOK_CHOICE, ATTACHMENT_CHOICE, isWorkbookSource } from './graph.mjs';
 import { periodFor, PERIOD_TYPES } from './periods.mjs';
@@ -125,6 +125,9 @@ export function createWorkbench() {
     model.sql = report.sql;
     model.layout = report.layout;
     model.config.steps ||= {};
+    for (const source of Object.values(model.config.sources || {})) {
+      if (source.addon) source.addon.settings ??= {};
+    }
     model.selected = model.config.steps.raw ? 'raw' : Object.keys(model.config.steps)[0] || nodesFor(model.config)[0]?.id;
     model.selectedRun = null;
     model.invalidValues = {};
@@ -164,10 +167,14 @@ export function createWorkbench() {
       throw new Error('Correct the highlighted settings before saving.');
     }
     const sources = model.config.sources || {};
-    if (!Object.keys(model.config.steps).length && !Object.values(sources).some((source) => source.outlook || source.attachment)) {
+    if (!Object.keys(model.config.steps).length && !Object.values(sources).some((source) => source.outlook || source.attachment || source.addon)) {
       throw new Error('Add at least one processing step before saving.');
     }
     for (const [name, source] of Object.entries(sources)) {
+      if (source.addon) {
+        const addon = addonFor(model.workspace?.addons, source.addon.id);
+        if (addon) validateAddonSettings(addon, source.addon.settings);
+      }
       if (source.outlook && ![source.outlook.mailbox, source.outlook.folder, source.outlook.subject].every((value) => value?.trim())) {
         throw new Error(`${name}: Enter an Outlook mailbox, folder and subject.`);
       }
@@ -322,14 +329,15 @@ export function createWorkbench() {
       changed();
       return;
     }
-    const addon = addonFor(model.workspace?.addons, node.type);
+    const addon = addonFor(model.workspace?.addons, nodeType(node));
     if (addon) {
+      const settings = node.type === 'source' ? node.settings.addon.settings : node.settings;
       const field = addon.settings.find((item) => item.key === key);
       if (!field) return;
       try {
         const value = parseAddonField(field, text);
-        if (value === undefined) delete node.settings[key];
-        else node.settings[key] = value;
+        if (value === undefined) delete settings[key];
+        else settings[key] = value;
         delete model.invalidValues[draftKey];
         notify();
       } catch (error) {
@@ -414,9 +422,12 @@ export function createWorkbench() {
     const firstInput = type === 'dbt_table'
       ? Object.entries(config.steps).find(([, step]) => step.type === 'excel_table' && step.target_table)
       : null;
-    if (['source', OUTLOOK_CHOICE, ATTACHMENT_CHOICE].includes(type)) {
+    const addon = addonFor(model.workspace?.addons, type);
+    if (addon?.kind === 'source' || ['source', OUTLOOK_CHOICE, ATTACHMENT_CHOICE].includes(type)) {
       config.sources ||= {};
-      if (type === OUTLOOK_CHOICE) {
+      if (addon?.kind === 'source') {
+        config.sources[name] = { addon: { id: type, output_format: addon.output_format, settings: addonDefaults(addon) } };
+      } else if (type === OUTLOOK_CHOICE) {
         config.sources[name] = { outlook: { mailbox: '', folder: 'Inbox', subject: '' } };
       } else if (type === ATTACHMENT_CHOICE) {
         config.sources[name] = { attachment: { filename: '', output_filename: `${name}.xlsx` } };
@@ -436,7 +447,6 @@ export function createWorkbench() {
           table_bindings: {}, row_bindings: {}, scalar_bindings: {},
         },
       }[type];
-      const addon = addonFor(model.workspace?.addons, type);
       config.steps[name] = { type, ...(addon ? addonDefaults(addon) : settings) };
       if (type === 'dbt_table') {
         model.sql[name] = `select *\nfrom ${firstInput?.[1].target_table || 'inputs.data'}\n`;

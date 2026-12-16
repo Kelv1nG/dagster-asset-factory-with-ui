@@ -1,0 +1,24 @@
+type: report_workbench.components.report.ReportComponent
+attributes:
+  report_id: source_demo
+  period_type: monthly
+  sources:
+    feed:
+      addon:
+        id: period_json
+        output_format: json
+        settings:
+          payload: '[42]'
+    metrics:
+      addon:
+        id: period_book
+        output_format: xlsx
+        settings:
+          region: South
+  steps:
+    raw:
+      type: excel_table
+      source: metrics
+      sheet: Sales
+      columns: [region, period]
+      target_table: inputs.sales

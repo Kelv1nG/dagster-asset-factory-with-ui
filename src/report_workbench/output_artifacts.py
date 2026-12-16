@@ -13,7 +13,7 @@ from report_workbench.output_layout import (
     OutputPolicy,
     exact_path,
     validate_identity,
-    validate_workbook_filename,
+    validate_source_filename,
 )
 from report_workbench.output_ownership import (
     MARKER,
@@ -21,10 +21,7 @@ from report_workbench.output_ownership import (
     claim_directory,
     output_identity,
 )
-from report_workbench.period_headers import (
-    resolve_raw_period_path,
-    resolve_report_filename,
-)
+from report_workbench.period_headers import resolve_report_filename
 from report_workbench.periods import ReportPeriod
 from report_workbench.report_library import atomic_text
 from report_workbench.variants import validate_variant
@@ -383,7 +380,7 @@ class ArtifactStore:
         variant: str | None = None,
     ) -> Path | None:
         validate_identity(report, period, location)
-        filename = validate_workbook_filename(filename or name + ".xlsx")
+        filename = validate_source_filename(filename or name + ".xlsx")
         entries = [
             entry
             for entry in self.entries()
@@ -469,21 +466,16 @@ class ArtifactStore:
                 elif source_config.get("attachment") or source_config.get("outlook"):
                     continue
                 else:
-                    from report_workbench.report_sources import ReportSource
+                    from report_workbench.report_sources import (
+                        configured_source_filenames,
+                    )
 
                     try:
                         period = ReportPeriod.parse(entry["month"])
-                        filename = ReportSource(
-                            **{
-                                **source_config,
-                                "path": resolve_raw_period_path(
-                                    source_config.get("path", ""),
-                                    period,
-                                    variant=variant,
-                                ),
-                            }
-                        ).filename_for(source_name)
-                    except (TypeError, ValueError):
+                        (filename,) = configured_source_filenames(
+                            source_name, source_config, period, variant=variant
+                        )
+                    except (KeyError, TypeError, ValueError):
                         continue
                 outputs.append(("sources", filename))
             elif asset in config.get("steps", {}):

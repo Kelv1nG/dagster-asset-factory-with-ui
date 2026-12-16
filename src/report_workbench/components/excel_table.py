@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 from pathlib import Path
-from typing import Annotated, Literal, Self
+from typing import Annotated, ClassVar, Literal, Self
 
 import dagster as dg
 import duckdb
@@ -91,6 +91,7 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
         target_table: Destination in schema.table form, such as inputs.sales.
     """
 
+    accepted_input_formats: ClassVar = frozenset({"xlsx"})
     type: Literal["excel_table"] = "excel_table"
     depends_on: list[str] = Field(default_factory=list)
     source: Annotated[str, Field(min_length=1)] | None = None

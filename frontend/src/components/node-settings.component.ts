@@ -1,8 +1,8 @@
 import { Component, Input } from '@angular/core';
 import { PreviewInputs } from '../lib/preview';
 import { api } from '../lib/api.js';
-import { TYPES, OUTLOOK_APPEARANCE, ATTACHMENT_APPEARANCE } from '../lib/graph.mjs';
-import { addonFor, stepAppearance } from '../lib/addons.mjs';
+import { TYPES } from '../lib/graph.mjs';
+import { addonFor, nodeAppearance, nodeType } from '../lib/addons.mjs';
 import { manifestDigest, panels } from '@workbench/addon-registry';
 import { AddOnFieldsComponent } from './addon-fields.component';
 import { AddOnPanelComponent } from './addon-panel.component';
@@ -78,9 +78,7 @@ export class NodeSettingsComponent {
   @Input() onrun: any;
 
   get type() {
-    if (this.outlook) return OUTLOOK_APPEARANCE;
-    if (this.attachment) return ATTACHMENT_APPEARANCE;
-    return this.node ? stepAppearance(this.node.type, this.addons) : null;
+    return this.node ? nodeAppearance(this.node, this.addons) : null;
   }
 
   get outlook() { return this.node?.settings.outlook; }
@@ -101,7 +99,7 @@ export class NodeSettingsComponent {
   }
 
   get fields() {
-    return this.node && !this.outlook && !this.attachment && Object.hasOwn(TYPES, this.node.type) ? fieldsFor(this.node) : [];
+    return this.node && !this.outlook && !this.attachment && Object.hasOwn(TYPES, nodeType(this.node)) ? fieldsFor(this.node) : [];
   }
 
   outputPreview: any = null;
@@ -169,10 +167,16 @@ export class NodeSettingsComponent {
     };
   }
 
-  get addon() { return addonFor(this.addons, this.node?.type); }
+  get addon() { return addonFor(this.addons, nodeType(this.node)); }
+
+  get addonNode() {
+    return this.node.type === 'source'
+      ? { ...this.node, type: nodeType(this.node), settings: this.node.settings.addon.settings }
+      : this.node;
+  }
 
   get unavailable() {
-    return this.node && !Object.hasOwn(TYPES, this.node.type) && !this.addon;
+    return this.node && !Object.hasOwn(TYPES, nodeType(this.node)) && !this.addon;
   }
 
   get hasPanel() {

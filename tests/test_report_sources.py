@@ -53,6 +53,7 @@ class ReportSourceTest(unittest.TestCase):
                         root / "runtime", month=month, report_name="sales"
                     )
                     metadata = source.fetch(target, "pack", base_path=root)
+                    assert isinstance(metadata["original_path"], str)
                     self.assertTrue(
                         Path(metadata["original_path"]).samefile(originals[month])
                     )
@@ -164,7 +165,7 @@ class ReportSourceTest(unittest.TestCase):
             },
         ):
             with self.subTest(settings=settings), self.assertRaises(ValueError):
-                ReportSource(**settings)
+                ReportSource.model_validate(settings)
         with self.assertRaises(ValueError):
             ReportSource(path="bad:name.xlsx", filename_mode="original").filename_for(
                 "pack"

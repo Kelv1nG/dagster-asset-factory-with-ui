@@ -334,13 +334,8 @@ def preview(
             )
     from report_workbench.report_library import read_configuration
 
-    base = (
-        library.local
-        if location == "local"
-        else Path(merged["shared_reports_path"])
-        if merged.get("shared_reports_path")
-        else None
-    )
+    shared = merged.get("shared_reports_path")
+    base = library.local if location == "local" else Path(shared) if shared else None
     config = None
     if base is not None and (base / report / "defs.yaml").is_file():
         config = read_configuration(base / report)

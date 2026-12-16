@@ -82,7 +82,7 @@ class RowBindingTest(unittest.TestCase):
         for name, other_bindings, error in (
             ("shared", {"table_bindings": {"shared": "SELECT 2"}}, "must be unique"),
             ("shared", {"scalar_bindings": {"shared": "SELECT 2"}}, "must be unique"),
-            ("report_name", {}, "cannot replace report_name"),
+            ("report_name", {}, "cannot replace.*report_name"),
             ("partition", {}, "cannot replace.*partition"),
             ("two words", {}, "Invalid identifier.*two words"),
             ("_private", {}, "Row binding '_private'.*template"),

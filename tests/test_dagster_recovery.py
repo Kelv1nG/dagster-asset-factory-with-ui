@@ -20,11 +20,16 @@ class DagsterRecoveryTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="native recovery ") as directory:
             root = Path(directory)
             fixture = Path(__file__).parent / "fixtures/crashing_workbench.py"
+            # The fixture imports tests.report_helpers from a temporary working directory.
+            env = dict(os.environ)
+            env["PYTHONPATH"] = os.pathsep.join(
+                filter(None, (str(fixture.resolve().parents[2]), env.get("PYTHONPATH")))
+            )
             with (root / "owner.log").open("w", encoding="utf-8") as log:
                 owner = OwnedProcessTree.start(
                     [sys.executable, str(fixture), str(root)],
                     cwd=root,
-                    env=dict(os.environ),
+                    env=env,
                     stdout=log,
                 )
                 try:

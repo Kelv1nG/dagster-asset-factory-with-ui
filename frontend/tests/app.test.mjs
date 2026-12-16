@@ -2558,6 +2558,60 @@ test('YAML-controlled binding maps keep every binding read-only during unrelated
   } finally { app.close(); }
 });
 
+test('source add-ons appear in Add node, reopen with saved settings and filter Excel sources', async () => {
+  const { addons } = JSON.parse(readFileSync(new URL('../../examples/source_addons/addons.json', import.meta.url)));
+  const app = await openApp(undefined, undefined, undefined, { addons });
+  try {
+    for (const [id, label, key, value] of [
+      ['period_json', 'Period JSON', 'payload', '[42]'],
+      ['period_book', 'Period workbook', 'region', 'South'],
+    ]) {
+      await app.click('#add-step');
+      const selector = `[data-add="${id}"]`;
+      assert.equal(app.document.querySelector(selector).textContent, label);
+      await app.click(selector);
+      app.byId('new-name').value = id;
+      app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+      app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+      await tick();
+      assert.ok(app.document.querySelector(`[data-node="source:${id}"]`));
+      const input = app.document.querySelector(`[data-addon-field="${key}"]`);
+      input.value = value;
+      input.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    }
+    await app.click('#save');
+    await waitFor(() => app.report.configuration.sources.period_book);
+    await app.click('[data-report="monthly_sales"]');
+    for (const [name, key, value] of [['period_json', 'payload', '[42]'], ['period_book', 'region', 'South']]) {
+      await app.click(`[aria-label="Configure ${name}"]`);
+      assert.equal(app.document.querySelector(`[data-addon-field="${key}"]`).value, value);
+      assert.equal(app.document.querySelector('[data-field="path"]'), null);
+    }
+    await app.click('[aria-label="Configure raw"]');
+    const choices = [...app.document.querySelectorAll('[data-field="source"] option')].map(option => option.value);
+    assert.ok(choices.includes('period_book'));
+    assert.ok(!choices.includes('period_json'));
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('a missing source add-on keeps its settings and published file accessible', async () => {
+  const app = await openApp(undefined, undefined, undefined, {
+    mailSources: { feed: { addon: { id: 'lost_source', output_format: 'json', settings: { key: 'my value' } } } },
+    outputFiles: [{ stage: 'sources', asset_id: 'source:feed', name: 'feed.json', path: '/sources/feed.json', url: '/api/output-files/feed' }],
+  });
+  try {
+    await app.click('[aria-label="Configure feed"]');
+    assert.match(app.byId('inspector').textContent, /lost_source.*unavailable/i);
+    assert.match(app.byId('inspector').textContent, /my value/);
+    assert.equal(app.byId('run-asset').disabled, true);
+    assert.match(app.document.querySelector('[data-node="source:feed"]').textContent, /Sources/);
+    await app.click('#tab-assets');
+    assert.ok(app.document.querySelector('a[href="/api/output-files/feed"]'));
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
 test('workplace settings defaults, validation, and published previews use the manifest', async () => {
   const outputFiles = [];
   const app = await openApp(undefined, undefined, undefined, {

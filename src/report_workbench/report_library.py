@@ -140,9 +140,12 @@ def reference_path(folder: Path, value: str) -> Path:
 
 
 def read_configuration(folder: Path) -> dict:
-    return yaml.safe_load((folder / "defs.yaml").read_text(encoding="utf-8"))[
+    config = yaml.safe_load((folder / "defs.yaml").read_text(encoding="utf-8"))[
         "attributes"
     ]
+    # Match ReportComponent's default for source-only definitions.
+    config.setdefault("steps", {})
+    return config
 
 
 def model_path(folder: Path, step: dict) -> Path:
@@ -903,6 +906,7 @@ class ReportLibrary:
 
             check_revision()
             configuration = data["configuration"]
+            configuration.setdefault("steps", {})
             if configuration["report_id"] != report_id:
                 raise ValueError("Save a copy to use a different report ID")
             saved = read_configuration(folder)

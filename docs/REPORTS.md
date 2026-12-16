@@ -126,8 +126,9 @@ the same DuckDB database for the chosen period and variant. A period-only
 report uses `workspaces/<report_id>/<period>/data.duckdb`. Named sources add fetch
 assets such as `monthly_sales/sources/sales_pack` in the same group and partitions.
 
-Report and step identifiers must match `[A-Za-z_][A-Za-z0-9_]*`. A report must have
-at least one step. Repeated step or source names in `defs.yaml` fail with the duplicate name
+Report and step identifiers must match `[A-Za-z_][A-Za-z0-9_]*`. A report can
+omit processing steps when it has a source add-on or an Outlook source.
+Repeated step or source names in `defs.yaml` fail with the duplicate name
 and source location rather than silently overwriting a step. Moving or renaming
 the report folder leaves its identity
 unchanged. To register a copied report alongside the original, change its
@@ -150,7 +151,7 @@ selects a month-specific filename. Both named `sources.<name>.path` and direct
 `source_path` resolve using the selected reporting period. The grammar is documented in
 [Excel ingestion](INGESTION.md); bare `{{ reporting_period:MMDD }}` is invalid.
 
-`sources` maps a source name to its original workbook `path`. An `excel_table` step
+For a workbook on disk, `sources` maps a source name to its original workbook `path`. An `excel_table` step
 uses `source: <name>` to read its fetched copy; its source asset dependency is added
 automatically. The original is copied atomically before extraction, and the three
 demo tables share one `sales_pack.xlsx` snapshot. Unknown source references and
@@ -196,6 +197,51 @@ must be configured; its generated snapshot name must not collide with a named so
 The template's built-in `report_name` receives the report ID, preserving the
 existing template API. The built-in `partition` and SQL `$partition_start` /
 `$partition_end` parameters retain their existing meanings.
+
+### Source add-ons
+
+Set `WORKBENCH_ADDONS_CONFIG` to the absolute path of a trusted version 1
+[manifest](../examples/source_addons/addons.json). Each source declares
+`kind: "source"`, a unique `id`, its Add node `label`, a `module:function` backend,
+and an `output_format` such as `json` or `xlsx` (lowercase letters and digits,
+without a dot). The optional `settings` list uses the existing text, checkbox
+and select fields. Entries without `kind` remain processing add-ons.
+
+The [example report](../examples/source_addons/source_demo/defs.yaml) saves
+each provider ID, format and settings under `sources.<name>.addon`. Workbench
+checks the saved format against the manifest. Keep secrets outside the report.
+Reports retain their settings when a provider is missing. A run that needs
+that provider identifies it by ID.
+
+Keep the provider and its dependencies in a separate Python package available
+to Workbench and its workers. The synchronous function receives four keyword
+arguments and writes one completed file to `staging_path` (a `pathlib.Path`).
+`settings` contains validated values and defaults. `period` supplies the key,
+period type, start date, exclusive end date and last day. `variant` is the
+selected key or `None`. Close the file before returning and raise an exception
+on failure. Workbench checks for a nonempty regular file, then atomically
+publishes it under the report's source output policy as `<name>.<format>`.
+The provider is responsible for the file contents.
+
+From the repository root with the project environment set up, use PowerShell
+to try both packages in a separate workspace. The copy runs only on first use.
+
+```powershell
+$examples = (Resolve-Path .\examples\source_addons).Path
+$env:WORKBENCH_ADDONS_CONFIG = "$examples\addons.json"
+$reports = ".\.cache\source-demo\reports"
+New-Item -ItemType Directory -Force -Path $reports | Out-Null
+if (!(Test-Path "$reports\source_demo")) {
+    Copy-Item "$examples\source_demo" $reports -Recurse
+}
+uv run --no-sync --with "$examples\json_source" --with "$examples\workbook_source" python -m report_workbench.ui --workspace .\.cache\source-demo
+```
+
+Open **source_demo** and select **feed** → **Run this asset** to download
+`feed.json` from **Assets**. Run the report to publish `metrics.xlsx` and
+import the **Sales** sheet into `inputs.sales`. **Import workbook data** accepts
+`xlsx` sources. The JSON file needs no consumer. Both providers are available
+under **Add node** as **Period JSON** and **Period workbook**.
 
 ### Outlook Mail and Outlook Attachment sources
 

@@ -19,23 +19,32 @@ class ExecutionApiTest(unittest.TestCase):
         self.addCleanup(self.workspace.close)
 
     def test_run_request_preserves_the_selected_asset(self):
-        with patch.object(
-            self.workspace, "launch", return_value={"id": "run"}
-        ) as launch:
-            status, body = http(
-                self.workspace,
-                "/api/runs",
-                "POST",
-                {
-                    "report_id": "monthly_sales",
-                    "month": "2026-10",
-                    "asset_id": "summary",
-                },
-            )
-        self.assertEqual(status, 200, body)
-        launch.assert_called_once_with(
-            "monthly_sales", "2026-10", "local", None, asset_id="summary"
-        )
+        for asset in ("summary", "source:sales_pack"):
+            with (
+                self.subTest(asset=asset),
+                patch.object(
+                    self.workspace, "launch", return_value={"id": "run"}
+                ) as launch,
+            ):
+                status, body = http(
+                    self.workspace,
+                    "/api/runs",
+                    "POST",
+                    {
+                        "report_id": "monthly_sales",
+                        "month": "2026-10",
+                        "asset_id": asset,
+                    },
+                )
+                self.assertEqual(status, 200, body)
+                launch.assert_called_once_with(
+                    "monthly_sales",
+                    "2026-10",
+                    "local",
+                    None,
+                    asset_id=asset,
+                    variant=None,
+                )
 
     def test_cancel_route_uses_the_application_launch_id(self):
         with patch.object(

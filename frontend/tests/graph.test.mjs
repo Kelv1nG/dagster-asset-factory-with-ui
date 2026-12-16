@@ -27,6 +27,21 @@ test('workflow node types keep distinct actions under shared processing categori
   assert.equal(graph.isNetworkSource({ type: 'source', settings: { path: 'source.xlsx' } }), false);
   assert.equal(graph.isNetworkSource({ type: 'excel_table', settings: { source_path: String.raw`\\server\share\book.xlsx` } }), false);
 });
+test('source connections use the consumer formats and preserve incompatible graphs', () => {
+  const config = sample();
+  config.sources.data = { addon: { id: 'data', output_format: 'json', settings: {} } };
+  config.sources.book = { addon: { id: 'sheet', output_format: 'xlsx', settings: {} } };
+  const before = structuredClone(config);
+  assert.throws(() => connect(config, 'source:data', 'raw'), /workbook|xlsx/i);
+  assert.throws(() => connect(config, 'source:book', 'summary'));
+  assert.deepEqual(config, before);
+  connect(config, 'source:book', 'raw');
+  assert.equal(config.steps.raw.source, 'book');
+  graph.renameNode(config, 'source:book', 'new_book');
+  assert.equal(config.steps.raw.source, 'new_book');
+  assert.equal(config.sources.new_book.filename_mode, undefined);
+});
+
 test('connections support branches and joins and prevent cycles without changing the graph', () => {
   const config = sample();
   connect(config, 'products', 'summary');

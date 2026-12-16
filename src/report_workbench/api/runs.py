@@ -13,6 +13,7 @@ from report_workbench.batch_runs import BatchConflict
 from report_workbench.output_artifacts import ArtifactStore
 from report_workbench.output_downloads import workbook_response
 from report_workbench.output_layout import (
+    ATTACHMENT_TYPES,
     STAGES,
     exact_path,
     validate_identity,
@@ -148,7 +149,9 @@ def list_outputs(
                     pass
                 if delivered is not None:
                     file["open_path"] = str(delivered)
-            if file["available"] or delivered is not None:
+            if (file["available"] or delivered is not None) and Path(
+                file["name"]
+            ).suffix.casefold() in ATTACHMENT_TYPES:
                 file["open_url"] = file["url"] if legacy else file["url"] + "/open"
     return files
 
@@ -178,6 +181,8 @@ def open_output(artifact_id: str, workspace: WorkspaceDependency) -> dict[str, b
         path = DeliveryStore(workspace.root).delivered_path(artifact)
         if path is None:
             path = store.download(artifact_id)
+        if path.suffix.casefold() not in ATTACHMENT_TYPES:
+            raise ValueError("This file type is download-only")
     except (OSError, ValueError, KeyError, TypeError):
         raise HTTPException(
             status_code=404, detail="The workbook is unavailable."

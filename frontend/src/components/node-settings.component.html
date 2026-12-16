@@ -57,18 +57,18 @@
         <p class="group-note">Network fallback applies when the Outlook Mail search finds no match.</p>
       }
       @if (unavailable) {
-        <p class="notice" role="status">Workplace add-on {{ node.type }} is unavailable. Enable it to run this step.</p>
+        <p class="notice" role="status">Workplace add-on {{ addonNode.type }} is unavailable. Enable it to run this node.</p>
         <pre>{{ savedAddonSettings() }}</pre>
       }
       @if (addon) {
         @if (hasPanel) {
-          <wb-addon-panel [addonId]="addon.id" [node]="node" [invalidValues]="invalidValues"
+          <wb-addon-panel [addonId]="addon.id" [node]="addonNode" [invalidValues]="invalidValues"
             [busy]="busy" [update]="updateField"></wb-addon-panel>
         } @else {
           @if (addon.panel) {
             <p class="notice" role="status">The custom panel is unavailable for this manifest. Using standard settings.</p>
           }
-          <wb-addon-fields [fields]="addon.settings" [node]="node" [invalidValues]="invalidValues"
+          <wb-addon-fields [fields]="addon.settings" [node]="addonNode" [invalidValues]="invalidValues"
             [busy]="busy" [update]="updateField"></wb-addon-fields>
         }
       }
@@ -373,7 +373,7 @@
           [onchange]="handleReportBindingsChange"
         ></wb-report-bindings>
       }
-      @if (node.type === 'source' && !outlook && !attachment) {
+      @if (node.type === 'source' && !outlook && !attachment && !node.settings.addon) {
         <label class="field">
           <span>Saved copy filename</span>
           <select

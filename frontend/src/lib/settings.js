@@ -111,6 +111,7 @@ export function fieldsFor(node) {
 }
 
 export function sourceFilename(node) {
+  if (node.settings.addon) return `${node.name}.${node.settings.addon.output_format}`;
   if (node.settings.filename_mode === 'original') {
     return node.settings.path.split(/[\\/]/).pop();
   }

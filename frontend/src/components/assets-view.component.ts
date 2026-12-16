@@ -1,11 +1,10 @@
 import { Component, Input } from '@angular/core';
 import { api } from '../lib/api.js';
-import { addonFor, stepAppearance } from '../lib/addons.mjs';
+import { addonFor, nodeAppearance } from '../lib/addons.mjs';
 import { sourceFilename } from '../lib/settings.js';
 import { IconComponent } from './icon.component';
 import { StatusBadgeComponent } from './status-badge.component';
 import { OutlookOriginComponent } from './outlook-origin.component';
-import { OUTLOOK_APPEARANCE, ATTACHMENT_APPEARANCE } from '../lib/graph.mjs';
 
 @Component({
   selector: 'wb-assets-view',
@@ -157,9 +156,7 @@ export class AssetsViewComponent {
   readonly api = api;
 
   appearance(node: any) {
-    if (node.settings.outlook) return OUTLOOK_APPEARANCE;
-    if (node.settings.attachment) return ATTACHMENT_APPEARANCE;
-    return stepAppearance(node.type, this.addons);
+    return nodeAppearance(node, this.addons);
   }
 
   readonly sourceFilename = sourceFilename;

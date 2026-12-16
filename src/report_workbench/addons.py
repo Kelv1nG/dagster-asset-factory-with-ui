@@ -1,6 +1,7 @@
 """Load explicitly configured workplace steps and pin their registry for workers."""
 
 import hashlib
+import inspect
 import json
 import os
 import re
@@ -11,11 +12,12 @@ from dataclasses import dataclass
 from functools import lru_cache
 from importlib import import_module
 from pathlib import Path
-from typing import Literal, get_args, get_origin
+from typing import Annotated, Literal, Protocol, get_args, get_origin
 
 import dagster as dg
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
+from report_workbench.periods import ReportPeriod
 from report_workbench.report_workspace import ReportWorkspace
 
 CONFIG_ENV = "WORKBENCH_ADDONS_CONFIG"
@@ -25,12 +27,14 @@ BUNDLED_UI = "workplace-ui"
 ALLOW_UNAVAILABLE = ContextVar("allow_unavailable_workplace_addons", default=False)
 BUILTIN_STEPS = frozenset({"excel_table", "dbt_table", "excel_report"})
 IDENTIFIER = r"^[A-Za-z_][A-Za-z0-9_]*$"
+SourceFormat = Annotated[str, Field(pattern=r"^[a-z0-9]+$")]
 IMPORT_PATH = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*:[A-Za-z_]\w*", re.ASCII)
 
 
 class AddOnStep(dg.Model, dg.Resolvable):
     """Base settings and execution interface for workplace processing steps."""
 
+    type: str
     depends_on: list[str] = Field(default_factory=list)
     target_table: str | None = None
 
@@ -44,7 +48,6 @@ class UnavailableAddOnStep(AddOnStep):
     """Keep the original settings while an add-on is absent from Workbench."""
 
     model_config = ConfigDict(extra="allow")
-    type: str
 
     def run(
         self, workspace: ReportWorkspace, asset_name: str, base_path: Path
@@ -115,6 +118,17 @@ class Panel(ManifestModel):
         return self
 
 
+class SourceProvider(Protocol):
+    def __call__(
+        self,
+        *,
+        settings: dict,
+        period: ReportPeriod,
+        variant: str | None,
+        staging_path: Path,
+    ) -> None: ...
+
+
 class Registration(ManifestModel):
     id: str = Field(pattern=IDENTIFIER)
     label: str = Field(min_length=1)
@@ -123,16 +137,48 @@ class Registration(ManifestModel):
     settings: tuple[Setting, ...] = ()
     panel: Panel | None = None
     output: Literal["processed_workbook"] | None = None
+    kind: Literal["processing", "source"] = "processing"
+    output_format: SourceFormat | None = None
 
     @model_validator(mode="after")
     def validate_settings(self):
+        if self.kind == "source":
+            if not self.output_format or self.output:
+                raise ValueError(
+                    "Source add-ons require output_format and cannot declare output"
+                )
+        elif self.output_format:
+            raise ValueError("Only source add-ons declare output_format")
         if len({setting.key for setting in self.settings}) != len(self.settings):
             raise ValueError("Setting keys must be unique")
         if not IMPORT_PATH.fullmatch(self.backend):
             raise ValueError(
-                "Backend must be an installed module and class in module:Class form"
+                "Backend must be an installed entry point in module:name form"
             )
         return self
+
+    def source_settings(self, values: dict) -> dict:
+        settings = {}
+        unknown = values.keys() - {field.key for field in self.settings}
+        if unknown:
+            raise ValueError(f"Unknown settings for {self.id}: {sorted(unknown)}")
+        for field in self.settings:
+            value = values.get(field.key, field.default)
+            if value is None and not field.required:
+                continue
+            valid = (
+                isinstance(value, bool)
+                if field.kind == "checkbox"
+                else (
+                    isinstance(value, str)
+                    and (not field.required or bool(value.strip()))
+                    and (field.kind != "select" or value in field.options)
+                )
+            )
+            if not valid:
+                raise ValueError(f"Invalid setting {field.label!r} for {self.id}")
+            settings[field.key] = value
+        return settings
 
 
 class Manifest(ManifestModel):
@@ -143,7 +189,8 @@ class Manifest(ManifestModel):
 @dataclass(frozen=True)
 class AddOn:
     descriptor: Registration
-    step: type[AddOnStep]
+    step: type[AddOnStep] | None = None
+    provider: SourceProvider | None = None
 
 
 @dataclass(frozen=True)
@@ -166,7 +213,14 @@ class AddOnRegistry:
             {
                 **entry.descriptor.model_dump(
                     mode="json",
-                    include={"id", "label", "settings", "output"},
+                    include={
+                        "id",
+                        "label",
+                        "settings",
+                        "output",
+                        "kind",
+                        "output_format",
+                    },
                     exclude_none=True,
                 ),
                 "panel": entry.descriptor.panel is not None,
@@ -182,23 +236,38 @@ class AddOnRegistry:
 
     def assert_available(self, config: dict, asset_id: str | None) -> None:
         """Refuse unavailable selected steps and dependencies before starting a worker."""
+        from report_workbench.dagster_backend.history import asset_parents
+
         steps = config["steps"]
-        pending = [asset_id] if asset_id is not None else list(steps)
+        sources = config.get("sources", {})
+        pending = (
+            [asset_id]
+            if asset_id is not None
+            else [*steps, *("source:" + name for name in sources)]
+        )
         seen = set()
         while pending:
             name = pending.pop()
-            if name in seen or name not in steps:
+            if name in seen:
                 continue
             seen.add(name)
-            settings = steps[name]
-            kind = settings["type"]
-            if kind not in BUILTIN_STEPS and self.resolve(kind) is None:
-                raise ValueError(unavailable_message(kind))
-            pending.extend(settings.get("depends_on", []))
+            if name.startswith("source:"):
+                source = sources.get(name.removeprefix("source:"), {})
+                if addon := source.get("addon"):
+                    registration = self.get(addon["id"])
+                    if not registration or not registration.provider:
+                        raise ValueError(unavailable_message(addon["id"]))
+            elif name in steps:
+                kind = steps[name]["type"]
+                if kind not in BUILTIN_STEPS and self.resolve(kind) is None:
+                    raise ValueError(unavailable_message(kind))
+            else:
+                continue
+            pending.extend(asset_parents(config, name))
 
 
 def unavailable_message(step_id: str) -> str:
-    return f"Workplace add-on {step_id!r} is unavailable. Enable it or remove its step before running."
+    return f"Workplace add-on {step_id!r} is unavailable. Enable it or remove its node before running."
 
 
 def _read(path: Path) -> tuple[bytes, str]:
@@ -284,9 +353,31 @@ def _register(path: Path, content: bytes, digest: str) -> AddOnRegistry:
         try:
             step = getattr(import_module(module), name)
         except (ImportError, AttributeError) as error:
+            if entry.kind == "source" and isinstance(error, ModuleNotFoundError):
+                # An optional provider or its dependency may be absent on this machine.
+                continue
             raise ValueError(
                 f"Could not load workplace add-on {entry.id!r}: {error}"
             ) from error
+        if entry.kind == "source":
+            if (
+                not callable(step)
+                or isinstance(step, type)
+                or inspect.iscoroutinefunction(step)
+            ):
+                raise ValueError(
+                    f"Source add-on {entry.id!r} must provide a synchronous function"
+                )
+            try:
+                inspect.signature(step).bind(
+                    settings={}, period=None, variant=None, staging_path=None
+                )
+            except (TypeError, ValueError) as error:
+                raise ValueError(
+                    f"Invalid source provider {entry.id!r}: {error}"
+                ) from error
+            entries.append(AddOn(entry, provider=step))
+            continue
         if (
             not isinstance(step, type)
             or not issubclass(step, AddOnStep)

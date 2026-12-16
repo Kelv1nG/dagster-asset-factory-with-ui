@@ -10,7 +10,8 @@ import {
   ViewChild,
 } from '@angular/core';
 import { TYPES, OUTLOOK_APPEARANCE, OUTLOOK_CHOICE, ATTACHMENT_APPEARANCE, ATTACHMENT_CHOICE, isNetworkSource, nodesFor, edgesFor, layoutFor } from '../lib/graph.mjs';
-import { stepAppearance } from '../lib/addons.mjs';
+import { nodeAppearance, stepAppearance } from '../lib/addons.mjs';
+import { sourceFilename } from '../lib/settings.js';
 import { title } from '../lib/api.js';
 import { IconComponent } from './icon.component';
 
@@ -217,6 +218,7 @@ export class WorkflowCanvasComponent implements DoCheck, OnInit, OnDestroy {
 
   subtitle(node: any) {
     const settings = node.settings;
+    if (node.type === 'source' && settings.addon) return sourceFilename(node);
     if (settings.outlook) return settings.outlook.mailbox || OUTLOOK_APPEARANCE.label;
     if (settings.attachment) return settings.attachment.output_filename || ATTACHMENT_APPEARANCE.label;
     return (
@@ -231,9 +233,7 @@ export class WorkflowCanvasComponent implements DoCheck, OnInit, OnDestroy {
   appearance(type: string) { return stepAppearance(type, this.addons); }
 
   nodeAppearance(node: any) {
-    if (node.settings.outlook) return OUTLOOK_APPEARANCE;
-    if (node.settings.attachment) return ATTACHMENT_APPEARANCE;
-    return this.appearance(node.type);
+    return nodeAppearance(node, this.addons);
   }
 
   get choices() {

@@ -5,11 +5,26 @@ export function addonFor(addons, type) {
   return addons?.find((addon) => addon.id === type);
 }
 
+export function nodeType(node) {
+  return node?.type === 'source' && node.settings.addon ? node.settings.addon.id : node?.type;
+}
+
+export function nodeAppearance(node, addons) {
+  if (node.settings.outlook) return OUTLOOK_APPEARANCE;
+  if (node.settings.attachment) return ATTACHMENT_APPEARANCE;
+  const type = nodeType(node);
+  if (node.type === 'source' && node.settings.addon) {
+    return { ...TYPES.source, label: addonFor(addons, type)?.label ?? type };
+  }
+  return stepAppearance(type, addons);
+}
+
 export function stepAppearance(type, addons) {
   if (type === OUTLOOK_CHOICE) return OUTLOOK_APPEARANCE;
   if (type === ATTACHMENT_CHOICE) return ATTACHMENT_APPEARANCE;
   if (Object.hasOwn(TYPES, type)) return TYPES[type];
   const addon = addonFor(addons, type);
+  if (addon?.kind === 'source') return { ...TYPES.source, label: addon.label };
   return {
     label: addon?.label ?? type,
     category: 'Processing',

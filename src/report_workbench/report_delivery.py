@@ -398,8 +398,8 @@ class DeliveryStore:
             )
         ]
         roots = [("local", library.local)]
-        if library.settings.get("shared_reports_path"):
-            shared = Path(library.settings["shared_reports_path"])
+        if shared_path := library.settings.get("shared_reports_path"):
+            shared = Path(shared_path)
             roots.append(("shared", shared))
             protected.append(shared)
         if any(_is_under(destination, path.resolve()) for path in protected):

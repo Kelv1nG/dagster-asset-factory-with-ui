@@ -35,6 +35,17 @@ def sandbox_owner(sandbox: Path) -> str:
     return value
 
 
+def existing_outputs(directory: Path, stage: str):
+    if stage == "sources":
+        # Source add-ons can publish any extension. Outlook archives live in subfolders.
+        return (
+            path
+            for path in directory.glob("*")
+            if path.is_file() and path.name != MARKER
+        )
+    return directory.glob("*.xlsx")
+
+
 def check_directory(
     sandbox: Path,
     directory: Path,
@@ -60,10 +71,11 @@ def check_directory(
                 f"Output folder belongs to another sandbox or report: {directory}"
             )
         return expected
-    for path in directory.glob("*.xlsx"):
+    for path in existing_outputs(directory, identity[3]):
         if path not in known_paths:
+            kind = "workbook" if path.suffix.lower() == ".xlsx" else "file"
             raise ValueError(
-                f"Output folder contains an unowned existing workbook: {path}. Choose an empty output folder."
+                f"Output folder contains an unowned existing {kind}: {path}. Choose an empty output folder."
             )
     return expected
 

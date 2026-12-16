@@ -11,7 +11,7 @@ from starlette.background import BackgroundTask
 
 from report_workbench.output_layout import ATTACHMENT_TYPES, exact_path
 
-XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+DOWNLOAD_TYPES = {**ATTACHMENT_TYPES, ".json": "application/json"}
 
 
 def _opened_path(stream: BinaryIO) -> Path:
@@ -70,7 +70,9 @@ def workbook_response(path: Path) -> StreamingResponse:
 
     return StreamingResponse(
         chunks(),
-        media_type=ATTACHMENT_TYPES.get(path.suffix.casefold(), XLSX_TYPE),
+        media_type=DOWNLOAD_TYPES.get(
+            path.suffix.casefold(), "application/octet-stream"
+        ),
         headers={
             "Content-Length": str(size),
             "Content-Disposition": "attachment; filename*=UTF-8''" + quote(path.name),

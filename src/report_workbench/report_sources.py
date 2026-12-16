@@ -1,13 +1,21 @@
 """Report source definitions and original workbook copying."""
 
 import shutil
+import tempfile
 from datetime import date
 from pathlib import Path, PureWindowsPath
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
 import dagster as dg
 from pydantic import Field, field_validator, model_validator
 
+from report_workbench.addons import (
+    ALLOW_UNAVAILABLE,
+    IDENTIFIER,
+    AddOnRegistry,
+    SourceFormat,
+    unavailable_message,
+)
 from report_workbench.inspection_exports import atomic_output
 from report_workbench.output_layout import (
     validate_attachment_filename,
@@ -129,9 +137,68 @@ def copy_source(source: Path, destination: Path) -> None:
         shutil.copyfile(source, temporary)
 
 
-class ReportSource(dg.Model, dg.Resolvable):
-    """A file source, Outlook mail source, or one independently published attachment."""
+class SourceAddOn(dg.Model, dg.Resolvable):
+    id: Annotated[str, Field(pattern=IDENTIFIER)]
+    output_format: SourceFormat
+    settings: Annotated[dict[str, Any], dg.Resolver.passthrough()] = Field(
+        default_factory=dict
+    )
 
+    def bind(self, registry: AddOnRegistry):
+        """Resolve a trusted entry point and validate saved settings before execution."""
+        entry = registry.get(self.id)
+        if not entry or not entry.provider:
+            if ALLOW_UNAVAILABLE.get() and not entry:
+                return None
+            raise ValueError(unavailable_message(self.id))
+        if self.output_format != entry.descriptor.output_format:
+            raise ValueError(
+                f"Source {self.id!r} requires output format {entry.descriptor.output_format}"
+            )
+        return entry.provider, entry.descriptor.source_settings(self.settings)
+
+    def fetch(
+        self, workspace: ReportWorkspace, source_name: str, registry: AddOnRegistry
+    ) -> dict[str, str | int]:
+        bound = self.bind(registry)
+        if not bound:
+            raise ValueError(unavailable_message(self.id))
+        provider, settings = bound
+        destination = workspace.source_path(
+            source_name, f"{source_name}.{self.output_format}"
+        )
+        # Publish only once the provider has finished and staging cleanup has succeeded.
+        with (
+            atomic_output(destination) as temporary,
+            tempfile.TemporaryDirectory(dir=workspace.directory) as directory,
+        ):
+            staged = Path(directory) / destination.name
+            provider(
+                settings=settings,
+                period=workspace.period,
+                variant=workspace.variant,
+                staging_path=staged,
+            )
+            if (
+                staged.resolve() != staged
+                or not staged.is_file()
+                or not staged.stat().st_size
+            ):
+                raise ValueError(
+                    f"Source {self.id!r} did not produce a complete {self.output_format} file"
+                )
+            shutil.copyfile(staged, temporary)
+            size = temporary.stat().st_size
+        return {
+            "source_path": str(destination),
+            "size_bytes": size,
+        }
+
+
+class ReportSource(dg.Model, dg.Resolvable):
+    """A workbook, Outlook mail or attachment, or a registered file provider."""
+
+    addon: SourceAddOn | None = None
     path: OptionalPeriodText = None
     outlook: OutlookMailSettings | None = None
     attachment: AttachmentSettings | None = None
@@ -143,12 +210,12 @@ class ReportSource(dg.Model, dg.Resolvable):
         if (
             sum(
                 value is not None
-                for value in (self.path, self.outlook, self.attachment)
+                for value in (self.path, self.outlook, self.attachment, self.addon)
             )
             != 1
         ):
             raise ValueError(
-                "Configure exactly one workbook path, Outlook Mail source, or Attachment source"
+                "Configure exactly one workbook path, Outlook Mail source, Attachment source or source add-on"
             )
         if self.path is None and (
             self.filename_mode is not None or self.output_filename is not None
@@ -164,6 +231,14 @@ class ReportSource(dg.Model, dg.Resolvable):
             self.filename_for("source")
         return self
 
+    @property
+    def output_format(self) -> str | None:
+        if self.addon:
+            return self.addon.output_format
+        if self.attachment:
+            return Path(self.attachment.output_filename).suffix[1:].lower()
+        return "xlsx" if self.path else None
+
     def filename_for(
         self,
         source_name: str,
@@ -171,6 +246,8 @@ class ReportSource(dg.Model, dg.Resolvable):
         *,
         variant: str | None = None,
     ) -> str:
+        if self.addon:
+            return f"{source_name}.{self.addon.output_format}"
         if self.attachment:
             return self.attachment.output_filename
         if self.filename_mode == "original":
@@ -223,6 +300,8 @@ def configured_source_filenames(
 ) -> tuple[str, ...]:
     if settings.get("outlook"):
         return ()
+    if settings.get("addon"):
+        return (ReportSource.model_validate(settings).filename_for(name),)
     if attachment := settings.get("attachment"):
         return (validate_attachment_filename(attachment["output_filename"]),)
     source = ReportSource.model_validate(

@@ -72,7 +72,7 @@ def _resolve_steps(
         identifier(kind)
         step_type = _STEP_TYPES.get(kind) or registry.resolve(kind)
         if step_type is None:
-            if not ALLOW_UNAVAILABLE.get() or kind == "source":
+            if not ALLOW_UNAVAILABLE.get() or kind == "source" or registry.get(kind):
                 raise ValueError(unavailable_message(kind))
             resolved[name] = UnavailableAddOnStep.model_validate(values)
             continue
@@ -102,7 +102,11 @@ def _run_addon(
     expected = workspace.processed_dir / f"{asset_name}.xlsx"
     preview = metadata.get("preview_path")
     if registration.descriptor.output == "processed_workbook":
-        if not preview or Path(preview) != expected or not expected.is_file():
+        if (
+            not isinstance(preview, str)
+            or Path(preview) != expected
+            or not expected.is_file()
+        ):
             raise ValueError(
                 f"Add-on {step.type!r} must publish its workbook at {expected}"
             )
@@ -130,7 +134,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
             Moving or renaming the report folder does not change this identity.
         storage_path: Complete published report folder, relative to the project root
             or absolute; None uses the local resources/<report_id> default.
-        sources: Named original workbooks to fetch before table extraction.
+        sources: Named files and mail to fetch independently or before processing.
         steps: Asset names mapped to typed processing settings. Each step's optional
             depends_on lists local step names, without a report prefix.
     """
@@ -197,7 +201,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 source.filename_for(name, reporting_period, variant=workspace.variant),
             )
             for name, source in self.sources.items()
-            if source.path is not None
+            if source.path is not None or source.addon
         ]
         for name, step in self.steps.items():
             if isinstance(step, ExcelTableStep):
@@ -270,11 +274,14 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
         if len({name.casefold() for name in self.steps}) != len(self.steps):
             raise ValueError("Step names must be unique ignoring case")
         if not self.steps and not any(
-            source.outlook or source.attachment for source in self.sources.values()
+            source.outlook or source.attachment or source.addon
+            for source in self.sources.values()
         ):
             raise ValueError("Steps should have at least 1 item")
         for name, source in self.sources.items():
             identifier(name)
+            if source.addon:
+                source.addon.bind(registry)
             if source.attachment:
                 parent = self.sources.get(source.attachment.mail)
                 if parent is None or parent.outlook is None:
@@ -319,7 +326,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
             if isinstance(step, ExcelTableStep) and step.source_path is not None:
                 direct_filename = f"{name}_source.xlsx"
                 for source_name, source in self.sources.items():
-                    if source.path is None:
+                    if source.path is None and not source.addon:
                         continue
                     if (
                         source.filename_mode == "original"
@@ -343,10 +350,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 raise ValueError(f"Unknown source {step.source!r} for step {name!r}")
             if isinstance(step, ExcelTableStep) and step.source is not None:
                 source = self.sources[step.source]
-                if source.outlook or (
-                    source.attachment
-                    and not source.attachment.output_filename.lower().endswith(".xlsx")
-                ):
+                if source.output_format not in step.accepted_input_formats:
                     raise ValueError(
                         f"Step {name!r} requires a workbook source or an Outlook Attachment with an .xlsx file"
                     )
@@ -384,7 +388,11 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
         definitions = []
         for name, source in self.sources.items():
             dependencies = []
-            if source.outlook:
+            if source.addon:
+                run_source = partial(
+                    source.addon.fetch, source_name=name, registry=registry
+                )
+            elif source.outlook:
                 run_source = partial(
                     fetch_outlook_mail, source_name=name, settings=source.outlook
                 )

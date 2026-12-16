@@ -1,3 +1,4 @@
+import asyncio
 import os
 import tempfile
 import unittest
@@ -115,6 +116,7 @@ class OutlookSourceTest(unittest.TestCase):
         ]
         selected = self.mail.model_copy(update={"on_multiple": "most_recent"})
         mail_result = fetch_outlook_mail(self.workspace, "close_mail", selected)
+        assert isinstance(mail_result["email_archive_path"], str)
         archive = Path(mail_result["email_archive_path"])
         self.assertTrue(archive.read_bytes().endswith(b"30"))
         self.adapter.find_messages.assert_called_once_with(
@@ -140,7 +142,8 @@ class OutlookSourceTest(unittest.TestCase):
         self.assertEqual(store.download(file["id"]).read_bytes(), b"%PDF-1.7\n%%EOF\n")
         response = workbook_response(store.download(file["id"]))
         self.assertEqual(response.media_type, "application/pdf")
-        response.background.func()
+        assert response.background is not None
+        asyncio.run(response.background())
 
     def test_no_match_allows_independent_fallback_and_history_keeps_origin(self):
         fallback = self.root / "fallback.xlsx"
@@ -218,9 +221,9 @@ class OutlookSourceTest(unittest.TestCase):
         self,
     ):
         fetch_outlook_mail(self.workspace, "close_mail", self.mail)
-        old_file = Path(
-            fetch_attachment(self.workspace, "sales", self.sales)["attachment_path"]
-        )
+        attachment = fetch_attachment(self.workspace, "sales", self.sales)
+        assert isinstance(attachment["attachment_path"], str)
+        old_file = Path(attachment["attachment_path"])
         old_bytes = old_file.read_bytes()
         later = replace(self.workspace, run_id="native-new", launch_id="second")
         self.adapter.find_messages.side_effect = RuntimeError("private provider token")
@@ -285,11 +288,9 @@ class OutlookSourceTest(unittest.TestCase):
 
     def test_bad_attachment_refresh_preserves_last_published_file(self):
         fetch_outlook_mail(self.workspace, "close_mail", self.mail)
-        previous = Path(
-            fetch_attachment(self.workspace, "briefing", self.briefing)[
-                "attachment_path"
-            ]
-        )
+        attachment = fetch_attachment(self.workspace, "briefing", self.briefing)
+        assert isinstance(attachment["attachment_path"], str)
+        previous = Path(attachment["attachment_path"])
         retry = replace(self.workspace, run_id="retry-native", launch_id="retry")
 
         def corrupt(_archive, _name, destination):

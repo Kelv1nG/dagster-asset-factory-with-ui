@@ -37,6 +37,15 @@ def validate_workbook_filename(filename: str) -> str:
     return filename
 
 
+def validate_source_filename(filename: str) -> str:
+    if filename.lower().endswith(".xlsx"):
+        return validate_workbook_filename(filename)
+    validate_segment(filename)
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*\.[a-z0-9]+", filename):
+        raise ValueError("Expected a source identifier and plain file extension")
+    return filename
+
+
 ATTACHMENT_TYPES = {
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     ".pdf": "application/pdf",
@@ -160,7 +169,10 @@ class OutputPolicy:
         *,
         variant: str | None = None,
     ) -> Path:
-        validate_workbook_filename(filename)
+        if stage == "sources":
+            validate_source_filename(filename)
+        else:
+            validate_workbook_filename(filename)
         path = (
             self.directory(report, period, stage, location, variant=variant) / filename
         )

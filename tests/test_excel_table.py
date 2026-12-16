@@ -27,6 +27,7 @@ class ExcelTableTest(unittest.TestCase):
                 target_table="inputs.sales",
             )
             metadata = step.run(target, "raw", base_path=root)
+            assert isinstance(metadata["source_path"], str)
             self.assertEqual(
                 Path(metadata["source_path"]).read_bytes(), original.read_bytes()
             )

@@ -1,6 +1,6 @@
 export const TYPES = {
   source: { label: 'Workbook source', category: 'Sources', color: 'blue', symbol: 'file' },
-  excel_table: { label: 'Import workbook data', category: 'Processing', color: 'teal', symbol: 'table' },
+  excel_table: { label: 'Import workbook data', category: 'Processing', color: 'teal', symbol: 'table', acceptedInputFormats: ['xlsx'] },
   dbt_table: { label: 'Transform with SQL', category: 'Processing', color: 'purple', symbol: 'code' },
   excel_report: { label: 'Build Excel report', category: 'Reports', color: 'orange', symbol: 'report' },
 };
@@ -10,8 +10,14 @@ export const ATTACHMENT_CHOICE = 'source:attachment';
 export const OUTLOOK_APPEARANCE = { label: 'Outlook Mail', category: 'Sources', color: 'blue', symbol: 'file' };
 export const ATTACHMENT_APPEARANCE = { label: 'Outlook Attachment', category: 'Sources', color: 'blue', symbol: 'file' };
 
+export function acceptsSource(type, settings) {
+  const format = settings?.addon?.output_format ??
+    (typeof settings?.path === 'string' ? 'xlsx' : settings?.attachment?.output_filename?.split('.').pop()?.toLowerCase());
+  return TYPES[type]?.acceptedInputFormats?.includes(format) ?? false;
+}
+
 export function isWorkbookSource(settings) {
-  return typeof settings?.path === 'string' || /\.xlsx$/i.test(settings?.attachment?.output_filename || '');
+  return acceptsSource('excel_table', settings);
 }
 
 export function isNetworkSource(node) {
@@ -53,7 +59,7 @@ export function connect(config, source, target) {
   }
   if (downstream.type === 'source') throw new Error('Connect Outlook Mail to an Outlook Attachment node.');
   if (upstream.type === 'source') {
-    if (downstream.type === 'excel_table' && isWorkbookSource(upstream.settings)) {
+    if (acceptsSource(downstream.type, upstream.settings)) {
       downstream.settings.source = upstream.name;
       delete downstream.settings.source_path;
       return;
@@ -137,7 +143,7 @@ export function renameNode(config, oldId, newName) {
 
   const source = node.type === 'source';
   const collection = source ? config.sources : config.steps;
-  if (source && !node.settings.outlook && !node.settings.attachment && node.settings.filename_mode == null) {
+  if (source && !node.settings.addon && !node.settings.outlook && !node.settings.attachment && node.settings.filename_mode == null) {
     node.settings.filename_mode = 'custom';
     node.settings.output_filename = `${node.name}.xlsx`;
   }

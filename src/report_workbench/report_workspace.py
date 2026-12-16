@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 import dagster as dg
 
-from report_workbench.output_layout import OutputPolicy, validate_workbook_filename
+from report_workbench.output_layout import OutputPolicy, validate_source_filename
 from report_workbench.periods import PeriodType, ReportPeriod
 from report_workbench.variants import validate_variants, variant_segment
 
@@ -195,7 +195,7 @@ class ReportWorkspace:
             filename: Chosen published basename, or the legacy asset-based name.
         """
         identifier(name)
-        selected_filename = validate_workbook_filename(
+        selected_filename = validate_source_filename(
             filename if filename is not None else f"{name}.xlsx"
         )
         if self.output_policy is not None:
@@ -308,6 +308,7 @@ class ReportWorkspace:
             from report_workbench.output_ownership import (
                 MARKER,
                 claim_directory,
+                existing_outputs,
                 output_identity,
             )
 
@@ -326,8 +327,9 @@ class ReportWorkspace:
                 for stage in ("sources", "inputs", "processed", "reports")
             ]
             adopt = any(
-                not (directory / MARKER).exists() and any(directory.glob("*.xlsx"))
-                for _stage, directory in directories
+                not (directory / MARKER).exists()
+                and any(existing_outputs(directory, stage))
+                for stage, directory in directories
             )
             known = (
                 {

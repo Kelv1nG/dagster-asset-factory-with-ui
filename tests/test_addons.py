@@ -40,7 +40,7 @@ class AddOnRegistryTest(unittest.TestCase):
         os.environ.pop(HASH_ENV, None)
         sys.path.insert(0, str(self.root))
         self.addCleanup(sys.path.remove, str(self.root))
-        self.addon = {
+        self.addon: dict = {
             "id": "fixture_transform",
             "label": "Fixture transform",
             "backend": "wb_fixture_registry:FixtureStep",
@@ -70,7 +70,9 @@ class AddOnRegistryTest(unittest.TestCase):
     def test_registration_and_safe_public_descriptor(self):
         self.write(self.addon)
         registry = load_registry()
-        self.assertEqual(registry.resolve("fixture_transform").__name__, "FixtureStep")
+        transform = registry.resolve("fixture_transform")
+        assert transform is not None
+        self.assertEqual(transform.__name__, "FixtureStep")
         self.assertEqual(registry.public()[0]["settings"][0]["default"], "copy")
         self.assertNotIn("backend", registry.public()[0])
         self.assertNotIn(str(self.root), json.dumps(registry.public()))
