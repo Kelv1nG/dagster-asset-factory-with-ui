@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -15,7 +16,13 @@ from zipfile import ZipFile
 from openpyxl import load_workbook
 
 from report_workbench.inspection_exports import atomic_output
-from report_workbench.outlook_mailbox import MailboxMessage, load_outlook_adapter
+from report_workbench.outlook_mailbox import (
+    NO_MATCH_MESSAGE,
+    MailboxMessage,
+    NoMatchingOutlookEmail,
+    OutlookSearchError,
+    load_outlook_adapter,
+)
 from report_workbench.output_artifacts import ArtifactStore
 from report_workbench.output_layout import exact_path, validate_attachment_filename
 from report_workbench.period_headers import resolve_period_header, resolve_period_path
@@ -36,6 +43,20 @@ def _outlook_call(operation, diagnostic: str, *args, **kwargs):
     except Exception:  # noqa: BLE001, S110 - Discard private adapter payloads before raising.
         pass
     raise RuntimeError(diagnostic)
+
+
+def _search_messages(adapter, **filters):
+    try:
+        return adapter.find_messages(**filters)
+    except OutlookSearchError as error:
+        code = error.code
+    except PermissionError:
+        code = "denied"
+    except (TimeoutError, subprocess.TimeoutExpired):
+        code = "timeout"
+    except Exception:  # noqa: BLE001 - Never expose provider details in the run log.
+        code = "unknown"
+    raise OutlookSearchError(code)
 
 
 def _received(message: MailboxMessage) -> datetime | None:
@@ -92,9 +113,8 @@ def fetch_outlook_mail(
         mailbox = _outlook_call(
             load_outlook_adapter, "Check the Outlook adapter configuration"
         )
-        messages = _outlook_call(
-            mailbox.find_messages,
-            "Outlook search failed. Check the desktop profile, mailbox and folder",
+        messages = _search_messages(
+            mailbox,
             mailbox=settings.mailbox,
             folder=settings.folder,
             subject=subject,
@@ -316,8 +336,8 @@ def fetch_attachment(
                 metadata["email_received_at"] = result["email_received_at"]
         else:
             if not settings.fallback_path:
-                raise FileNotFoundError(
-                    "No matching Outlook email and network fallback is disabled for this attachment"
+                raise NoMatchingOutlookEmail(
+                    f"{NO_MATCH_MESSAGE} Network fallback is disabled for this attachment."
                 )
             value = resolve_period_path(
                 settings.fallback_path, workspace.period, variant=workspace.variant

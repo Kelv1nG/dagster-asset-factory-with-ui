@@ -1,5 +1,6 @@
 import asyncio
 import os
+import subprocess
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -13,7 +14,8 @@ import dagster as dg
 import duckdb
 from openpyxl import Workbook
 
-from report_workbench.outlook_mailbox import MailboxMessage
+from report_workbench import outlook_mailbox
+from report_workbench.outlook_mailbox import ClassicOutlookMailbox, MailboxMessage
 from report_workbench.outlook_publication import (
     _pin_mail_result,
     fetch_attachment,
@@ -158,8 +160,10 @@ class OutlookSourceTest(unittest.TestCase):
         ):
             sales = fetch_attachment(self.workspace, "sales", self.sales)
         self.assertEqual(sales["source_origin"], "network_fallback")
-        with self.assertRaisesRegex(FileNotFoundError, "fallback is disabled"):
+        with self.assertRaisesRegex(FileNotFoundError, "fallback is disabled") as miss:
             fetch_attachment(self.workspace, "briefing", self.briefing)
+        self.assertIn("search completed", str(miss.exception))
+        self.assertIn("subject", str(miss.exception))
         self.adapter.find_messages.return_value = [self.message(17, 10)]
         later = replace(self.workspace, run_id="native-new", launch_id="second")
         fetch_outlook_mail(later, "close_mail", self.mail)
@@ -216,6 +220,64 @@ class OutlookSourceTest(unittest.TestCase):
         )
         self.assertNotEqual(first["path"], second["path"])
         self.assertEqual(store.outputs("report", "2026-10", run_id="alpha"), [first])
+
+    @unittest.skipUnless(os.name == "nt", "Uses Windows PowerShell")
+    def test_classic_outlook_distinguishes_search_failures_from_empty_folder(self):
+        # Run the real search script with a local stand-in for Outlook's COM session.
+        session = r"""
+$store = [pscustomobject]@{}
+$store | Add-Member ScriptMethod GetDefaultFolder {
+    if ($request.folder -eq 'Inbox\Denied') {
+        throw [UnauthorizedAccessException]::new('private provider token')
+    }
+    return [pscustomobject]@{ Items = @() }
+}
+$account = [pscustomobject]@{ SmtpAddress = 'reports@example.com'; DeliveryStore = $store }
+$app = [pscustomobject]@{}
+$app | Add-Member ScriptMethod GetNamespace {
+    return [pscustomobject]@{ Offline = ($request.mailbox -eq 'offline'); Accounts = @($account) }
+}
+"""
+        script = outlook_mailbox._OUTLOOK.replace(
+            "$app = New-Object -ComObject Outlook.Application", session
+        )
+        self.assertNotIn("Outlook.Application", script)
+        self.adapter.find_messages.side_effect = ClassicOutlookMailbox().find_messages
+        with patch.object(outlook_mailbox, "_OUTLOOK", script):
+            for changes, hint in [
+                ({"mailbox": "offline"}, "offline"),
+                ({"mailbox": "unknown"}, "mailbox address"),
+                ({"folder": "Inbox/ORT"}, "Inbox\\"),
+                ({"folder": r"Inbox\Missing"}, "folder path"),
+                ({"folder": r"Inbox\Denied"}, "access denied"),
+            ]:
+                with self.subTest(changes=changes):
+                    with self.assertRaises(RuntimeError) as failure:
+                        fetch_outlook_mail(
+                            self.workspace,
+                            "close_mail",
+                            self.mail.model_copy(update=changes),
+                        )
+                    message = str(failure.exception)
+                    self.assertIn(hint.lower(), message.lower())
+                    self.assertNotIn("private provider token", message)
+                    self.assertIsNone(failure.exception.__context__)
+                    with self.assertRaisesRegex(ValueError, "successfully"):
+                        fetch_attachment(self.workspace, "sales", self.sales)
+            result = fetch_outlook_mail(self.workspace, "close_mail", self.mail)
+            self.assertEqual(result["mail_outcome"], "no_match")
+
+    @unittest.skipUnless(os.name == "nt", "Uses the Windows adapter")
+    def test_search_timeout_has_a_separate_diagnostic(self):
+        self.adapter.find_messages.side_effect = ClassicOutlookMailbox().find_messages
+        with (
+            patch.object(
+                subprocess, "run", side_effect=subprocess.TimeoutExpired("private", 120)
+            ),
+            self.assertRaisesRegex(RuntimeError, "timed out") as failure,
+        ):
+            fetch_outlook_mail(self.workspace, "close_mail", self.mail)
+        self.assertIsNone(failure.exception.__context__)
 
     def test_provider_failure_is_not_a_fallback_and_preserves_published_attachment(
         self,
@@ -277,14 +339,54 @@ class OutlookSourceTest(unittest.TestCase):
                 "report_workbench.outlook_publication._fallback_file",
                 return_value=fallback,
             ),
+            dg.DagsterInstance.ephemeral() as instance,
         ):
             result = dg.materialize(
-                defs.assets, partition_key="2026-10-01", raise_on_error=False
+                defs.assets,
+                instance=instance,
+                partition_key="2026-10-01",
+                raise_on_error=False,
+            )
+            self.assertTrue(
+                any(
+                    "fallback is disabled" in event.message
+                    for event in instance.all_logs(result.run_id)
+                )
             )
         self.assertFalse(result.success)
         self.assertTrue(result.is_node_success("report__sources__close_mail"))
         self.assertTrue(result.is_node_success("report__sources__sales"))
         self.assertTrue(result.is_node_failed("report__sources__briefing"))
+
+    def test_run_log_distinguishes_access_failure_from_completed_search(self):
+        defs = load_report(
+            self.root / "mail-only",
+            report_id="report",
+            sources={"close_mail": {"outlook": self.mail.model_dump()}},
+            steps={},
+        )
+        self.adapter.find_messages.side_effect = [PermissionError("private token"), []]
+        with (
+            patch.dict(os.environ, {"REPORT_WORKSPACE_ROOT": str(self.root / "runs")}),
+            dg.DagsterInstance.ephemeral() as instance,
+        ):
+            for success, expected in [
+                (False, "access denied"),
+                (True, "search completed"),
+            ]:
+                with self.subTest(success=success):
+                    result = dg.materialize(
+                        defs.assets,
+                        instance=instance,
+                        partition_key="2026-10-01",
+                        raise_on_error=False,
+                    )
+                    self.assertEqual(result.success, success)
+                    messages = "\n".join(
+                        event.message for event in instance.all_logs(result.run_id)
+                    )
+                    self.assertIn(expected, messages)
+                    self.assertNotIn("private token", messages)
 
     def test_bad_attachment_refresh_preserves_last_published_file(self):
         fetch_outlook_mail(self.workspace, "close_mail", self.mail)
