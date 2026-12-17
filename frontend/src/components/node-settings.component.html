@@ -18,26 +18,51 @@
       }
       <p class="section-label">CONFIGURATION</p>
       @if (outlook) {
-        @for (field of [['mailbox', 'Mailbox'], ['folder', 'Folder'], ['subject', 'Subject']]; track field[0]) {
+        <label class="field">
+          Folder
+          <input data-field="folder" [disabled]="busy" required [value]="outlook.folder"
+            (input)="onfield(node, 'outlook.folder', $any($event).target.value)" />
+        </label>
+        <div class="field mail-subjects">
+          Subjects
+          @for (subject of outlook.subject; track $index) {
+            <div class="mail-subject">
+              <input [attr.aria-label]="'Subject ' + ($index + 1)" [disabled]="busy" required
+                [attr.data-field]="$first ? 'subject' : 'subject-' + $index" [value]="subject"
+                (input)="editSubject($index, $any($event).target.value)" />
+              @if (outlook.subject.length > 1) {
+                <button type="button" class="button small secondary" [disabled]="busy"
+                  [attr.aria-label]="'Remove subject ' + ($index + 1)" (click)="editSubject($index)">&times;</button>
+              }
+            </div>
+          }
+          <button type="button" class="button small secondary" data-add-subject [disabled]="busy"
+            (click)="editSubject(outlook.subject.length, '')">+ Add subject</button>
+          <small>Uses the newest email matching any subject.</small>
+        </div>
+        <label class="dependency-item">
+          <input type="checkbox" data-field="exact_match" [checked]="outlook.exact_match" [disabled]="busy"
+            (change)="onfield(node, 'outlook.exact_match', $any($event).target.checked)" />
+          Exact match
+        </label>
+        <p class="group-note">{{ outlook.exact_match ? 'Matches the full subject, including capitalization.' : 'Finds text anywhere in the subject, ignoring capitalization.' }}</p>
+        <p class="section-label">RECEIVED DATE RANGE</p>
+        @for (field of [['date_from', 'From'], ['date_to', 'To']]; track field[0]) {
           <label class="field">
-            <span>{{ field[1] }}</span>
-            <input [attr.data-field]="field[0]" [disabled]="busy" required [value]="outlook[field[0]]"
-              (input)="onfield(node, 'outlook.' + field[0], $any($event).currentTarget.value)" />
+            {{ field[1] }}
+            <input [attr.data-field]="field[0]" [disabled]="busy" [value]="outlook[field[0]] || ''"
+              placeholder="YYYY-MM-DD or period expression"
+              (input)="onfield(node, 'outlook.' + field[0], $any($event).target.value)" />
           </label>
         }
+        <p class="group-note mail-date-help">Both dates are inclusive. Leave either blank for no limit.
+          For the start of next month, use <code>{{ '{{ (reporting_period + 1M).calendar_start:YYYY-MM-DD }}' }}</code></p>
         <details class="settings-group">
           <summary>Search options</summary>
           <div class="settings-group-content">
             <label class="field"><span>Sender email</span>
               <input type="email" data-field="sender" [disabled]="busy" [value]="outlook.sender || ''"
                 (input)="onfield(node, 'outlook.sender', $any($event).currentTarget.value)" />
-            </label>
-            <label class="field"><span>If multiple emails match</span>
-              <select data-field="on_multiple" [disabled]="busy" [ngModelOptions]="{ standalone: true }"
-                [ngModel]="outlook.on_multiple || 'error'" (change)="onfield(node, 'outlook.on_multiple', $any($event).currentTarget.value)">
-                <option value="error">Require one match</option><option value="most_recent">Fetch most recent</option>
-              </select>
-              <small>Fetch most recent uses the Outlook received time.</small>
             </label>
           </div>
         </details>

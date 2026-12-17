@@ -88,9 +88,19 @@ including its current settings and SQL.
 
 ## Outlook Mail and Outlook Attachment sources
 
-Choose **Add node → Outlook Mail** and enter the Outlook mailbox, folder, and exact
-subject. Use **Search options** to filter by sender or to choose **Fetch most recent**
-when several emails match. This option uses the Outlook received time.
+Choose **Add node → Outlook Mail**. Enter a folder in the default Classic Outlook
+account and a subject. Use **+ Add subject** for alternative subject lines. Workbench
+takes the newest email matching any of them. **Exact match** is on by default and
+compares the complete subject including capitalization. Clear it to find text
+anywhere in the subject, ignoring capitalization. **Search options** can narrow
+matches to one sender email address.
+
+**From** and **To** include the whole local day. Leave either blank to skip that
+limit. Enter a date such as `2026-11-01` or use a workbook period expression.
+To find October's report when it arrives in November, select October and enter
+`{{ (reporting_period + 1M).calendar_start:YYYY-MM-DD }}` in **From** and
+`{{ (reporting_period + 1M).calendar_end:YYYY-MM-DD }}` in **To**. The window
+moves with the selected report period on reruns.
 
 Add one **Outlook Attachment** node per file you want to save. Connect Outlook Mail
 to each node, then enter the attachment filename and the saved filename. Outlook

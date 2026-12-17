@@ -97,6 +97,25 @@ header small {
   line-height: 1.5;
 }
 
+.mail-subject {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.mail-subject input {
+  min-width: 0;
+}
+
+.mail-subjects > button {
+  margin-top: 8px;
+}
+
+.mail-date-help {
+  overflow-wrap: anywhere;
+  margin-bottom: 16px;
+}
+
 .column-pattern {
   display: grid;
   gap: 6px;

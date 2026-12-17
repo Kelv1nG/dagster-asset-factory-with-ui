@@ -127,6 +127,13 @@ export function createWorkbench() {
     model.config.steps ||= {};
     for (const source of Object.values(model.config.sources || {})) {
       if (source.addon) source.addon.settings ??= {};
+      if (source.outlook) {
+        const mail = source.outlook;
+        delete mail.mailbox;
+        delete mail.on_multiple;
+        if (!Array.isArray(mail.subject)) mail.subject = [mail.subject || ''];
+        mail.exact_match ??= true;
+      }
     }
     model.selected = model.config.steps.raw ? 'raw' : Object.keys(model.config.steps)[0] || nodesFor(model.config)[0]?.id;
     model.selectedRun = null;
@@ -175,8 +182,24 @@ export function createWorkbench() {
         const addon = addonFor(model.workspace?.addons, source.addon.id);
         if (addon) validateAddonSettings(addon, source.addon.settings);
       }
-      if (source.outlook && ![source.outlook.mailbox, source.outlook.folder, source.outlook.subject].every((value) => value?.trim())) {
-        throw new Error(`${name}: Enter an Outlook mailbox, folder and subject.`);
+      if (source.outlook) {
+        const { folder, subject, date_from, date_to } = source.outlook;
+        if (!folder?.trim() || !subject.length || subject.some((text) => !text.trim())) {
+          throw new Error(`${name}: Enter an Outlook folder and fill in each subject.`);
+        }
+        const literalDate = (text, label) => {
+          const value = text?.trim();
+          if (!value || value.includes('{{')) return null;
+          const date = new Date(value);
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isFinite(date.valueOf()) ||
+              date.toISOString().slice(0, 10) !== value) {
+            throw new Error(`${name}: Outlook ${label} must be YYYY-MM-DD or a period expression.`);
+          }
+          return value;
+        };
+        const start = literalDate(date_from, 'From');
+        const end = literalDate(date_to, 'To');
+        if (start && end && start > end) throw new Error(`${name}: Outlook From date must be on or before To.`);
       }
       if (source.attachment) {
         if (!sources[source.attachment.mail]?.outlook) throw new Error(`${name}: Connect an Outlook Mail source.`);
@@ -320,8 +343,8 @@ export function createWorkbench() {
     const [group, field] = key.split('.');
     if (['outlook', 'attachment'].includes(group) && node.settings[group] && field) {
       const settings = node.settings[group];
-      const value = String(text);
-      if (['sender', 'fallback_path', 'mail'].includes(field) && !value.trim()) delete settings[field];
+      const value = ['subject', 'exact_match'].includes(field) ? text : String(text);
+      if (['sender', 'date_from', 'date_to', 'fallback_path', 'mail'].includes(field) && !value.trim()) delete settings[field];
       else settings[field] = value;
       notify();
       changed();
@@ -433,7 +456,7 @@ export function createWorkbench() {
       if (addon?.kind === 'source') {
         config.sources[name] = { addon: { id: type, settings: addonDefaults(addon) } };
       } else if (type === OUTLOOK_CHOICE) {
-        config.sources[name] = { outlook: { mailbox: '', folder: 'Inbox', subject: '' } };
+        config.sources[name] = { outlook: { folder: 'Inbox', subject: [''], exact_match: true } };
       } else if (type === ATTACHMENT_CHOICE) {
         config.sources[name] = { attachment: { filename: '', output_filename: `${name}.xlsx` } };
       } else {

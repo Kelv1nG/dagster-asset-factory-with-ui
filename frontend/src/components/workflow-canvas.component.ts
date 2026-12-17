@@ -219,7 +219,7 @@ export class WorkflowCanvasComponent implements DoCheck, OnInit, OnDestroy {
   subtitle(node: any) {
     const settings = node.settings;
     if (node.type === 'source' && settings.addon) return sourceFilename(node, this.addons);
-    if (settings.outlook) return settings.outlook.mailbox || OUTLOOK_APPEARANCE.label;
+    if (settings.outlook) return settings.outlook.folder || OUTLOOK_APPEARANCE.label;
     if (settings.attachment) return settings.attachment.output_filename || ATTACHMENT_APPEARANCE.label;
     return (
       settings.target_table ||

@@ -878,11 +878,18 @@ test('Outlook Mail connects to independent workbook and PDF Outlook Attachment n
       await waitFor(() => app.document.querySelector(`[data-node="source:${name}"]`));
     };
     await add('source:outlook', 'close_mail');
-    await editSetting(app, 'mailbox', 'reports@example.com', 'input');
+    assert.equal(app.document.querySelector('[data-field=mailbox]'), null);
     await editSetting(app, 'subject', 'Sales and inventory', 'input');
     const search = app.byId('inspector').querySelector('[data-field="sender"]').closest('details');
     assert.equal(search.open, false);
-    await editSetting(app, 'on_multiple', 'most_recent');
+    assert.equal(app.document.querySelector('[data-field=exact_match]').checked, true);
+    await app.click('[data-field=exact_match]');
+    await app.click('[data-add-subject]');
+    await editSetting(app, 'subject-1', 'Revised', 'input');
+    await app.click('[data-add-subject]');
+    await app.click('[aria-label="Remove subject 3"]');
+    await editSetting(app, 'date_from', '{{ reporting_period.calendar_start:YYYY-MM-DD }}', 'input');
+    await editSetting(app, 'date_to', '2026-10-31', 'input');
     await add('source:attachment', 'sales');
     await editSetting(app, 'mail', 'close_mail');
     await editSetting(app, 'filename', 'sales.xlsx', 'input');
@@ -894,8 +901,11 @@ test('Outlook Mail connects to independent workbook and PDF Outlook Attachment n
     await app.click('#save');
     await waitFor(() => app.report.configuration.sources.briefing?.attachment);
     const outlook = app.report.configuration.sources.close_mail.outlook;
-    assert.equal(outlook.subject, 'Sales and inventory');
-    assert.equal(outlook.on_multiple, 'most_recent');
+    assert.deepEqual([...outlook.subject], ['Sales and inventory', 'Revised']);
+    assert.equal(outlook.exact_match, false);
+    assert.equal(outlook.date_from, '{{ reporting_period.calendar_start:YYYY-MM-DD }}');
+    assert.equal(outlook.date_to, '2026-10-31');
+    assert.equal(outlook.mailbox, undefined);
     assert.equal(outlook.sender, undefined);
     assert.equal(app.report.configuration.sources.sales.attachment.mail, 'close_mail');
     assert.equal(app.report.configuration.sources.briefing.attachment.fallback_path, undefined);
@@ -2399,6 +2409,30 @@ test('selecting a run shows its registered files instead of newer files for the 
     await waitFor(() => app.calls.some(call => call.url.includes(`run_id=${'a'.repeat(32)}`)));
     await waitFor(() => app.byId('run-detail')?.querySelector('a[href="/api/output-files/old"]'));
     assert.equal(app.byId('run-detail').querySelector('a[href="/api/output-files/new"]'), null);
+  } finally { app.close(); }
+});
+
+test('older Outlook Mail settings keep a single subject and drop the account when saved', async () => {
+  const app = await openApp(undefined, undefined, undefined, {
+    mailSources: { close_mail: { outlook: { mailbox: 'reports@example.com', folder: 'Inbox', subject: 'Sales', on_multiple: 'error' } } },
+  });
+  try {
+    await app.click('[aria-label="Configure close_mail"]');
+    assert.equal(app.document.querySelector('[data-field="subject"]').value, 'Sales');
+    assert.equal(app.document.querySelector('[data-field="exact_match"]').checked, true);
+    await editSetting(app, 'date_from', '2026-10-01', 'input');
+    await editSetting(app, 'date_to', '2026-09-30', 'input');
+    await app.click('#save');
+    await waitFor(() => app.document.body.textContent.includes('From date must be on or before To'));
+    await editSetting(app, 'date_to', '', 'input');
+    await app.click('#save');
+    await waitFor(() => app.report.configuration.sources.close_mail.outlook.date_from === '2026-10-01');
+    const mail = app.report.configuration.sources.close_mail.outlook;
+    assert.deepEqual([...mail.subject], ['Sales']);
+    assert.equal(mail.date_to, undefined);
+    assert.equal(mail.mailbox, undefined);
+    assert.equal(mail.on_multiple, undefined);
+    assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });
 

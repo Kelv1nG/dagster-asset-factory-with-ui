@@ -86,6 +86,13 @@ export class NodeSettingsComponent {
   get outlook() { return this.node?.settings.outlook; }
   get attachment() { return this.node?.settings.attachment; }
 
+  editSubject(index: number, text?: string) {
+    const subjects = [...this.outlook.subject];
+    if (text === undefined) subjects.splice(index, 1);
+    else subjects[index] = text;
+    this.onfield(this.node, 'outlook.subject', subjects);
+  }
+
   get outlookSources() {
     return nodesFor(this.config).filter(parent => parent.type === 'source' &&
       compatible(parent, this.node, this.registry)).map(parent => parent.name);
