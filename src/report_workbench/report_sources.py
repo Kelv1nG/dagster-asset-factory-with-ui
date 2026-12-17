@@ -4,7 +4,7 @@ import shutil
 import tempfile
 from collections.abc import Callable
 from contextlib import ExitStack
-from datetime import date
+from datetime import date, datetime, time
 from pathlib import Path, PureWindowsPath
 from typing import Annotated, Any, Literal, Self
 
@@ -69,26 +69,111 @@ def unc_attachment(value: str) -> PureWindowsPath:
     return path
 
 
-class OutlookMailSettings(dg.Model, dg.Resolvable):
-    mailbox: str
-    folder: str
-    subject: PeriodText
-    sender: str | None = None
-    on_multiple: Literal["error", "most_recent"] = "error"
+def _resolve_subjects(
+    context: dg.ResolutionContext, value: str | list[str]
+) -> list[str]:
+    if isinstance(value, str):
+        return [resolve_path_template(context, value) or ""]
+    return [
+        resolve_path_template(context.at_path(i), item) or ""
+        for i, item in enumerate(value)
+    ]
 
-    @field_validator("mailbox", "folder", "subject")
+
+class OutlookMailSettings(dg.Model, dg.Resolvable):
+    folder: str
+    subject: Annotated[
+        list[str],
+        dg.Resolver(
+            _resolve_subjects,
+            model_field_type=str | list[str],
+            inject_before_resolve=False,
+        ),
+    ]
+    exact_match: bool = True
+    date_from: OptionalPeriodText = None
+    date_to: OptionalPeriodText = None
+    sender: str | None = None
+    # Read old reports without carrying account selectors into new searches or exports.
+    mailbox: str | None = Field(default=None, exclude=True)
+    on_multiple: str | None = Field(default=None, exclude=True)
+
+    @field_validator("folder")
     @classmethod
-    def required_text(cls, value: str) -> str:
+    def required_folder(cls, value: str) -> str:
         if not value.strip():
-            raise ValueError(
-                "Enter a value for the Outlook mailbox, folder and subject"
-            )
+            raise ValueError("Enter the Outlook folder")
         return value.strip()
 
-    @field_validator("sender")
+    @field_validator("subject", mode="before")
     @classmethod
-    def optional_sender(cls, value: str | None) -> str | None:
-        return (value.strip() or None) if value else None
+    def subject_list(cls, value):
+        return [value] if isinstance(value, str) else value
+
+    @field_validator("subject")
+    @classmethod
+    def required_subjects(cls, value: list[str]) -> list[str]:
+        if not value or any(not item.strip() for item in value):
+            raise ValueError(
+                "Enter at least one Outlook subject and remove blank entries"
+            )
+        return [item.strip() for item in value]
+
+    @field_validator("sender", "date_from", "date_to", mode="before")
+    @classmethod
+    def optional_text(cls, value):
+        return (value.strip() or None) if isinstance(value, str) else value
+
+    @staticmethod
+    def _date_range(
+        start_text: str | None, end_text: str | None
+    ) -> tuple[datetime | None, datetime | None]:
+        def bound(text: str | None, label: str, clock: time) -> datetime | None:
+            if text is None:
+                return None
+            try:
+                day = date.fromisoformat(text)
+                if day.isoformat() != text:
+                    raise ValueError
+            except ValueError as exc:
+                raise ValueError(f"Outlook {label} must resolve to YYYY-MM-DD") from exc
+            return datetime.combine(day, clock)
+
+        start = bound(start_text, "From", time.min)
+        end = bound(end_text, "To", time.max)
+        if start and end and start > end:
+            raise ValueError("Outlook From date must be on or before To")
+        return start, end
+
+    @model_validator(mode="after")
+    def validate_literal_dates(self) -> Self:
+        def literal(text: str | None) -> str | None:
+            return None if text and "{{" in text else text
+
+        self._date_range(literal(self.date_from), literal(self.date_to))
+        return self
+
+    def search_filters(
+        self, period: ReportPeriod, variant: str | None
+    ) -> dict[str, Any]:
+        def resolve(text: str) -> str:
+            return resolve_period_header(text, period, variant=variant).strip()
+
+        start, end = self._date_range(
+            resolve(self.date_from) if self.date_from else None,
+            resolve(self.date_to) if self.date_to else None,
+        )
+        subjects = list(dict.fromkeys(resolve(item) for item in self.subject))
+        if not all(subjects):
+            raise ValueError("Outlook subjects must resolve to nonempty text")
+        return {
+            "folder": self.folder,
+            "subjects": subjects,
+            "exact_match": self.exact_match,
+            "date_from": start,
+            "date_to": end,
+            "sender": self.sender,
+        }
 
 
 class AttachmentSettings(dg.Model, dg.Resolvable):

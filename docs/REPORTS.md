@@ -348,17 +348,21 @@ under **Add node** as **Period JSON** and **Period workbook**.
 
 Use one `outlook` source to select and save a message. Create one `attachment`
 source per file, each referencing that mail source. Each Outlook Attachment can have its
-own UNC fallback for a completed mailbox search with no matches. `on_multiple`
-defaults to `error`. Set it to `most_recent` to select the unique latest received message.
+own UNC fallback after a completed search with no matches. Workbench chooses the
+newest email across all matching subjects. A tie for the latest received time
+fails the search so that an arbitrary attachment cannot be selected.
 
 ```yaml
 sources:
   close_mail:
     outlook:
-      mailbox: reports@example.com
       folder: Inbox
-      subject: 'Sales close {{ reporting_period.calendar_end:YYYY-MM-DD }}'
-      on_multiple: most_recent
+      subject:
+        - 'Sales close {{ reporting_period.calendar_end:YYYY-MM-DD }}'
+        - 'Sales revised {{ reporting_period.calendar_end:YYYY-MM-DD }}'
+      exact_match: true
+      date_from: '{{ (reporting_period + 1M).calendar_start:YYYY-MM-DD }}'
+      date_to: '{{ (reporting_period + 1M).calendar_end:YYYY-MM-DD }}'
   sales:
     attachment:
       mail: close_mail
@@ -379,16 +383,29 @@ steps:
     target_table: inputs.sales
 ```
 
-The default Windows adapter uses the signed-in Classic Outlook profile. A workplace
-can set `WORKBENCH_OUTLOOK_ADAPTER=module:factory` for a different Outlook adapter
+The Windows adapter uses `email-handler` with the default Classic Outlook account.
+Older reports can still supply a single subject. Legacy `mailbox` and `on_multiple`
+settings are ignored and removed on the next editor save. Check the folder in
+the default account before rerunning a report that previously used another account.
+
+Both received date limits are optional. Each must resolve to a local date in
+`YYYY-MM-DD` format. Quote literal dates in YAML. The range includes both full days.
+The example searches the month after the report. The [workbook date rules](INGESTION.md)
+also apply to each subject. An optional `sender` filters by SMTP address.
+
+A workplace can set `WORKBENCH_OUTLOOK_ADAPTER=module:factory` for a different Outlook adapter
 that implements search, native `.msg` export, and extraction from that archive. Provide the
-adapter in the Workbench runtime. The mailbox and folder must be readable by that
-profile, and the Workbench process must have access to the configured UNC paths.
+adapter in the Workbench runtime. Its `find_messages` method receives `folder`,
+`subjects`, `exact_match`, `date_from`, `date_to` and `sender` as keyword arguments.
+Dates are local datetimes or `None`. The profile needs read access to the folder
+and the Workbench process needs access to the configured UNC paths.
 [Outlook saved message API](https://learn.microsoft.com/en-us/office/vba/api/outlook.namespace.openshareditem)
 
 For a subfolder such as **ORT** under **Inbox**, enter `Inbox\ORT` in the Folder
 field or use `folder: 'Inbox\ORT'` in YAML. Classic Outlook searches only the
-selected folder. The subject must match exactly, including capitalization.
+selected folder. Exact subjects are case-sensitive by default. Set `exact_match: false`
+for case-insensitive substring matching. Outlook narrows by date and exact
+subjects before reading results. A date range helps limit partial searches.
 
 The run log distinguishes a completed search with no matching email from a
 search that could not finish. If Outlook denies access, open the same folder in

@@ -9,6 +9,7 @@ dependencies = [
     "dagster-webserver==1.13.30",
     "dbt-duckdb>=1.9,<2",
     "duckdb==1.5.5",
+    "email-extractor",
     "excel-data-reader",
     "excel-template-writer",
     "fastapi==0.165.0",
@@ -44,5 +45,6 @@ registry_modules = [
 ]
 
 [tool.uv.sources]
+email-extractor = { path = "../email-handler" }
 excel-data-reader = { path = "../excel-data-reader" }
 excel-template-writer = { path = "../excel-template-writer" }

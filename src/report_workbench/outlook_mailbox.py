@@ -3,16 +3,17 @@
 import json
 import os
 import subprocess
+import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from importlib import import_module
 from pathlib import Path
-from typing import ClassVar, Protocol
+from typing import Any, ClassVar, Protocol
 
 NO_MATCH_MESSAGE = (
     "No matching Outlook email. The search completed successfully. "
-    "Check the folder, exact subject (including capitalization) and any sender filter."
+    "Check the folder, subject text and capitalization, received dates and sender filter."
 )
 
 
@@ -26,16 +27,14 @@ class OutlookSearchError(RuntimeError):
     MESSAGES: ClassVar[dict[str, str]] = {
         "profile": "Could not open the Classic Outlook profile. Open Classic Outlook and sign in.",
         "offline": "Classic Outlook is offline. Reconnect and retry the search.",
-        "mailbox": "Outlook could not resolve the mailbox. Check the mailbox address in Classic Outlook.",
-        "shared": "Outlook could not open the shared inbox. Check that you can open it in Classic Outlook.",
         "folder": (
             "Outlook could not open the folder. Check the folder path and your read permissions. "
             r"Use a backslash for subfolders, for example Inbox\ORT."
         ),
-        "denied": "Outlook access denied. Check that your account has permission to read the mailbox and folder.",
+        "denied": "Outlook access denied. Check that your account has permission to read the folder.",
         "read": "Outlook opened the folder but could not finish reading messages. Check folder access and retry.",
         "sender": "Outlook could not verify a sender address. Check the sender filter and Outlook address book.",
-        "timeout": "Outlook search timed out. Check the connection and try a smaller folder.",
+        "timeout": "Outlook search timed out. Check the connection and try a narrower date range.",
         "unknown": "Outlook search failed before it could finish. Check the Outlook connection and retry.",
     }
 
@@ -54,11 +53,12 @@ class OutlookMailbox(Protocol):
     def find_messages(
         self,
         *,
-        mailbox: str,
         folder: str,
-        subject: str,
+        subjects: list[str],
+        exact_match: bool,
+        date_from: datetime | None,
+        date_to: datetime | None,
         sender: str | None = None,
-        max_matches: int | None = None,
     ) -> Sequence[MailboxMessage]: ...
 
     def save_message_as_msg(
@@ -70,111 +70,68 @@ class OutlookMailbox(Protocol):
     ) -> int: ...
 
 
-_OUTLOOK = r"""
-$ErrorActionPreference = 'Stop'
-[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-$request = [Console]::In.ReadToEnd() | ConvertFrom-Json
-$stage = 'profile'
-trap {
-    if ($request.operation -eq 'search') {
-        # COM errors can be wrapped by PowerShell method invocations.
-        $cause = $_.Exception
-        while ($cause) {
-            if ($cause.HResult -eq 0x80070005) { $stage = 'denied'; break }
-            $cause = $cause.InnerException
-        }
-        [Console]::Error.Write($stage)
-    }
-    exit 1
-}
-$app = New-Object -ComObject Outlook.Application
-$session = $app.GetNamespace('MAPI')
-if (-not $session) { throw 'No Outlook session' }
-if ($request.operation -eq 'attachment') {
-    $item = $session.OpenSharedItem($request.archive)
-    $matches = @($item.Attachments | Where-Object { $_.FileName -ieq $request.name })
-    if ($matches.Count -eq 1) { $matches[0].SaveAsFile($request.destination) }
-    Write-Output $matches.Count
-    return
-}
-if ($session.Offline) { $stage = 'offline'; throw 'The Outlook profile is offline' }
-if ($request.operation -eq 'message') {
-    $item = $session.GetItemFromID($request.handle.entry, $request.handle.store)
-    $item.SaveAs($request.destination, 9)
-    return
-}
-$stage = 'mailbox'
-$account = $null
-foreach ($candidate in $session.Accounts) {
-    if ($candidate.SmtpAddress -ieq $request.mailbox) { $account = $candidate; break }
-}
-$parts = $request.folder.Split('\')
-if (-not $account) {
-    $recipient = $session.CreateRecipient($request.mailbox)
-    if (-not $recipient.Resolve()) { throw 'Mailbox could not be resolved' }
-    $stage = 'shared'
-    $inbox = $session.GetSharedDefaultFolder($recipient, 6)
-    if (-not $inbox) { throw 'No shared inbox' }
-}
-$stage = 'folder'
-if ($parts[0] -ieq 'Inbox') {
-    if ($account) { $folder = $account.DeliveryStore.GetDefaultFolder(6) } else { $folder = $inbox }
-    $parts = @($parts | Select-Object -Skip 1)
-} else {
-    if ($account) { $folder = $account.DeliveryStore.GetRootFolder() } else { $folder = $inbox.Parent }
-}
-foreach ($part in $parts) { $folder = $folder.Folders.Item($part) }
-if (-not $folder) { throw 'Folder unavailable' }
-$stage = 'read'
-$items = $folder.Items
-if ($null -eq $items) { throw 'Messages unavailable' }
-$results = [System.Collections.Generic.List[object]]::new()
-foreach ($item in $items) {
-    if ($item.Class -ne 43 -or ([string]$item.Subject).Trim() -cne $request.subject) { continue }
-    if ($request.sender) {
-        $stage = 'sender'
-        $sender = $item.SenderEmailAddress
-        if ($item.SenderEmailType -eq 'EX') {
-            $address = $item.Sender
-            $exchange = $address.GetExchangeUser()
-            if ($exchange) { $sender = $exchange.PrimarySmtpAddress }
-            else {
-                $list = $address.GetExchangeDistributionList()
-                if ($list) { $sender = $list.PrimarySmtpAddress }
-                else { throw 'Sender address could not be resolved' }
+def run_operation(request: dict[str, Any]) -> Any:
+    """Run inside the worker process so a stalled COM call can time out."""
+    from email_handler.exceptions import FolderNotFoundError
+    from email_handler.providers import OutlookProvider
+    from email_handler.providers.outlook import MessageReference, SenderLookupError
+
+    stage = "profile"
+    try:
+        provider = OutlookProvider()
+        operation = request["operation"]
+        if operation == "attachment":
+            return provider.extract_saved_attachment(
+                request["archive"], request["name"], request["destination"]
+            )
+        if provider.namespace.Offline:
+            raise OutlookSearchError("offline")
+        if operation == "message":
+            reference = MessageReference(
+                request["entry_id"],
+                request["store_id"],
+                datetime.fromisoformat(request["received_at"]),
+            )
+            provider.save_message_by_id(reference, request["destination"])
+            return None
+        stage = "read"
+        filters = {k: v for k, v in request.items() if k != "operation"}
+        for key in ("date_from", "date_to"):
+            if filters.get(key):
+                filters[key] = datetime.fromisoformat(filters[key])
+        return [
+            {
+                "entry_id": match.entry_id,
+                "store_id": match.store_id,
+                "received_at": match.received_time.astimezone(UTC).isoformat(),
             }
-        }
-        $stage = 'read'
-        if (([string]$sender).Trim() -ine $request.sender) { continue }
-    }
-    $results.Add(@{
-        entry = $item.EntryID; store = $folder.StoreID
-        received_at = ([datetime]$item.ReceivedTime).ToUniversalTime().ToString('o')
-    })
-    if ($request.max_matches -and $results.Count -ge $request.max_matches) { break }
-}
-ConvertTo-Json -InputObject ($results.ToArray()) -Depth 5 -Compress
-"""
+            for match in provider.latest_messages(**filters)
+        ]
+    except OutlookSearchError:
+        raise
+    except Exception as error:  # noqa: BLE001 - Never send raw COM exceptions to the parent.
+        if isinstance(error, FolderNotFoundError):
+            stage = "folder"
+        if isinstance(error, SenderLookupError):
+            stage = "sender"
+        cause: BaseException | None = error
+        while cause:
+            if (
+                isinstance(cause, PermissionError)
+                or getattr(cause, "hresult", None) == -2147024891
+            ):
+                stage = "denied"
+                break
+            cause = cause.__cause__
+    raise OutlookSearchError(stage)
 
 
 class ClassicOutlookMailbox:
     def _invoke(self, operation: str, **args):
         if os.name != "nt":
             raise RuntimeError("Classic Outlook requires a Windows desktop profile")
-        powershell = (
-            Path(os.environ.get("SystemRoot", r"C:\Windows"))
-            / "System32/WindowsPowerShell/v1.0/powershell.exe"
-        )
-        # ASCII JSON avoids PowerShell's locale-dependent stdin decoding.
         result = subprocess.run(
-            [
-                str(powershell),
-                "-NoProfile",
-                "-NonInteractive",
-                "-STA",
-                "-Command",
-                _OUTLOOK,
-            ],
+            [sys.executable, "-m", "report_workbench.outlook_mailbox"],
             input=json.dumps({"operation": operation, **args}).encode("ascii"),
             capture_output=True,
             timeout=120,
@@ -187,26 +144,20 @@ class ClassicOutlookMailbox:
                     result.stderr.decode("utf-8", errors="replace").strip()
                 )
             raise RuntimeError("Classic Outlook could not complete the request")
-        return (
-            json.loads(result.stdout.decode("utf-8"))
-            if operation != "message"
-            else None
-        )
+        return json.loads(result.stdout)
 
     def find_messages(self, **settings) -> list[MailboxMessage]:
-        messages = []
-        for row in self._invoke("search", **settings):
-            handle = {key: row[key] for key in ("entry", "store")}
-            messages.append(
-                MailboxMessage(
-                    handle,
-                    datetime.fromisoformat(row["received_at"]),
-                )
-            )
-        return messages
+        for key in ("date_from", "date_to"):
+            if settings.get(key):
+                settings[key] = settings[key].isoformat()
+        return [
+            MailboxMessage(row, datetime.fromisoformat(row["received_at"]))
+            for row in self._invoke("search", **settings)
+        ]
 
     def save_message_as_msg(self, message: MailboxMessage, destination: Path) -> None:
-        self._invoke("message", handle=message.handle, destination=str(destination))
+        assert isinstance(message.handle, dict)
+        self._invoke("message", **message.handle, destination=str(destination))
 
     def extract_attachment(self, archive: Path, name: str, destination: Path) -> int:
         return self._invoke(
@@ -222,3 +173,12 @@ def load_outlook_adapter() -> OutlookMailbox:
     if not module or not factory:
         raise ValueError("Expected an Outlook adapter as module:factory")
     return getattr(import_module(module), factory)()
+
+
+if __name__ == "__main__":
+    try:
+        payload = run_operation(json.load(sys.stdin.buffer))
+    except OutlookSearchError as error:
+        sys.stderr.write(error.code)
+        sys.exit(1)
+    print(json.dumps(payload))

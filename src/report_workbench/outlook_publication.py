@@ -25,7 +25,7 @@ from report_workbench.outlook_mailbox import (
 )
 from report_workbench.output_artifacts import ArtifactStore
 from report_workbench.output_layout import exact_path, validate_attachment_filename
-from report_workbench.period_headers import resolve_period_header, resolve_period_path
+from report_workbench.period_headers import resolve_period_path
 from report_workbench.report_library import atomic_text
 from report_workbench.report_sources import (
     AttachmentSettings,
@@ -107,29 +107,16 @@ def fetch_outlook_mail(
     receipt = _mail_results(workspace, source_name) / f"{result_id}.json"
     result: dict[str, str | int] = {"artifact_type": "mail"}
     try:
-        subject = resolve_period_header(
-            settings.subject, workspace.period, variant=workspace.variant
-        ).strip()
+        filters = settings.search_filters(workspace.period, workspace.variant)
         mailbox = _outlook_call(
             load_outlook_adapter, "Check the Outlook adapter configuration"
         )
-        messages = _search_messages(
-            mailbox,
-            mailbox=settings.mailbox,
-            folder=settings.folder,
-            subject=subject,
-            sender=settings.sender,
-            max_matches=2 if settings.on_multiple == "error" else None,
-        )
+        messages = _search_messages(mailbox, **filters)
         if not messages:
             result["mail_outcome"] = "no_match"
         else:
             message = messages[0]
             if len(messages) > 1:
-                if settings.on_multiple == "error":
-                    raise ValueError(
-                        "Multiple Outlook emails matched. Narrow the search or choose Fetch most recent."
-                    )
                 timestamps = [_received(item) for item in messages]
                 known = [stamp for stamp in timestamps if stamp is not None]
                 if len(known) != len(timestamps) or known.count(max(known)) != 1:

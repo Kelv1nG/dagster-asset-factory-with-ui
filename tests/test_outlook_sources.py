@@ -55,9 +55,8 @@ class OutlookSourceTest(unittest.TestCase):
         )
         self.workspace.create()
         self.mail = OutlookMailSettings(
-            mailbox="reports@example.com",
             folder="Inbox",
-            subject="Close {{ reporting_period.calendar_end:YYYY-MM-DD }}",
+            subject=["Close {{ reporting_period.calendar_end:YYYY-MM-DD }}"],
         )
         self.sales = AttachmentSettings(
             mail="close_mail",
@@ -116,17 +115,23 @@ class OutlookSourceTest(unittest.TestCase):
             self.message(20, 9),
             self.message(30, 10),
         ]
-        selected = self.mail.model_copy(update={"on_multiple": "most_recent"})
+        selected = OutlookMailSettings(
+            folder="Inbox",
+            subject=[*self.mail.subject, "Revised"],
+            date_from="{{ reporting_period.calendar_start:YYYY-MM-DD }}",
+            date_to="{{ (reporting_period + 1M).business_start:YYYY-MM-DD }}",
+        )
         mail_result = fetch_outlook_mail(self.workspace, "close_mail", selected)
         assert isinstance(mail_result["email_archive_path"], str)
         archive = Path(mail_result["email_archive_path"])
         self.assertTrue(archive.read_bytes().endswith(b"30"))
         self.adapter.find_messages.assert_called_once_with(
-            mailbox="reports@example.com",
             folder="Inbox",
-            subject="Close 2026-10-31",
+            subjects=["Close 2026-10-31", "Revised"],
+            exact_match=True,
+            date_from=datetime.fromisoformat("2026-10-01T00:00:00"),
+            date_to=datetime.fromisoformat("2026-11-02T23:59:59.999999"),
             sender=None,
-            max_matches=None,
         )
         fetch_attachment(self.workspace, "sales", self.sales)
         fetch_attachment(self.workspace, "briefing", self.briefing)
@@ -182,7 +187,7 @@ class OutlookSourceTest(unittest.TestCase):
             self.workspace, variant="A", run_id="native-a", launch_id="alpha"
         )
         beta = replace(self.workspace, variant="B", run_id="native-b", launch_id="beta")
-        mail = self.mail.model_copy(update={"subject": "Close {{ run.variant }}"})
+        mail = self.mail.model_copy(update={"subject": ["Close {{ run.variant }}"]})
         settings = self.sales.model_copy(
             update={
                 "fallback_path": r"\\server\share\{{ run.variant }}\sales.xlsx",
@@ -206,10 +211,10 @@ class OutlookSourceTest(unittest.TestCase):
         self.assertEqual(resolve.call_args.args[0], r"\\server\share\B\sales.xlsx")
         self.assertEqual(
             [
-                call.kwargs["subject"]
+                call.kwargs["subjects"]
                 for call in self.adapter.find_messages.call_args_list
             ],
-            ["Close A", "Close B"],
+            [["Close A"], ["Close B"]],
         )
         store = ArtifactStore(self.root)
         (first,) = store.outputs("report", "2026-10", variant="A")
@@ -221,51 +226,133 @@ class OutlookSourceTest(unittest.TestCase):
         self.assertNotEqual(first["path"], second["path"])
         self.assertEqual(store.outputs("report", "2026-10", run_id="alpha"), [first])
 
-    @unittest.skipUnless(os.name == "nt", "Uses Windows PowerShell")
-    def test_classic_outlook_distinguishes_search_failures_from_empty_folder(self):
-        # Run the real search script with a local stand-in for Outlook's COM session.
-        session = r"""
-$store = [pscustomobject]@{}
-$store | Add-Member ScriptMethod GetDefaultFolder {
-    if ($request.folder -eq 'Inbox\Denied') {
-        throw [UnauthorizedAccessException]::new('private provider token')
-    }
-    return [pscustomobject]@{ Items = @() }
-}
-$account = [pscustomobject]@{ SmtpAddress = 'reports@example.com'; DeliveryStore = $store }
-$app = [pscustomobject]@{}
-$app | Add-Member ScriptMethod GetNamespace {
-    return [pscustomobject]@{ Offline = ($request.mailbox -eq 'offline'); Accounts = @($account) }
-}
-"""
-        script = outlook_mailbox._OUTLOOK.replace(
-            "$app = New-Object -ComObject Outlook.Application", session
+    def test_partial_subjects_and_literal_date_in_dagster(self):
+        settings = {
+            "folder": "Inbox",
+            "subject": ["Report {{ reporting_period.calendar_end:MMDD }}", "Revised"],
+            "exact_match": False,
+            "date_from": "2026-10-03",
+            "date_to": "{{ reporting_period.calendar_end:YYYY-MM-DD }}",
+        }
+        defs = load_report(
+            self.root / "multi",
+            report_id="report",
+            sources={"close_mail": {"outlook": settings}},
+            steps={},
         )
-        self.assertNotIn("Outlook.Application", script)
-        self.adapter.find_messages.side_effect = ClassicOutlookMailbox().find_messages
-        with patch.object(outlook_mailbox, "_OUTLOOK", script):
-            for changes, hint in [
-                ({"mailbox": "offline"}, "offline"),
-                ({"mailbox": "unknown"}, "mailbox address"),
-                ({"folder": "Inbox/ORT"}, "Inbox\\"),
-                ({"folder": r"Inbox\Missing"}, "folder path"),
-                ({"folder": r"Inbox\Denied"}, "access denied"),
+        with patch.dict(os.environ, {"REPORT_WORKSPACE_ROOT": str(self.root / "runs")}):
+            self.assertTrue(
+                dg.materialize(defs.assets, partition_key="2026-10-01").success
+            )
+        self.adapter.find_messages.assert_called_once_with(
+            folder="Inbox",
+            subjects=["Report 1031", "Revised"],
+            exact_match=False,
+            sender=None,
+            date_from=datetime.fromisoformat("2026-10-03T00:00:00"),
+            date_to=datetime.fromisoformat("2026-10-31T23:59:59.999999"),
+        )
+
+    def test_legacy_subject_is_preserved_without_an_account_filter(self):
+        settings = OutlookMailSettings.model_validate(
+            {
+                "mailbox": "old@example.com",
+                "on_multiple": "error",
+                "folder": "Inbox",
+                "subject": "Close {{ reporting_period.calendar_end:MMDD }}",
+            }
+        )
+        self.assertNotIn("mailbox", settings.model_dump())
+        self.assertNotIn("on_multiple", settings.model_dump())
+        fetch_outlook_mail(self.workspace, "close_mail", settings)
+        self.adapter.find_messages.assert_called_once_with(
+            folder="Inbox",
+            subjects=["Close 1031"],
+            date_from=None,
+            date_to=None,
+            sender=None,
+            exact_match=True,
+        )
+
+    def test_invalid_literal_dates_are_rejected_when_loading_settings(self):
+        for changes in [
+            {"date_from": "2026-02-30"},
+            {"date_from": "2026-12-01", "date_to": "2026-11-30"},
+        ]:
+            with (
+                self.subTest(changes=changes),
+                self.assertRaisesRegex(ValueError, "Outlook"),
+            ):
+                OutlookMailSettings.model_validate(
+                    {**self.mail.model_dump(), **changes}
+                )
+
+    def test_bad_filters_never_trigger_search(self):
+        for changes in [
+            {"subject": []},
+            {"subject": ["A", " "]},
+            {"date_from": "2026-02-30"},
+            {
+                "date_from": "2026-12-01",
+                "date_to": "{{ reporting_period.calendar_end:YYYY-MM-DD }}",
+            },
+        ]:
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                settings = OutlookMailSettings.model_validate(
+                    {**self.mail.model_dump(), **changes}
+                )
+                fetch_outlook_mail(self.workspace, "close_mail", settings)
+        self.adapter.find_messages.assert_not_called()
+
+    @unittest.skipUnless(os.name == "nt", "Uses the Windows adapter")
+    def test_classic_outlook_distinguishes_search_failures_from_empty_folder(self):
+        from types import SimpleNamespace
+
+        from email_handler.exceptions import FolderNotFoundError
+        from email_handler.providers import OutlookProvider
+        from email_handler.providers.outlook import MessageReference
+
+        fake = object.__new__(OutlookProvider)
+        fake.namespace = SimpleNamespace(Offline=False)
+        request = {
+            "operation": "search",
+            "folder": "Inbox",
+            "subjects": ["Sales"],
+            "exact_match": True,
+            "date_from": "2026-10-01T00:00:00",
+            "date_to": None,
+            "sender": None,
+        }
+        received = datetime(2026, 10, 31, 10, tzinfo=UTC)
+        with (
+            patch("email_handler.providers.OutlookProvider", return_value=fake),
+            patch.object(
+                fake,
+                "latest_messages",
+                return_value=[MessageReference("a", "b", received)],
+            ) as search,
+        ):
+            result = outlook_mailbox.run_operation(request)
+            self.assertEqual(result[0]["entry_id"], "a")
+            self.assertEqual(
+                search.call_args.kwargs["date_from"],
+                datetime.fromisoformat("2026-10-01T00:00:00"),
+            )
+            for problem, hint in [
+                (PermissionError("private"), "access denied"),
+                (FolderNotFoundError("private"), "folder path"),
+                (RuntimeError("private"), "reading messages"),
             ]:
-                with self.subTest(changes=changes):
-                    with self.assertRaises(RuntimeError) as failure:
-                        fetch_outlook_mail(
-                            self.workspace,
-                            "close_mail",
-                            self.mail.model_copy(update=changes),
-                        )
-                    message = str(failure.exception)
-                    self.assertIn(hint.lower(), message.lower())
-                    self.assertNotIn("private provider token", message)
-                    self.assertIsNone(failure.exception.__context__)
-                    with self.assertRaisesRegex(ValueError, "successfully"):
-                        fetch_attachment(self.workspace, "sales", self.sales)
-            result = fetch_outlook_mail(self.workspace, "close_mail", self.mail)
-            self.assertEqual(result["mail_outcome"], "no_match")
+                search.side_effect = problem
+                with self.assertRaisesRegex(RuntimeError, hint) as caught:
+                    outlook_mailbox.run_operation(request)
+                self.assertNotIn("private", str(caught.exception))
+            search.side_effect = None
+            search.return_value = []
+            self.assertEqual(outlook_mailbox.run_operation(request), [])
+            fake.namespace.Offline = True
+            with self.assertRaisesRegex(RuntimeError, "offline"):
+                outlook_mailbox.run_operation(request)
 
     @unittest.skipUnless(os.name == "nt", "Uses the Windows adapter")
     def test_search_timeout_has_a_separate_diagnostic(self):
@@ -312,7 +399,7 @@ $app | Add-Member ScriptMethod GetNamespace {
 
     def test_attachment_requires_a_refresh_after_mail_search_changes(self):
         fetch_outlook_mail(self.workspace, "close_mail", self.mail)
-        revised = self.mail.model_copy(update={"subject": "Different report"})
+        revised = self.mail.model_copy(update={"subject": ["Different report"]})
         with self.assertRaisesRegex(ValueError, "after changing its search settings"):
             fetch_attachment(self.workspace, "sales", self.sales, revised)
         self.adapter.extract_attachment.assert_not_called()
@@ -408,21 +495,13 @@ $app | Add-Member ScriptMethod GetNamespace {
             store.attachment("report", "2026-10", "local", "briefing"), previous
         )
 
-    def test_default_rejects_multiple_and_most_recent_rejects_a_tie(self):
+    def test_newest_rejects_a_tie(self):
         self.adapter.find_messages.return_value = [
             self.message(9, 10),
             self.message(10, 10),
         ]
-        for policy, error in [
-            ("error", "Multiple Outlook"),
-            ("most_recent", "most recent Outlook"),
-        ]:
-            with self.assertRaisesRegex(ValueError, error):
-                fetch_outlook_mail(
-                    self.workspace,
-                    "close_mail",
-                    self.mail.model_copy(update={"on_multiple": policy}),
-                )
+        with self.assertRaisesRegex(ValueError, "most recent Outlook"):
+            fetch_outlook_mail(self.workspace, "close_mail", self.mail)
         self.adapter.save_message_as_msg.assert_not_called()
 
     def test_real_dagster_graph_allows_an_independent_attachment_and_import(self):
