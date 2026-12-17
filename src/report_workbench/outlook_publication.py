@@ -7,6 +7,8 @@ import re
 import shutil
 import subprocess
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from itertools import count
 from pathlib import Path
@@ -93,25 +95,51 @@ def _export_message(mailbox, message, destination: Path) -> None:
     raise failure
 
 
-def _archive_message(workspace, source_name, mailbox, message) -> Path:
+@contextmanager
+def _staged_message(
+    workspace: ReportWorkspace, mailbox, message: MailboxMessage
+) -> Iterator[Path]:
+    """Give Outlook an unused basename directly in the configured Sources folder."""
+    folder = workspace.sources_dir
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        # SaveAs requires a path that does not already exist.
+        while True:
+            staged = exact_path(folder / message_filename(uuid4().hex[:16], folder))
+            if not staged.exists():
+                break
+    except OSError as error:
+        raise OutlookExportError.from_failure("export", folder, error) from None
+
+    try:
+        _export_message(mailbox, message, staged)
+        if not staged.is_file():
+            raise OutlookExportError("missing", staged)
+        yield exact_path(staged)
+    finally:
+        staged.unlink(missing_ok=True)
+
+
+def _archive_message(
+    workspace: ReportWorkspace, source_name: str, staged: Path
+) -> Path:
     directory = workspace.email_archive_directory(source_name)
     target = directory
     try:
         directory.mkdir(parents=True, exist_ok=True)
+        # The output policy can put Sources on a different drive or share.
+        # Copy into the archive filesystem before the atomic rename.
         with TemporaryDirectory(dir=directory) as temporary:
-            staged = Path(temporary) / "message.msg"
-            target = staged
-            _export_message(mailbox, message, staged)
-            if not staged.is_file():
-                raise OutlookExportError("missing", staged)
-            with staged.open("rb") as stream:
+            copy = Path(temporary) / "message.msg"
+            shutil.copyfile(staged, copy)
+            with copy.open("rb") as stream:
                 if stream.read(8) != _COMPOUND_FILE:
                     raise OutlookExportError("invalid", staged)
                 stream.seek(0)
                 digest = hashlib.file_digest(stream, "sha256").hexdigest()
             target = exact_path(directory / f"{digest}.msg")
             if not target.is_file():
-                staged.replace(target)
+                copy.replace(target)
         return target
     except OSError as error:
         raise OutlookExportError.from_failure("archive", target, error) from None
@@ -153,15 +181,12 @@ def _previous_message(workspace: ReportWorkspace, source: str) -> Path | None:
 
 
 def _publish_message(
-    workspace: ReportWorkspace, source: str, subject: str, archive: Path
+    workspace: ReportWorkspace, source: str, subject: str, archive: Path, staged: Path
 ) -> Path:
-    directory = workspace.sources_dir
-    directory.mkdir(parents=True, exist_ok=True)
+    directory = staged.parent
     previous = _previous_message(workspace, source)
     with TemporaryDirectory(dir=directory, prefix=".msg-") as temporary:
-        staged = Path(temporary) / "new"
         backup = Path(temporary) / "old"
-        shutil.copyfile(archive, staged)
         for number in count(1):
             path = exact_path(directory / message_filename(subject, directory, number))
             if path == previous:
@@ -238,25 +263,26 @@ def fetch_outlook_mail(
                         "Could not determine the most recent Outlook email. Review received times or narrow the search."
                     )
                 message = messages[timestamps.index(max(known))]
-            archive = _archive_message(workspace, source_name, mailbox, message)
-            try:
-                published = _publish_message(
-                    workspace, source_name, message.subject, archive
-                )
-            except OSError as error:
-                folder = workspace.sources_dir
-                target = folder
-                for candidate in (error.filename2, error.filename):
-                    if (
-                        candidate
-                        and Path(candidate).parent == folder
-                        and Path(candidate).suffix.casefold() == ".msg"
-                    ):
-                        target = Path(candidate)
-                        break
-                raise OutlookExportError.from_failure(
-                    "publish", target, error
-                ) from None
+            with _staged_message(workspace, mailbox, message) as staged:
+                archive = _archive_message(workspace, source_name, staged)
+                try:
+                    published = _publish_message(
+                        workspace, source_name, message.subject, archive, staged
+                    )
+                except OSError as error:
+                    folder = workspace.sources_dir
+                    target = folder
+                    for candidate in (error.filename2, error.filename):
+                        if (
+                            candidate
+                            and Path(candidate).parent == folder
+                            and Path(candidate).suffix.casefold() == ".msg"
+                        ):
+                            target = Path(candidate)
+                            break
+                    raise OutlookExportError.from_failure(
+                        "publish", target, error
+                    ) from None
             result.update(
                 mail_outcome="matched",
                 email_archive_path=str(archive),

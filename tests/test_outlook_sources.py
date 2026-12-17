@@ -117,6 +117,77 @@ class OutlookSourceTest(unittest.TestCase):
             first, second = workers.map(claim, ("a" * 32, "b" * 32))
         self.assertEqual(first, second)
 
+    def test_outlook_saves_directly_in_configured_sources_before_publication(self):
+        workspace = replace(
+            self.workspace,
+            output_policy=OutputPolicy(
+                self.root / "external", "{period}/{stage}/{report}"
+            ),
+            report_location="shared",
+            variant="North",
+        )
+        workspace.create()
+        folder = workspace.sources_dir
+        destinations = []
+
+        def save(message, path):
+            destinations.append(path)
+            if path.parent != folder or path.exists():
+                raise PermissionError("Only new files in Sources are allowed")
+            path.write_bytes(bytes.fromhex("D0CF11E0A1B11AE1") + b"message")
+
+        self.adapter.save_message_as_msg.side_effect = save
+        for _ in range(2):
+            result = fetch_outlook_mail(workspace, "close_mail", self.mail)
+            published = Path(str(result["message_path"]))
+            archive = Path(str(result["email_archive_path"]))
+            self.assertEqual(published, folder / "Sales close.msg")
+            self.assertEqual(
+                archive.parent, workspace.email_archive_directory("close_mail")
+            )
+            self.assertEqual(archive.read_bytes(), published.read_bytes())
+            self.assertEqual(list(folder.glob("*.msg")), [published])
+        self.assertEqual(len(set(destinations)), 2)
+        for path in destinations:
+            self.assertEqual(path.suffix, ".msg")
+            self.assertFalse(path.exists())
+
+    def test_partial_save_is_removed_and_keeps_previous_source(self):
+        fetch_outlook_mail(self.workspace, "close_mail", self.mail)
+        published = self.workspace.sources_dir / "Sales close.msg"
+        original = published.read_bytes()
+
+        def fail_after_write(message, path):
+            path.write_bytes(b"incomplete")
+            raise PermissionError("private")
+
+        self.adapter.save_message_as_msg.side_effect = fail_after_write
+        with self.assertRaisesRegex(OutlookExportError, "Access denied") as caught:
+            fetch_outlook_mail(self.workspace, "close_mail", self.mail)
+        attempted = self.adapter.save_message_as_msg.call_args.args[1]
+        self.assertEqual(attempted.parent, self.workspace.sources_dir)
+        self.assertIn(str(attempted), str(caught.exception))
+        self.assertFalse(attempted.exists())
+        self.assertEqual(published.read_bytes(), original)
+
+    def test_failed_archive_copy_removes_temporary_source(self):
+        with (
+            patch(
+                "report_workbench.outlook_publication.shutil.copyfile",
+                side_effect=PermissionError("private"),
+            ),
+            self.assertRaisesRegex(
+                OutlookExportError, "internal .msg archive"
+            ) as caught,
+        ):
+            fetch_outlook_mail(self.workspace, "close_mail", self.mail)
+        self.assertIn(
+            str(self.workspace.email_archive_directory("close_mail")),
+            str(caught.exception),
+        )
+        self.assertEqual(list(self.workspace.sources_dir.glob("*.msg")), [])
+        self.assertEqual(ArtifactStore(self.root).outputs("report", "2026-10"), [])
+
     def test_newest_email_is_saved_once_and_each_attachment_is_its_own_asset(self):
         self.adapter.find_messages.return_value = [
             self.message(20, 9),
@@ -639,10 +710,10 @@ class OutlookSourceTest(unittest.TestCase):
         self.assertNotIn("private", str(error))
         self.assertIn("worker", str(error))
 
-    def test_failed_copy_identifies_sources_and_keeps_archive(self):
+    def test_failed_publication_identifies_sources_and_keeps_archive(self):
         with (
             patch(
-                "report_workbench.outlook_publication.shutil.copyfile",
+                "pathlib.Path.rename" if os.name == "nt" else "os.link",
                 side_effect=PermissionError("private"),
             ),
             self.assertRaisesRegex(OutlookExportError, "publish") as caught,
