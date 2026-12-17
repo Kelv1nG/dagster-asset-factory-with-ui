@@ -47,6 +47,7 @@ class OutlookSearchError(RuntimeError):
 class MailboxMessage:
     handle: object
     received_at: datetime | None = None
+    subject: str = ""
 
 
 class OutlookMailbox(Protocol):
@@ -91,6 +92,7 @@ def run_operation(request: dict[str, Any]) -> Any:
                 request["entry_id"],
                 request["store_id"],
                 datetime.fromisoformat(request["received_at"]),
+                subject=request["subject"],
             )
             provider.save_message_by_id(reference, request["destination"])
             return None
@@ -101,6 +103,7 @@ def run_operation(request: dict[str, Any]) -> Any:
                 filters[key] = datetime.fromisoformat(filters[key])
         return [
             {
+                "subject": match.subject,
                 "entry_id": match.entry_id,
                 "store_id": match.store_id,
                 "received_at": match.received_time.astimezone(UTC).isoformat(),
@@ -151,7 +154,9 @@ class ClassicOutlookMailbox:
             if settings.get(key):
                 settings[key] = settings[key].isoformat()
         return [
-            MailboxMessage(row, datetime.fromisoformat(row["received_at"]))
+            MailboxMessage(
+                row, datetime.fromisoformat(row["received_at"]), row["subject"]
+            )
             for row in self._invoke("search", **settings)
         ]
 

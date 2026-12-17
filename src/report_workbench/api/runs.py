@@ -35,13 +35,22 @@ def _require_local_workbook_open(request: Request) -> None:
         raise HTTPException(status_code=501, detail="Direct opening requires Windows.")
 
 
+def _can_open(file: dict) -> bool:
+    suffix = Path(file["name"]).suffix.casefold()
+    return suffix in ATTACHMENT_TYPES or (
+        suffix == ".msg"
+        and file.get("artifact_type") == "mail"
+        and file["stage"] == "sources"
+    )
+
+
 def _open_workbook(path: Path) -> dict[str, bool]:
     try:
         if not path.is_file():
             raise FileNotFoundError(path)
     except OSError:
         raise HTTPException(
-            status_code=404, detail="The workbook is unavailable."
+            status_code=404, detail="The file is unavailable."
         ) from None
     try:
         os.startfile(str(path))
@@ -127,7 +136,7 @@ def resume_batch(batch_id: str, workspace: WorkspaceDependency) -> dict[str, Any
     return batch
 
 
-@router.get("/api/outputs", summary="List generated Excel files for a report month")
+@router.get("/api/outputs", summary="List published files for a report period")
 def list_outputs(
     workspace: WorkspaceDependency,
     report: str = "monthly_sales",
@@ -149,9 +158,7 @@ def list_outputs(
                     pass
                 if delivered is not None:
                     file["open_path"] = str(delivered)
-            if (file["available"] or delivered is not None) and Path(
-                file["name"]
-            ).suffix.casefold() in ATTACHMENT_TYPES:
+            if (file["available"] or delivered is not None) and _can_open(file):
                 file["open_url"] = file["url"] if legacy else file["url"] + "/open"
     return files
 
@@ -181,11 +188,13 @@ def open_output(artifact_id: str, workspace: WorkspaceDependency) -> dict[str, b
         path = DeliveryStore(workspace.root).delivered_path(artifact)
         if path is None:
             path = store.download(artifact_id)
-        if path.suffix.casefold() not in ATTACHMENT_TYPES:
+        if path.suffix.casefold() != Path(
+            artifact["name"]
+        ).suffix.casefold() or not _can_open(artifact):
             raise ValueError("This file type is download-only")
     except (OSError, ValueError, KeyError, TypeError):
         raise HTTPException(
-            status_code=404, detail="The workbook is unavailable."
+            status_code=404, detail="The file is unavailable."
         ) from None
     return _open_workbook(path)
 
@@ -225,7 +234,7 @@ def open_legacy_output(
         path = _legacy_path(workspace.root / "resources", file_path)
     except (OSError, ValueError, HTTPException):
         raise HTTPException(
-            status_code=404, detail="The workbook is unavailable."
+            status_code=404, detail="The file is unavailable."
         ) from None
     return _open_workbook(path)
 

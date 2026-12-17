@@ -85,8 +85,10 @@ class OutlookSourceTest(unittest.TestCase):
         self.addCleanup(provider.stop)
 
     @staticmethod
-    def message(value, hour):
-        return MailboxMessage(value, datetime(2026, 10, 31, hour, tzinfo=UTC))
+    def message(value, hour, subject="Sales close"):
+        return MailboxMessage(
+            value, datetime(2026, 10, 31, hour, tzinfo=UTC), subject=subject
+        )
 
     @staticmethod
     def extract(archive, name, path):
@@ -142,7 +144,8 @@ class OutlookSourceTest(unittest.TestCase):
         store = ArtifactStore(self.root)
         results = store.outputs("report", "2026-10", run_id="first")
         self.assertEqual(
-            {file["asset_id"] for file in results}, {"source:sales", "source:briefing"}
+            {file["asset_id"] for file in results},
+            {"source:sales", "source:briefing", "source:close_mail"},
         )
         self.assertEqual({file["source_origin"] for file in results}, {"outlook"})
         file = next(file for file in results if file["name"].endswith(".pdf"))
@@ -151,6 +154,158 @@ class OutlookSourceTest(unittest.TestCase):
         self.assertEqual(response.media_type, "application/pdf")
         assert response.background is not None
         asyncio.run(response.background())
+
+    def test_partial_match_publishes_actual_subject_with_open_and_download(self):
+        from fastapi.testclient import TestClient
+
+        from report_workbench.api.app import create_app
+        from report_workbench.workspace import Workspace
+
+        self.adapter.find_messages.return_value = [
+            self.message(17, 10, "RE: Meeting at 3PM / 10/31")
+        ]
+        settings = OutlookMailSettings(
+            folder="Inbox", subject=["Meeting"], exact_match=False
+        )
+        result = fetch_outlook_mail(self.workspace, "close_mail", settings)
+        published = self.workspace.sources_dir / "RE - Meeting at 3PM - 10-31.msg"
+        archive = Path(str(result["email_archive_path"]))
+        self.assertEqual(published.read_bytes(), archive.read_bytes())
+        self.assertNotEqual(published, archive)
+        workspace = Workspace(self.root)
+        self.addCleanup(workspace.close)
+        origin = "http://127.0.0.1:8765"
+        with (
+            TestClient(create_app(workspace), base_url=origin) as client,
+            patch("os.startfile", create=True) as start,
+        ):
+            (file,) = client.get("/api/outputs?report=report&month=2026-10").json()
+            self.assertEqual(file["asset_id"], "source:close_mail")
+            self.assertEqual(file["name"], published.name)
+            self.assertEqual(file["path"], str(published))
+            response = client.get(file["url"])
+            self.assertEqual(response.content, archive.read_bytes())
+            self.assertEqual(
+                response.headers["Content-Type"], "application/vnd.ms-outlook"
+            )
+            self.assertEqual(client.post(file["open_url"]).status_code, 403)
+            self.assertEqual(
+                client.post(file["open_url"], headers={"Origin": origin}).status_code,
+                200,
+            )
+            start.assert_called_once_with(str(published))
+        published.unlink()
+        fetch_attachment(self.workspace, "sales", self.sales)
+        self.assertEqual(self.adapter.extract_attachment.call_args.args[0], archive)
+
+    def test_reruns_replace_only_the_owned_copy_and_keep_archives(self):
+        store = ArtifactStore(self.root)
+        first = fetch_outlook_mail(self.workspace, "close_mail", self.mail)
+        original = Path(str(first["email_archive_path"]))
+        published = self.workspace.sources_dir / "Sales close.msg"
+        (file,) = store.outputs("report", "2026-10")
+        self.adapter.find_messages.return_value = [self.message(18, 11)]
+        next_run = replace(self.workspace, run_id="new", launch_id="second")
+        fetch_outlook_mail(next_run, "close_mail", self.mail)
+        self.assertTrue(published.read_bytes().endswith(b"18"))
+        self.assertTrue(original.read_bytes().endswith(b"17"))
+        with self.assertRaises(FileNotFoundError):
+            store.download(file["id"])
+        self.adapter.find_messages.return_value = [
+            self.message(19, 12, "FW: Sales close")
+        ]
+        fetch_outlook_mail(
+            replace(next_run, run_id="later", launch_id="third"),
+            "close_mail",
+            self.mail,
+        )
+        self.assertFalse(published.exists())
+        (latest,) = store.outputs("report", "2026-10")
+        self.assertEqual(latest["name"], "FW - Sales close.msg")
+        self.assertTrue(store.download(latest["id"]).read_bytes().endswith(b"19"))
+        self.assertFalse(
+            store.outputs("report", "2026-10", run_id="first")[0]["available"]
+        )
+
+    def test_duplicate_subjects_leave_other_files_and_nodes_intact(self):
+        existing = self.workspace.sources_dir / "Sales close.msg"
+        existing.write_bytes(b"unrelated")
+        fetch_outlook_mail(self.workspace, "close_mail", self.mail)
+        self.adapter.find_messages.return_value = [self.message(18, 11)]
+        fetch_outlook_mail(self.workspace, "other", self.mail)
+        self.assertEqual(existing.read_bytes(), b"unrelated")
+        store = ArtifactStore(self.root)
+        files = store.outputs("report", "2026-10")
+        self.assertEqual(
+            [file["name"] for file in files],
+            ["Sales close (2).msg", "Sales close (3).msg"],
+        )
+        self.assertEqual(
+            [store.download(file["id"]).read_bytes()[-2:] for file in files],
+            [b"17", b"18"],
+        )
+
+    def test_subjects_are_safe_windows_basenames(self):
+        for subject, expected in [
+            ("Hello sending you invite", "Hello sending you invite.msg"),
+            ("Sales Report 10/31/2026", "Sales Report 10-31-2026.msg"),
+            ("CON", "_CON.msg"),
+            ("   ", "(No subject).msg"),
+            ("Re: Summary... ", "Re - Summary.msg"),
+        ]:
+            with self.subTest(subject=subject):
+                self.adapter.find_messages.return_value = [
+                    self.message(17, 10, subject)
+                ]
+                fetch_outlook_mail(self.workspace, "close_mail", self.mail)
+                self.assertTrue((self.workspace.sources_dir / expected).is_file())
+        for subject in [r'..\\..\\a<"b": c?|*/', chr(0x1F600) * 200]:
+            self.adapter.find_messages.return_value = [self.message(17, 10, subject)]
+            fetch_outlook_mail(self.workspace, "close_mail", self.mail)
+            (file,) = ArtifactStore(self.root).outputs("report", "2026-10")
+            path = Path(file["path"])
+            self.assertEqual(path.parent, self.workspace.sources_dir)
+            self.assertTrue(path.is_file())
+            self.assertLess(len(str(path).encode("utf-16-le")) // 2, 260)
+
+    @unittest.skipUnless(os.name == "nt", "Windows locks open files")
+    def test_subject_change_cannot_publish_if_previous_message_is_locked(self):
+        fetch_outlook_mail(self.workspace, "close_mail", self.mail)
+        previous = self.workspace.sources_dir / "Sales close.msg"
+        self.adapter.find_messages.return_value = [self.message(18, 11, "New subject")]
+        later = replace(self.workspace, run_id="native-new", launch_id="second")
+        with previous.open("rb"), self.assertRaises(PermissionError):
+            fetch_outlook_mail(later, "close_mail", self.mail)
+        self.assertTrue(previous.read_bytes().endswith(b"17"))
+        self.assertFalse((self.workspace.sources_dir / "New subject.msg").exists())
+        self.assertEqual(
+            ArtifactStore(self.root).outputs("report", "2026-10", run_id="second"), []
+        )
+
+    def test_modified_source_is_preserved_on_rerun(self):
+        fetch_outlook_mail(self.workspace, "close_mail", self.mail)
+        previous = self.workspace.sources_dir / "Sales close.msg"
+        previous.write_bytes(b"user replacement")
+        self.adapter.find_messages.return_value = [self.message(18, 11)]
+        fetch_outlook_mail(
+            replace(self.workspace, run_id="native-new", launch_id="second"),
+            "close_mail",
+            self.mail,
+        )
+        self.assertEqual(previous.read_bytes(), b"user replacement")
+        (latest,) = ArtifactStore(self.root).outputs("report", "2026-10")
+        self.assertEqual(latest["name"], "Sales close (2).msg")
+
+    def test_failed_registration_preserves_previous_message(self):
+        fetch_outlook_mail(self.workspace, "close_mail", self.mail)
+        self.adapter.find_messages.return_value = [self.message(18, 11)]
+        with (
+            patch.object(ArtifactStore, "publish", side_effect=OSError("disk full")),
+            self.assertRaises(OSError),
+        ):
+            fetch_outlook_mail(self.workspace, "close_mail", self.mail)
+        published = self.workspace.sources_dir / "Sales close.msg"
+        self.assertTrue(published.read_bytes().endswith(b"17"))
 
     def test_no_match_allows_independent_fallback_and_history_keeps_origin(self):
         fallback = self.root / "fallback.xlsx"
@@ -217,14 +372,23 @@ class OutlookSourceTest(unittest.TestCase):
             [["Close A"], ["Close B"]],
         )
         store = ArtifactStore(self.root)
-        (first,) = store.outputs("report", "2026-10", variant="A")
+        alpha_files = store.outputs("report", "2026-10", variant="A")
+        self.assertEqual(
+            {entry["asset_id"] for entry in alpha_files},
+            {"source:close_mail", "source:sales"},
+        )
+        first = next(
+            entry for entry in alpha_files if entry["asset_id"] == "source:sales"
+        )
         (second,) = store.outputs("report", "2026-10", variant="B")
         self.assertEqual((first["variant"], first["source_origin"]), ("A", "outlook"))
         self.assertEqual(
             (second["variant"], second["source_origin"]), ("B", "network_fallback")
         )
         self.assertNotEqual(first["path"], second["path"])
-        self.assertEqual(store.outputs("report", "2026-10", run_id="alpha"), [first])
+        self.assertEqual(
+            store.outputs("report", "2026-10", run_id="alpha"), alpha_files
+        )
 
     def test_partial_subjects_and_literal_date_in_dagster(self):
         settings = {
@@ -329,11 +493,16 @@ class OutlookSourceTest(unittest.TestCase):
             patch.object(
                 fake,
                 "latest_messages",
-                return_value=[MessageReference("a", "b", received)],
+                return_value=[
+                    MessageReference("a", "b", received, subject="Re: Sales")
+                ],
             ) as search,
         ):
             result = outlook_mailbox.run_operation(request)
             self.assertEqual(result[0]["entry_id"], "a")
+            with patch.object(ClassicOutlookMailbox, "_invoke", return_value=result):
+                (message,) = ClassicOutlookMailbox().find_messages()
+                self.assertEqual(message.subject, "Re: Sales")
             self.assertEqual(
                 search.call_args.kwargs["date_from"],
                 datetime.fromisoformat("2026-10-01T00:00:00"),

@@ -1,5 +1,6 @@
 """Durable publication receipts for workbook links and fetched-source reuse."""
 
+import hashlib
 import json
 import re
 import time
@@ -187,6 +188,7 @@ class ArtifactStore:
         *,
         published_at: int | None = None,
         report_fingerprint: str | None = None,
+        mail_digest: str | None = None,
         variant: str | None = None,
     ) -> list[dict]:
         validate_identity(report, period, location)
@@ -204,6 +206,13 @@ class ArtifactStore:
                 )
             if not path.is_file():
                 raise FileNotFoundError(f"Published workbook is unavailable: {path}")
+            if mail_digest is not None and (
+                stage != "sources"
+                or not asset_id.startswith("source:")
+                or path.suffix.lower() != ".msg"
+                or not re.fullmatch(r"[a-f0-9]{64}", mail_digest)
+            ):
+                raise ValueError("Invalid Outlook Mail publication")
             records.append(
                 {
                     "id": uuid4().hex,
@@ -215,7 +224,12 @@ class ArtifactStore:
                     "run_id": launch_id,
                     "stage": stage,
                     "name": path.name,
-                    "artifact_type": path.suffix.lower()[1:],
+                    "artifact_type": "mail" if mail_digest else path.suffix.lower()[1:],
+                    **(
+                        {"mail_digest": mail_digest, "source_origin": "outlook"}
+                        if mail_digest
+                        else {}
+                    ),
                     "path": str(path),
                     "published_at": when,
                     **({"variant": variant} if variant is not None else {}),
@@ -252,10 +266,22 @@ class ArtifactStore:
         return entry
 
     def download(self, artifact_id: str) -> Path:
-        path = self._path(self.registration(artifact_id))
+        entry = self.registration(artifact_id)
+        path = self._path(entry)
         if not path.is_file():
             raise FileNotFoundError(f"Published workbook is unavailable: {path}")
+        if entry.get("artifact_type") == "mail" and not self._matches_message(
+            path, entry
+        ):
+            raise FileNotFoundError("The published Outlook message was replaced")
         return path
+
+    @staticmethod
+    def _matches_message(path: Path, entry: dict) -> bool:
+        with path.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest() == entry.get(
+                "mail_digest"
+            )
 
     def legacy(self, report: str, period: str, location: str) -> list[dict]:
         validate_identity(report, period, location)
@@ -319,6 +345,7 @@ class ArtifactStore:
             name = (
                 entry["asset_id"]
                 if entry.get("attachment_revision")
+                or entry.get("artifact_type") == "mail"
                 else entry["name"].casefold()
             )
             latest[(entry["stage"], name)] = entry
@@ -327,7 +354,11 @@ class ArtifactStore:
             available, size = False, 0
             try:
                 path = self._path(entry)
-                if path.is_file():
+                if path.is_file() and (
+                    run_id is None
+                    or entry.get("artifact_type") != "mail"
+                    or self._matches_message(path, entry)
+                ):
                     size = path.stat().st_size
                     available = True
             except (OSError, ValueError):

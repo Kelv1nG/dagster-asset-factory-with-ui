@@ -29,6 +29,32 @@ def validate_segment(value: str, *, template: bool = False) -> None:
         raise ValueError(f"Invalid Windows output folder or filename: {value!r}")
 
 
+def message_filename(subject: str, directory: Path, number: int = 1) -> str:
+    """Keep the subject readable within Windows component and full path limits."""
+    stem = re.sub(r"\s*:\s*", " - ", subject)
+    stem = re.sub(r'[<>"/\\|?*\x00-\x1f]+', "-", stem).strip(" .")
+    stem = stem or "(No subject)"
+    if _DEVICES.match(stem) or stem.startswith("~$"):
+        stem = "_" + stem
+    suffix = ".msg" if number == 1 else f" ({number}).msg"
+    # Windows measures paths in UTF-16 code units, including surrogate pairs.
+    budget = min(255, 259 - len(str(directory).encode("utf-16-le")) // 2 - 1) - len(
+        suffix
+    )
+    if budget < 2:
+        raise ValueError("Output folder is too long for an Outlook message filename")
+    stem = (
+        stem.encode("utf-16-le")[: budget * 2]
+        .decode("utf-16-le", errors="ignore")
+        .rstrip(" .")
+    )
+    if _DEVICES.match(stem):
+        stem = "_" + stem[:-1]
+    name = stem + suffix
+    validate_segment(name)
+    return name
+
+
 def validate_workbook_filename(filename: str) -> str:
     """Require one safe workbook basename for a published output."""
     validate_segment(filename)
@@ -173,7 +199,11 @@ class OutputPolicy:
         *,
         variant: str | None = None,
     ) -> Path:
-        if stage in {"sources", "processed"}:
+        if stage == "sources" and filename.casefold().endswith(".msg"):
+            validate_segment(filename)
+            if filename.startswith((".", "~$")):
+                raise ValueError("Expected a plain .msg output filename")
+        elif stage in {"sources", "processed"}:
             validate_source_filename(filename)
         else:
             validate_workbook_filename(filename)

@@ -496,7 +496,8 @@ def component_definitions(
             workspace.create()
             metadata = run(workspace)
             if metadata.get("mail_outcome") == "matched":
-                context.log.info(f"Saved message: {metadata['email_archive_path']}")
+                context.log.info(f"Saved message: {metadata['message_path']}")
+                context.log.info(f"Archived message: {metadata['email_archive_path']}")
             elif metadata.get("mail_outcome") == "no_match":
                 context.log.info(f"{asset_key.path[-1]}: {NO_MATCH_MESSAGE}")
             elif metadata.get("source_origin") == "outlook":

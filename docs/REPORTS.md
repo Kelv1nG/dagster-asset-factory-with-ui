@@ -352,6 +352,15 @@ own UNC fallback after a completed search with no matches. Workbench chooses the
 newest email across all matching subjects. A tie for the latest received time
 fails the search so that an arbitrary attachment cannot be selected.
 
+Each match publishes a native `.msg` directly in the period's `sources` folder.
+The full email subject supplies the filename. Workbench replaces characters
+Windows disallows, shortens long names, and uses `(No subject).msg` for a
+blank subject. No filename setting is required. A rerun replaces the node's
+previous unmodified copy. If the name belongs to another file, Workbench adds
+a number such as ` (2)` before the extension. A search with no match leaves
+the last published copy in place and records the miss for attachment fallback.
+Workbench retains separate message archives for attachment retries.
+
 ```yaml
 sources:
   close_mail:
@@ -397,7 +406,8 @@ A workplace can set `WORKBENCH_OUTLOOK_ADAPTER=module:factory` for a different O
 that implements search, native `.msg` export, and extraction from that archive. Provide the
 adapter in the Workbench runtime. Its `find_messages` method receives `folder`,
 `subjects`, `exact_match`, `date_from`, `date_to` and `sender` as keyword arguments.
-Dates are local datetimes or `None`. The profile needs read access to the folder
+Dates are local datetimes or `None`. Populate `MailboxMessage.subject` with the
+full subject returned by Outlook. The profile needs read access to the folder
 and the Workbench process needs access to the configured UNC paths.
 [Outlook saved message API](https://learn.microsoft.com/en-us/office/vba/api/outlook.namespace.openshareditem)
 

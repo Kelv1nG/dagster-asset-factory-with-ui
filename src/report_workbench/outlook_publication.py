@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import time
 from datetime import UTC, datetime
+from itertools import count
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
@@ -24,7 +25,11 @@ from report_workbench.outlook_mailbox import (
     load_outlook_adapter,
 )
 from report_workbench.output_artifacts import ArtifactStore
-from report_workbench.output_layout import exact_path, validate_attachment_filename
+from report_workbench.output_layout import (
+    exact_path,
+    message_filename,
+    validate_attachment_filename,
+)
 from report_workbench.period_headers import resolve_period_path
 from report_workbench.report_library import atomic_text
 from report_workbench.report_sources import (
@@ -98,6 +103,95 @@ def _archive_message(workspace, source_name, mailbox, message) -> Path:
     return archive
 
 
+def _mail_entries(directory: Path) -> list[tuple[str, dict]]:
+    return [
+        (path.stem, json.loads(exact_path(path).read_text(encoding="utf-8")))
+        for path in directory.glob("*.json")
+        if re.fullmatch(r"[0-9a-f]{32}", path.stem)
+    ]
+
+
+def _previous_message(workspace: ReportWorkspace, source: str) -> Path | None:
+    """Only replace a file this node published and whose bytes are unchanged."""
+    records = _mail_entries(_mail_results(workspace, source))
+    previous = max(
+        (entry for _, entry in records if entry.get("message_path")),
+        key=lambda entry: entry["published_at"],
+        default=None,
+    )
+    if not previous:
+        return None
+    path = Path(previous["message_path"])
+    if (
+        path.parent != workspace.sources_dir
+        or path.suffix.casefold() != ".msg"
+        or not exact_path(path).is_file()
+    ):
+        return None
+    with path.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    if (
+        Path(previous["email_archive_path"])
+        != workspace.email_archive_directory(source) / f"{digest}.msg"
+    ):
+        return None
+    return path
+
+
+def _publish_message(
+    workspace: ReportWorkspace, source: str, subject: str, archive: Path
+) -> Path:
+    directory = workspace.sources_dir
+    directory.mkdir(parents=True, exist_ok=True)
+    previous = _previous_message(workspace, source)
+    with TemporaryDirectory(dir=directory, prefix=".msg-") as temporary:
+        staged = Path(temporary) / "new"
+        backup = Path(temporary) / "old"
+        shutil.copyfile(archive, staged)
+        for number in count(1):
+            path = exact_path(directory / message_filename(subject, directory, number))
+            if path == previous:
+                shutil.copyfile(previous, backup)
+                staged.replace(path)
+                break
+            # Claim a new name without replacing another writer's output.
+            try:
+                if os.name == "nt":
+                    staged.rename(path)
+                else:
+                    os.link(staged, path)
+            except FileExistsError:
+                continue
+            break
+        try:
+            if previous and previous != path:
+                # An open message may be locked by Outlook. Retire the old copy
+                # before registering the new one, keeping it for rollback.
+                previous.replace(backup)
+            if workspace.sandbox_path and workspace.output_policy:
+                launch_id = workspace.launch_id or workspace.run_id
+                if not launch_id:
+                    raise ValueError("Outlook Mail publication requires a report run")
+                ArtifactStore(workspace.sandbox_path).publish(
+                    workspace.output_policy,
+                    workspace.report_name,
+                    workspace.period.key,
+                    workspace.report_location,
+                    f"source:{source}",
+                    launch_id,
+                    [("sources", path)],
+                    mail_digest=archive.stem,
+                    variant=workspace.variant,
+                )
+        except Exception:
+            if previous and backup.exists():
+                backup.replace(previous)
+            if previous != path:
+                path.unlink(missing_ok=True)
+            raise
+        return path
+
+
 def fetch_outlook_mail(
     workspace: ReportWorkspace,
     source_name: str,
@@ -125,7 +219,14 @@ def fetch_outlook_mail(
                     )
                 message = messages[timestamps.index(max(known))]
             archive = _archive_message(workspace, source_name, mailbox, message)
-            result.update(mail_outcome="matched", email_archive_path=str(archive))
+            published = _publish_message(
+                workspace, source_name, message.subject, archive
+            )
+            result.update(
+                mail_outcome="matched",
+                email_archive_path=str(archive),
+                message_path=str(published),
+            )
             if received := _received(message):
                 result["email_received_at"] = received.isoformat()
     except Exception:
@@ -173,11 +274,7 @@ def _pin_mail_result(path: Path, result_id: str) -> str:
 
 def _mail_for_run(workspace: ReportWorkspace, source_name: str) -> dict:
     directory = _mail_results(workspace, source_name)
-    entries = [
-        (path.stem, json.loads(exact_path(path).read_text(encoding="utf-8")))
-        for path in directory.glob("*.json")
-        if re.fullmatch(r"[0-9a-f]{32}", path.stem)
-    ]
+    entries = _mail_entries(directory)
     if not entries:
         raise FileNotFoundError(f"Run Outlook Mail source {source_name!r} first")
     own = [

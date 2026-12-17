@@ -11,7 +11,11 @@ from starlette.background import BackgroundTask
 
 from report_workbench.output_layout import ATTACHMENT_TYPES, exact_path
 
-DOWNLOAD_TYPES = {**ATTACHMENT_TYPES, ".json": "application/json"}
+DOWNLOAD_TYPES = {
+    **ATTACHMENT_TYPES,
+    ".json": "application/json",
+    ".msg": "application/vnd.ms-outlook",
+}
 
 
 def _opened_path(stream: BinaryIO) -> Path:

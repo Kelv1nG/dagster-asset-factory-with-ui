@@ -98,8 +98,10 @@ validation rules, and migration from separate component instances.
 Use Python 3.12 and uv. Keep the sibling repositories `../excel-data-reader`,
 `../excel-template-writer` and `../email-handler` alongside this project.
 The Outlook integration uses the `email-extractor` distribution from
-`email-handler`. Use a checkout with `OutlookProvider.latest_messages`.
-Run `uv sync --locked` after updating these dependencies.
+`email-handler`. Use a checkout with `OutlookProvider.latest_messages` and
+`MessageReference.subject`. Run `uv sync --locked` to install dependencies.
+If you updated the sibling checkout without a version change, refresh the
+installed package with `uv sync --locked --reinstall-package email-extractor`.
 
 Copy the entire [monthly sales example](src/report_workbench/examples/monthly_sales) into your workspace’s reports folder. Open it in Workbench and run it for October 2026 to see a total of **1400**, or November 2026 for **200**.
 
