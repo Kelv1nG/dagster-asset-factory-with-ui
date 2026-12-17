@@ -14,6 +14,7 @@ import dagster as dg
 from report_workbench.outlook_mailbox import (
     NO_MATCH_MESSAGE,
     NoMatchingOutlookEmail,
+    OutlookExportError,
     OutlookSearchError,
 )
 from report_workbench.output_layout import OutputPolicy, validate_source_filename
@@ -536,7 +537,9 @@ def component_definitions(
                         context.log.warning(f"Delivery failed: {error}")
             return dg.MaterializeResult(metadata=metadata)
         except Exception as error:
-            if isinstance(error, (OutlookSearchError, NoMatchingOutlookEmail)):
+            if isinstance(
+                error, (OutlookSearchError, OutlookExportError, NoMatchingOutlookEmail)
+            ):
                 context.log.error(f"{asset_key.path[-1]}: {error}")
             raise dg.Failure(
                 description=f"{asset_key.to_user_string()} [{context.partition_key}]: {error}"

@@ -21,6 +21,7 @@ from report_workbench.outlook_mailbox import (
     NO_MATCH_MESSAGE,
     MailboxMessage,
     NoMatchingOutlookEmail,
+    OutlookExportError,
     OutlookSearchError,
     load_outlook_adapter,
 )
@@ -81,26 +82,39 @@ def _mail_fingerprint(settings: OutlookMailSettings) -> str:
     return hashlib.sha256(settings.model_dump_json().encode("utf-8")).hexdigest()
 
 
+def _export_message(mailbox, message, destination: Path) -> None:
+    try:
+        mailbox.save_message_as_msg(message, destination)
+        return
+    except OutlookExportError as error:
+        failure = OutlookExportError.from_worker(error.diagnostic, destination)
+    except Exception as error:  # noqa: BLE001 - Keep raw adapter errors out of Dagster logs.
+        failure = OutlookExportError.from_failure("export", destination, error)
+    raise failure
+
+
 def _archive_message(workspace, source_name, mailbox, message) -> Path:
     directory = workspace.email_archive_directory(source_name)
-    directory.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=directory) as temporary:
-        staged = Path(temporary) / "message.msg"
-        _outlook_call(
-            mailbox.save_message_as_msg,
-            "Could not export the Outlook message as .msg",
-            message,
-            staged,
-        )
-        with staged.open("rb") as stream:
-            if stream.read(8) != _COMPOUND_FILE:
-                raise ValueError("Outlook export did not produce a valid .msg file")
-            stream.seek(0)
-            digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        archive = exact_path(directory / f"{digest}.msg")
-        if not archive.is_file():
-            staged.replace(archive)
-    return archive
+    target = directory
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=directory) as temporary:
+            staged = Path(temporary) / "message.msg"
+            target = staged
+            _export_message(mailbox, message, staged)
+            if not staged.is_file():
+                raise OutlookExportError("missing", staged)
+            with staged.open("rb") as stream:
+                if stream.read(8) != _COMPOUND_FILE:
+                    raise OutlookExportError("invalid", staged)
+                stream.seek(0)
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            target = exact_path(directory / f"{digest}.msg")
+            if not target.is_file():
+                staged.replace(target)
+        return target
+    except OSError as error:
+        raise OutlookExportError.from_failure("archive", target, error) from None
 
 
 def _mail_entries(directory: Path) -> list[tuple[str, dict]]:
@@ -172,17 +186,23 @@ def _publish_message(
                 launch_id = workspace.launch_id or workspace.run_id
                 if not launch_id:
                     raise ValueError("Outlook Mail publication requires a report run")
-                ArtifactStore(workspace.sandbox_path).publish(
-                    workspace.output_policy,
-                    workspace.report_name,
-                    workspace.period.key,
-                    workspace.report_location,
-                    f"source:{source}",
-                    launch_id,
-                    [("sources", path)],
-                    mail_digest=archive.stem,
-                    variant=workspace.variant,
-                )
+                store = ArtifactStore(workspace.sandbox_path)
+                try:
+                    store.publish(
+                        workspace.output_policy,
+                        workspace.report_name,
+                        workspace.period.key,
+                        workspace.report_location,
+                        f"source:{source}",
+                        launch_id,
+                        [("sources", path)],
+                        mail_digest=archive.stem,
+                        variant=workspace.variant,
+                    )
+                except OSError as error:
+                    raise OutlookExportError.from_failure(
+                        "register", store.folder, error
+                    ) from None
         except Exception:
             if previous and backup.exists():
                 backup.replace(previous)
@@ -219,9 +239,24 @@ def fetch_outlook_mail(
                     )
                 message = messages[timestamps.index(max(known))]
             archive = _archive_message(workspace, source_name, mailbox, message)
-            published = _publish_message(
-                workspace, source_name, message.subject, archive
-            )
+            try:
+                published = _publish_message(
+                    workspace, source_name, message.subject, archive
+                )
+            except OSError as error:
+                folder = workspace.sources_dir
+                target = folder
+                for candidate in (error.filename2, error.filename):
+                    if (
+                        candidate
+                        and Path(candidate).parent == folder
+                        and Path(candidate).suffix.casefold() == ".msg"
+                    ):
+                        target = Path(candidate)
+                        break
+                raise OutlookExportError.from_failure(
+                    "publish", target, error
+                ) from None
             result.update(
                 mail_outcome="matched",
                 email_archive_path=str(archive),

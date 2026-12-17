@@ -1,7 +1,9 @@
 """Read messages through the signed-in Classic Outlook desktop profile."""
 
+import errno
 import json
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -43,6 +45,134 @@ class OutlookSearchError(RuntimeError):
         super().__init__(self.MESSAGES[self.code])
 
 
+def _windows_status(error: BaseException | None) -> int | None:
+    """Read numeric codes only, including the inner status from COM Invoke."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        info = getattr(error, "excepinfo", None)
+        inner = info[5] if isinstance(info, tuple) and len(info) > 5 else None
+        for value in (
+            inner,
+            getattr(error, "hresult", None),
+            getattr(error, "winerror", None),
+        ):
+            if isinstance(value, int) and value:
+                return value & 0xFFFFFFFF
+        error = error.__cause__
+    return None
+
+
+def _file_reason(error: BaseException, status: int | None) -> str:
+    if status in {32, 33, 0x80070020, 0x80070021, 0x80030020, 0x80030021}:
+        return "locked"
+    if status in {5, 0x80070005, 0x80030005} or isinstance(error, PermissionError):
+        return "denied"
+    if (
+        status in {39, 112, 0x80070070, 0x80030070}
+        or getattr(error, "errno", None) == errno.ENOSPC
+    ):
+        return "full"
+    if (
+        status in {206, 0x800700CE}
+        or getattr(error, "errno", None) == errno.ENAMETOOLONG
+    ):
+        return "long"
+    if status in {2, 3, 53, 67, 123, 0x80070003, 0x80030003} or isinstance(
+        error, FileNotFoundError
+    ):
+        return "path"
+    if isinstance(error, (TimeoutError, subprocess.TimeoutExpired)):
+        return "timeout"
+    return "unknown"
+
+
+class OutlookExportError(RuntimeError):
+    """Pass only recognized stages and numeric status codes out of Outlook."""
+
+    STAGES: ClassVar[dict[str, str]] = {
+        "profile": "Could not connect to Classic Outlook for export. Open Outlook and check the signed-in profile.",
+        "offline": "Classic Outlook went offline after the search. Reconnect and retry.",
+        "reopen": "Outlook could not reopen the matched email by ID. Check whether it was moved or deleted and rerun Outlook Mail.",
+        "read_denied": "Outlook denied read access when reopening the matched email. Check folder and message permissions.",
+        "lookup_api": "Outlook GetItemFromID is unavailable when reopening the matched email. Check Classic Outlook and the installed email-handler package.",
+        "save_api": "Outlook SaveAs is unavailable on the reopened item. Check the item in Classic Outlook.",
+        "register": "Workbench could not register the .msg in Assets. Check write access to the sandbox state folder.",
+        "save": "Outlook SaveAs failed while saving the temporary .msg.",
+        "export": "The matched email could not be exported as a temporary .msg.",
+        "missing": "Outlook finished exporting but did not create the .msg file.",
+        "invalid": "Outlook produced an invalid or incomplete .msg file.",
+        "archive": "Workbench could not store the internal .msg archive.",
+        "publish": "The email was archived, but Workbench could not publish the .msg to Sources.",
+        "worker": "The Outlook export worker failed without a recognized diagnostic. Check the installed email-handler package.",
+    }
+    REASONS: ClassVar[dict[str, str]] = {
+        "denied": "Access denied. Check write permissions and whether the file is open or protected.",
+        "locked": "The file is locked. Close it in Outlook or another app and retry.",
+        "full": "Insufficient disk space. Free up space and retry.",
+        "long": "The path is too long. Choose a shorter folder path.",
+        "path": "The destination path is invalid or unavailable. Check the folder and drive connection.",
+        "timeout": "The export timed out. Check for Outlook prompts or connection problems.",
+    }
+
+    def __init__(
+        self,
+        stage: str,
+        destination: Path,
+        reason: str = "unknown",
+        status: int | None = None,
+    ):
+        self.stage = stage if stage in self.STAGES else "worker"
+        self.reason = reason if reason in self.REASONS else "unknown"
+        self.status = status
+        self.diagnostic = f"{self.stage}:{self.reason}" + (
+            f":{status:08X}" if status else ""
+        )
+        parts = [self.STAGES[self.stage]]
+        if self.reason in self.REASONS:
+            parts.append(self.REASONS[self.reason])
+        elif self.stage in {"save", "export"}:
+            parts.append(
+                "Check whether Outlook allows saving this message and can write to the folder."
+            )
+        if status:
+            parts.append(f"(0x{status:08X})")
+        if self.stage not in {
+            "profile",
+            "offline",
+            "reopen",
+            "read_denied",
+            "lookup_api",
+        }:
+            parts.append(f"Path: {destination}")
+        super().__init__(" ".join(parts))
+
+    @classmethod
+    def from_worker(cls, diagnostic: str, destination: Path):
+        match = re.fullmatch(r"([a-z_]+):([a-z_]+)(?::([A-F0-9]{8}))?", diagnostic)
+        if not match:
+            return cls("worker", destination)
+        return cls(
+            match[1], destination, match[2], int(match[3], 16) if match[3] else None
+        )
+
+    @classmethod
+    def from_failure(cls, stage: str, destination: Path, error: BaseException):
+        status = _windows_status(error)
+        if stage == "save" and error.__cause__ is not None:
+            error = error.__cause__
+        if isinstance(error, AttributeError) and stage in {"save", "reopen"}:
+            return cls("save_api" if stage == "save" else "lookup_api", destination)
+        reason = _file_reason(error, status)
+        if stage == "profile":
+            reason = "unknown"
+        if stage == "reopen":
+            if reason == "denied":
+                stage = "read_denied"
+            reason = "unknown"
+        return cls(stage, destination, reason, status)
+
+
 @dataclass(frozen=True)
 class MailboxMessage:
     handle: object
@@ -73,7 +203,11 @@ class OutlookMailbox(Protocol):
 
 def run_operation(request: dict[str, Any]) -> Any:
     """Run inside the worker process so a stalled COM call can time out."""
-    from email_handler.exceptions import FolderNotFoundError
+    from email_handler.exceptions import (
+        FolderNotFoundError,
+        InvalidSavePathError,
+        MessageSaveError,
+    )
     from email_handler.providers import OutlookProvider
     from email_handler.providers.outlook import MessageReference, SenderLookupError
 
@@ -86,14 +220,18 @@ def run_operation(request: dict[str, Any]) -> Any:
                 request["archive"], request["name"], request["destination"]
             )
         if provider.namespace.Offline:
+            if operation == "message":
+                raise OutlookExportError("offline", Path(request["destination"]))
             raise OutlookSearchError("offline")
         if operation == "message":
+            stage = "worker"
             reference = MessageReference(
                 request["entry_id"],
                 request["store_id"],
                 datetime.fromisoformat(request["received_at"]),
                 subject=request["subject"],
             )
+            stage = "reopen"
             provider.save_message_by_id(reference, request["destination"])
             return None
         stage = "read"
@@ -110,9 +248,16 @@ def run_operation(request: dict[str, Any]) -> Any:
             }
             for match in provider.latest_messages(**filters)
         ]
-    except OutlookSearchError:
+    except (OutlookSearchError, OutlookExportError):
         raise
     except Exception as error:  # noqa: BLE001 - Never send raw COM exceptions to the parent.
+        if request.get("operation") == "message":
+            destination = Path(request["destination"])
+            if isinstance(error, (InvalidSavePathError, FileExistsError)):
+                raise OutlookExportError("export", destination, "path") from None
+            if isinstance(error, MessageSaveError):
+                stage = "save"
+            raise OutlookExportError.from_failure(stage, destination, error) from None
         if isinstance(error, FolderNotFoundError):
             stage = "folder"
         if isinstance(error, SenderLookupError):
@@ -142,6 +287,11 @@ class ClassicOutlookMailbox:
             check=False,
         )
         if result.returncode:
+            if operation == "message":
+                raise OutlookExportError.from_worker(
+                    result.stderr.decode("ascii", errors="replace").strip(),
+                    Path(args["destination"]),
+                )
             if operation == "search":
                 raise OutlookSearchError(
                     result.stderr.decode("utf-8", errors="replace").strip()
@@ -183,6 +333,9 @@ def load_outlook_adapter() -> OutlookMailbox:
 if __name__ == "__main__":
     try:
         payload = run_operation(json.load(sys.stdin.buffer))
+    except OutlookExportError as error:
+        sys.stderr.write(error.diagnostic)
+        sys.exit(1)
     except OutlookSearchError as error:
         sys.stderr.write(error.code)
         sys.exit(1)

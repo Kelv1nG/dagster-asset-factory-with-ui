@@ -120,6 +120,15 @@ Each Outlook Attachment publishes independently. **Retrieved from**
 in Assets and Run Activity shows the origin and retrieval time. For an Outlook
 attachment, expand the details to see the path of the archived message.
 
+If Outlook Mail finds a match but the export fails, check **Run Activity**.
+An error reopening the email points to the message or Outlook profile. A
+`SaveAs` error identifies the temporary `message.msg` path. Workbench removes
+the temporary folder after the attempt, so check write access to its parent
+folder. If publication fails after archiving, check the reported `sources`
+path and close any copy of the message that's open in Outlook. Windows error
+codes appear when available. Export failures stop the run for that branch
+and do not trigger network fallback.
+
 Use a signed-in Classic Outlook profile on the Windows desktop running Workbench,
 or deploy a workplace adapter that provides native Outlook `.msg` export. The
 profile must be able to read the entire folder relevant to the search.

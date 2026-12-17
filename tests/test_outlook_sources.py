@@ -1,4 +1,5 @@
 import asyncio
+import errno
 import os
 import subprocess
 import tempfile
@@ -15,7 +16,11 @@ import duckdb
 from openpyxl import Workbook
 
 from report_workbench import outlook_mailbox
-from report_workbench.outlook_mailbox import ClassicOutlookMailbox, MailboxMessage
+from report_workbench.outlook_mailbox import (
+    ClassicOutlookMailbox,
+    MailboxMessage,
+    OutlookExportError,
+)
 from report_workbench.outlook_publication import (
     _pin_mail_result,
     fetch_attachment,
@@ -274,8 +279,12 @@ class OutlookSourceTest(unittest.TestCase):
         previous = self.workspace.sources_dir / "Sales close.msg"
         self.adapter.find_messages.return_value = [self.message(18, 11, "New subject")]
         later = replace(self.workspace, run_id="native-new", launch_id="second")
-        with previous.open("rb"), self.assertRaises(PermissionError):
+        with (
+            previous.open("rb"),
+            self.assertRaisesRegex(OutlookExportError, "publish") as caught,
+        ):
             fetch_outlook_mail(later, "close_mail", self.mail)
+        self.assertIn(str(previous), str(caught.exception))
         self.assertTrue(previous.read_bytes().endswith(b"17"))
         self.assertFalse((self.workspace.sources_dir / "New subject.msg").exists())
         self.assertEqual(
@@ -301,7 +310,7 @@ class OutlookSourceTest(unittest.TestCase):
         self.adapter.find_messages.return_value = [self.message(18, 11)]
         with (
             patch.object(ArtifactStore, "publish", side_effect=OSError("disk full")),
-            self.assertRaises(OSError),
+            self.assertRaisesRegex(OutlookExportError, "register"),
         ):
             fetch_outlook_mail(self.workspace, "close_mail", self.mail)
         published = self.workspace.sources_dir / "Sales close.msg"
@@ -534,6 +543,147 @@ class OutlookSourceTest(unittest.TestCase):
         ):
             fetch_outlook_mail(self.workspace, "close_mail", self.mail)
         self.assertIsNone(failure.exception.__context__)
+
+    def test_export_failures_identify_destination_and_block_fallback(self):
+        for problem, hint in [
+            (PermissionError("private"), "access denied"),
+            (OSError(errno.ENOSPC, "private"), "disk space"),
+            (subprocess.TimeoutExpired("private", 120), "timed out"),
+            (RuntimeError("private"), "export"),
+            (None, "did not create"),
+        ]:
+            with self.subTest(hint=hint):
+                self.adapter.save_message_as_msg.side_effect = problem
+                with self.assertRaises(RuntimeError) as caught:
+                    fetch_outlook_mail(self.workspace, "close_mail", self.mail)
+                message = str(caught.exception)
+                self.assertIn(hint, message.lower())
+                self.assertIn(
+                    str(self.adapter.save_message_as_msg.call_args.args[1]), message
+                )
+                self.assertNotIn("private", message)
+                with self.assertRaisesRegex(ValueError, "successfully"):
+                    fetch_attachment(self.workspace, "sales", self.sales)
+
+    @unittest.skipUnless(os.name == "nt", "Uses the Windows adapter")
+    def test_export_worker_distinguishes_reopen_and_save_errors(self):
+        from types import SimpleNamespace
+
+        from email_handler.providers import OutlookProvider
+
+        provider = object.__new__(OutlookProvider)
+        provider.namespace = Mock(Offline=False)
+        item = Mock()
+        provider.namespace.GetItemFromID.return_value = item
+        destination = self.root / "message.msg"
+        request = {
+            "operation": "message",
+            "entry_id": "private",
+            "store_id": "private",
+            "received_at": "2026-10-31T10:00:00+00:00",
+            "subject": "private",
+            "destination": str(destination),
+        }
+        from pywintypes import com_error
+
+        denied = com_error(
+            -2147352567,
+            "private",
+            (None, None, "private", None, None, -2147024891),
+            None,
+        )
+        with patch("email_handler.providers.OutlookProvider", return_value=provider):
+            for lookup, save, hint in [
+                (RuntimeError("private"), None, "reopen"),
+                (PermissionError("private"), None, "read access"),
+                (None, RuntimeError("private"), "SaveAs"),
+                (None, denied, "0x80070005"),
+                (None, PermissionError("private"), "Access denied"),
+                (None, AttributeError("private"), "SaveAs is unavailable"),
+                (AttributeError("private"), None, "GetItemFromID"),
+                (None, com_error(-2147024864, "private", None, None), "locked"),
+            ]:
+                with self.subTest(hint=hint):
+                    provider.namespace.GetItemFromID.side_effect = lookup
+                    item.SaveAs.side_effect = save
+                    with self.assertRaises(OutlookExportError) as caught:
+                        outlook_mailbox.run_operation(request)
+                    error = caught.exception
+                    self.assertIn(hint, str(error))
+                    self.assertNotIn("private", str(error))
+                    reply = subprocess.CompletedProcess(
+                        [], 1, stdout=b"", stderr=error.diagnostic.encode()
+                    )
+                    with (
+                        patch.object(subprocess, "run", return_value=reply),
+                        self.assertRaises(RuntimeError) as parent,
+                    ):
+                        ClassicOutlookMailbox()._invoke(**request)
+                    self.assertEqual(str(parent.exception), str(error))
+                    if save is denied:
+                        self.assertIn("access denied", str(error).lower())
+                        self.assertIn(str(destination), str(error))
+            provider.namespace = SimpleNamespace(Offline=True)
+            with self.assertRaisesRegex(RuntimeError, "offline"):
+                outlook_mailbox.run_operation(request)
+
+    def test_export_rejects_invalid_output_and_private_worker_errors(self):
+        self.adapter.save_message_as_msg.side_effect = lambda _, path: path.write_bytes(
+            b"private"
+        )
+        with self.assertRaisesRegex(OutlookExportError, "invalid or incomplete"):
+            fetch_outlook_mail(self.workspace, "close_mail", self.mail)
+        error = OutlookExportError.from_worker(
+            "private traceback", self.root / "message.msg"
+        )
+        self.assertNotIn("private", str(error))
+        self.assertIn("worker", str(error))
+
+    def test_failed_copy_identifies_sources_and_keeps_archive(self):
+        with (
+            patch(
+                "report_workbench.outlook_publication.shutil.copyfile",
+                side_effect=PermissionError("private"),
+            ),
+            self.assertRaisesRegex(OutlookExportError, "publish") as caught,
+        ):
+            fetch_outlook_mail(self.workspace, "close_mail", self.mail)
+        self.assertIn(str(self.workspace.sources_dir), str(caught.exception))
+        self.assertIn("Access denied", str(caught.exception))
+        self.assertNotIn("private", str(caught.exception))
+        self.assertTrue(
+            list(self.workspace.email_archive_directory("close_mail").glob("*.msg"))
+        )
+        self.assertEqual(ArtifactStore(self.root).outputs("report", "2026-10"), [])
+
+    def test_run_log_names_the_msg_save_path_without_provider_payload(self):
+        defs = load_report(
+            self.root / "mail-only",
+            report_id="report",
+            sources={"close_mail": {"outlook": self.mail.model_dump()}},
+            steps={},
+        )
+        self.adapter.save_message_as_msg.side_effect = PermissionError("private token")
+        with (
+            patch.dict(os.environ, {"REPORT_WORKSPACE_ROOT": str(self.root / "runs")}),
+            dg.DagsterInstance.ephemeral() as instance,
+        ):
+            result = dg.materialize(
+                defs.assets,
+                instance=instance,
+                partition_key="2026-10-01",
+                raise_on_error=False,
+            )
+            self.assertFalse(result.success)
+            messages = "\n".join(
+                event.message for event in instance.all_logs(result.run_id)
+            )
+            self.assertIn("close_mail: ", messages)
+            self.assertIn("access denied", messages.lower())
+            self.assertIn(
+                str(self.adapter.save_message_as_msg.call_args.args[1]), messages
+            )
+            self.assertNotIn("private token", messages)
 
     def test_provider_failure_is_not_a_fallback_and_preserves_published_attachment(
         self,
