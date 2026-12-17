@@ -17,6 +17,13 @@ class BusinessCalendar:
         """Return whether the date is a weekday outside the supplied holidays."""
         return day.weekday() < 5 and day not in self.holidays
 
+    def on_or_after(self, reference: date) -> date:
+        """Return the first business day on or after the reference."""
+        day = reference
+        while not self.is_business_day(day):
+            day += timedelta(days=1)
+        return day
+
     def on_or_before(self, reference: date) -> date:
         """Return the latest business day, including the reference when eligible."""
         day = reference

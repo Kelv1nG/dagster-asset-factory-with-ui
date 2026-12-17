@@ -17,7 +17,7 @@ _VARIANT_EXPRESSION = re.compile(r"run\s*\.\s*variant")
 _EXPRESSION = re.compile(
     r"(?:reporting_period|\(\s*reporting_period\s*"
     r"(?P<sign>[+-])\s*(?P<months>[0-9]+)M\s*\))"
-    r"\s*\.\s*(?P<rule>business_end|calendar_end)\s*:\s*(?P<format>.*?)\s*",
+    r"\s*\.\s*(?P<rule>business_start|calendar_start|business_end|calendar_end)\s*:\s*(?P<format>.*?)\s*",
     re.DOTALL,
 )
 _SEPARATORS = re.compile(r"[/ ._\-]*")
@@ -77,10 +77,10 @@ def resolve_period_header(
     *,
     variant: str | None = None,
 ) -> str:
-    """Inject formatted end dates relative to the selected report period.
+    """Inject formatted dates relative to the selected report period.
 
     The grammar only permits reporting_period, an optional signed month offset,
-    an end-date rule, and date-format tokens. It never evaluates expression code.
+    a date rule, and date-format tokens. It never evaluates expression code.
     """
     return _resolve_period_text(header, reporting_period, calendar, "header", variant)
 
@@ -190,14 +190,26 @@ def _resolve_period_text(
         if not 0 <= month_index < 9999 * 12:
             raise fail(f"month offset is outside years 1–9999 in {placeholder[0]!r}")
         year, month = month_index // 12 + 1, month_index % 12 + 1
-        end = date(year, month, monthrange(year, month)[1]) if offset else closing_day
-        if expression["rule"] == "business_end":
-            end = calendar.on_or_before(end)
+        rule = expression["rule"]
+        if rule.endswith("_start"):
+            day = (
+                reporting_period.start
+                if not offset and isinstance(reporting_period, ReportPeriod)
+                else date(year, month, 1)
+            )
+            if rule == "business_start":
+                day = calendar.on_or_after(day)
+        else:
+            day = (
+                date(year, month, monthrange(year, month)[1]) if offset else closing_day
+            )
+            if rule == "business_end":
+                day = calendar.on_or_before(day)
         tokens = {
-            "YYYY": f"{end.year:04d}",
-            "YY": f"{end.year % 100:02d}",
-            "MM": f"{end.month:02d}",
-            "DD": f"{end.day:02d}",
+            "YYYY": f"{day.year:04d}",
+            "YY": f"{day.year % 100:02d}",
+            "MM": f"{day.month:02d}",
+            "DD": f"{day.day:02d}",
         }
         parts.append(_TOKEN.sub(lambda match, tokens=tokens: tokens[match[0]], pattern))
         position = placeholder.end()

@@ -79,9 +79,9 @@ Direct `source_path` accepts the same syntax. The selected run month determines
 the path, including historical reruns and shifted expressions. A source using
 `filename_mode: original` publishes the resolved workbook basename for that
 month; default and custom saved-copy names stay fixed. A bare expression such
-as `{{ reporting_period:MMDD }}` is invalid: choose `.calendar_end` or
-`.business_end` explicitly. The grammar and supported formats are described
-below with the column-header examples.
+as `{{ reporting_period:MMDD }}` is invalid. Choose a calendar or business start
+or end explicitly. The column-header examples below describe the grammar and
+supported formats.
 
 For variant reports, use `{{ run.variant }}` in a named or direct workbook
 path, Excel sheet name, Excel Table name, or configured header. For example,
@@ -184,8 +184,11 @@ selects `my HEADER 09302026 - 10302026`.
 The grammar is `{{ reporting_period.<rule>:<format> }}` or
 `{{ (reporting_period +/- nM).<rule>:<format> }}`. `n` is a nonnegative integer;
 `M` means calendar months. Whitespace around expressions is optional. Shift to
-the target month first, then choose its `calendar_end` (last calendar date) or
-`business_end` (last business day). Month arithmetic crosses year boundaries and
+the target month first, then choose `calendar_start`, `business_start`,
+`calendar_end` or `business_end`. Without a shift, start and end refer to the
+selected report period. Business dates advance from the start or move back
+from the end to the nearest business day. A nonzero month shift counts from
+the period's closing month. Month arithmetic crosses year boundaries and
 accounts for leap years. The default business calendar excludes weekends only;
 no regional holidays are assumed. The resolver helper accepts an existing
 `BusinessCalendar` for callers supplying holidays or custom business-day rules.

@@ -74,6 +74,19 @@ class PeriodHeaderTest(unittest.TestCase):
                     expected,
                 )
 
+    def test_period_start_and_shifted_business_start(self):
+        from report_workbench.periods import ReportPeriod
+
+        self.assertEqual(
+            resolve_period_header(
+                "{{ reporting_period.calendar_start:YYYY-MM-DD }} / "
+                "{{ (reporting_period + 1M).business_start:YYYY-MM-DD }}",
+                ReportPeriod.parse("2026-Q4"),
+                BusinessCalendar(holidays=[date(2027, 1, 1)]),
+            ),
+            "2026-10-01 / 2027-01-04",
+        )
+
     def test_month_shift_precedes_business_adjustment(self):
         self.assertEqual(
             resolve_period_header(
