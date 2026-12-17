@@ -102,14 +102,21 @@ To find October's report when it arrives in November, select October and enter
 `{{ (reporting_period + 1M).calendar_end:YYYY-MM-DD }}` in **To**. The window
 moves with the selected report period on reruns.
 
+Run **Outlook Mail** on its own to save the email in the report period's
+`sources` folder. Workbench names the `.msg` file after the full subject, even
+when you search for only part of it. For example, **RE: Sales close** becomes
+`RE - Sales close.msg`. In **Assets**, click the filename to open it on Windows
+or select **Download** to save a copy.
+
 Add one **Outlook Attachment** node per file you want to save. Connect Outlook Mail
 to each node, then enter the attachment filename and the saved filename. Outlook
 Attachment can save an Excel workbook, PDF, or PowerPoint file. Connect a workbook
 output to **Import workbook data** when you want to process it. Set a full UNC
 fallback file on any node that should use the network when no email matches.
 
-Outlook Mail saves the selected message as a local Outlook `.msg` and shows its
-path in Run Activity. Each Outlook Attachment publishes independently. **Retrieved from**
+**Run Activity** shows the published path and the internal archive path.
+Attachment retries use the archive even if you move the published message.
+Each Outlook Attachment publishes independently. **Retrieved from**
 in Assets and Run Activity shows the origin and retrieval time. For an Outlook
 attachment, expand the details to see the path of the archived message.
 

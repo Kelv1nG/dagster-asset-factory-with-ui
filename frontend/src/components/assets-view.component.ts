@@ -117,7 +117,9 @@ export class AssetsViewComponent {
   }
 
   fileFor(node: any) {
-    if (node.settings.outlook) return null;
+    if (node.settings.outlook) {
+      return this.outputs.find((file) => file.stage === 'sources' && file.artifact_type === 'mail' && file.asset_id === node.id);
+    }
     if (node.settings.attachment) {
       return this.outputs.find((file) => file.attachment_revision && file.asset_id === node.id);
     }

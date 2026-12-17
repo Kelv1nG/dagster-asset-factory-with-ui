@@ -2436,6 +2436,28 @@ test('older Outlook Mail settings keep a single subject and drop the account whe
   } finally { app.close(); }
 });
 
+test('Assets opens and downloads the message using its actual subject', async () => {
+  const mail = {
+    name: 'RE - Sales close.msg', stage: 'sources', asset_id: 'source:close_mail',
+    artifact_type: 'mail', path: '/sandbox/output/monthly_sales/2026-10/sources/RE - Sales close.msg',
+    url: '/api/output-files/mail', open_url: '/api/output-files/mail/open', available: true,
+  };
+  const app = await openApp(undefined, undefined, undefined, {
+    mailSources: { close_mail: { outlook: { folder: 'Inbox', subject: ['Sales'], exact_match: false } } },
+    outputFiles: [mail],
+  });
+  try {
+    await app.click('#tab-assets');
+    const row = [...app.document.querySelectorAll('#assets-view tbody tr')]
+      .find((row) => row.textContent.includes('close_mail'));
+    const button = row.querySelector('.open-file');
+    assert.equal(button?.textContent, mail.name);
+    assert.equal(row.querySelector('a[download]').getAttribute('href'), mail.url);
+    button.click();
+    await waitFor(() => app.calls.some(({ url, options }) => url === mail.open_url && options.method === 'POST'));
+  } finally { app.close(); }
+});
+
 test('Outlook source provenance follows the displayed workbook set and historical run', async () => {
   const oldRun = 'a'.repeat(32);
   const outlookRun = 'b'.repeat(32);
