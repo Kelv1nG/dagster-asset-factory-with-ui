@@ -219,10 +219,17 @@ class Workspace:
         revision: str | None = None,
         *,
         asset_id: str | None = None,
+        refresh_mail: bool = False,
         variant: str | None = None,
     ) -> dict:
         return self.execution.launch(
-            report_id, month, location, revision, asset_id=asset_id, variant=variant
+            report_id,
+            month,
+            location,
+            revision,
+            asset_id=asset_id,
+            variant=variant,
+            refresh_mail=refresh_mail,
         )
 
     def start_engine(self):

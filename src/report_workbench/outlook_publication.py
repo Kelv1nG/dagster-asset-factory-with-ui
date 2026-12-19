@@ -465,6 +465,24 @@ def _publish(workspace, source, record, entries):
             }
 
 
+def _refresh_requested(workspace: ReportWorkspace, source: str) -> bool:
+    if (
+        workspace.sandbox_path
+        and workspace.launch_id
+        and re.fullmatch("[a-zA-Z0-9_-]{1,128}", workspace.launch_id)
+    ):
+        journal = exact_path(
+            workspace.sandbox_path / "runs" / (workspace.launch_id + ".json")
+        )
+        if journal.is_file():
+            run = json.loads(journal.read_text(encoding="utf-8"))
+            return (
+                run.get("asset_id") == f"source:{source}"
+                and run.get("refresh_mail") is True
+            )
+    return False
+
+
 def _record_failure(path: Path, workspace: ReportWorkspace) -> None:
     # If the disk is full, the pending receipt still prevents reuse.
     with suppress(OSError):
@@ -499,6 +517,7 @@ def fetch_outlook_mail(
         latest = entries[0][1] if entries else {}
         cached = (
             not refresh
+            and not _refresh_requested(workspace, source_name)
             and latest.get("mail_outcome") == "matched"
             and all(latest.get(key) == value for key, value in identity.items())
             and latest.get("requested") == requested

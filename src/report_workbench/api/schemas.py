@@ -50,6 +50,7 @@ class CopyReportRequest(BaseModel):
 
 
 class RunRequest(BaseModel):
+    refresh_mail: bool = False
     report_id: str = Field(min_length=1, examples=["monthly_sales"])
     month: str = Field(
         pattern=PERIOD_PATTERN, examples=["2026-10"], description="Report period key"

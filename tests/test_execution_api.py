@@ -44,7 +44,30 @@ class ExecutionApiTest(unittest.TestCase):
                     None,
                     asset_id=asset,
                     variant=None,
+                    refresh_mail=False,
                 )
+
+    def test_refresh_is_a_single_mail_asset_run_option(self):
+        request = {
+            "report_id": "monthly_sales",
+            "month": "2026-07",
+            "asset_id": "summary",
+            "refresh_mail": True,
+        }
+        status, body = http(self.workspace, "/api/runs", "POST", request)
+        self.assertEqual(status, 400, body)
+        self.assertIn("Outlook Mail", body.decode())
+        with patch.object(
+            self.workspace, "launch", return_value={"id": "run"}
+        ) as launch:
+            status, body = http(
+                self.workspace,
+                "/api/runs",
+                "POST",
+                {**request, "asset_id": "source:mail"},
+            )
+            self.assertEqual(status, 200, body)
+            self.assertTrue(launch.call_args.kwargs["refresh_mail"])
 
     def test_cancel_route_uses_the_application_launch_id(self):
         with patch.object(

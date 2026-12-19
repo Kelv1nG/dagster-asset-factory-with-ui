@@ -584,6 +584,16 @@ class OutlookSourceTest(unittest.TestCase):
         )
         self.assertTrue((sources / "approved.msg").is_file())
 
+    def test_refresh_request_from_journal_bypasses_cache(self):
+        self.acquire()
+        later = replace(self.workspace, run_id="later", launch_id="second")
+        (self.root / "runs").mkdir()
+        (self.root / "runs/second.json").write_text(
+            json.dumps({"asset_id": "source:close_mail", "refresh_mail": True})
+        )
+        self.assertFalse(self.acquire(later)["cached"])
+        self.assertEqual(self.adapter.find_messages.call_count, 2)
+
     def test_logical_mail_resolves_metadata_without_exposing_body_as_an_input(self):
         result = self.acquire()
         store = ArtifactStore(self.root)
