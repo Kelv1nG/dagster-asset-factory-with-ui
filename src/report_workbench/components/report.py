@@ -201,7 +201,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
 
     def _validate_paths(
         self, workspace: ReportWorkspace, base_path: Path, registry: AddOnRegistry
-    ) -> None:
+    ) -> set[Path]:
         """Protect all report originals before any selected asset publishes files.
 
         Args:
@@ -275,6 +275,23 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 raise ValueError(
                     f"Original workbook conflicts with a generated path: {original}"
                 )
+        from report_workbench.output_layout import exact_path
+        from report_workbench.report_sources import mail_input_names
+
+        declared = {
+            exact_path(workspace.sources_dir / name)
+            for name in mail_input_names(
+                {
+                    key: value.model_dump(exclude_none=True)
+                    for key, value in self.sources.items()
+                    if value.outlook or value.attachment
+                },
+                reporting_period,
+                workspace.variant,
+            )
+        }
+        if any(str(path).casefold() in destinations for path in declared):
+            raise ValueError("A mail input overlaps a generated source file")
         for source in self.sources.values():
             if source.attachment and source.attachment.fallback_path:
                 fallback = resolve_period_path(
@@ -286,6 +303,8 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                     raise ValueError(
                         "Network fallback overlaps a generated workbook path"
                     )
+
+        return declared
 
     def _artifact(
         self, workspace: ReportWorkspace, parent: str, types: NodeTypes
@@ -543,7 +562,14 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 )
             elif source.outlook:
                 run_source = partial(
-                    fetch_outlook_mail, source_name=name, settings=source.outlook
+                    fetch_outlook_mail,
+                    source_name=name,
+                    settings=source.outlook,
+                    attachments=[
+                        item.attachment
+                        for item in self.sources.values()
+                        if item.attachment and item.attachment.mail == name
+                    ],
                 )
             elif source.attachment:
                 dependencies = [

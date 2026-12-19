@@ -14,7 +14,6 @@ import dagster as dg
 from report_workbench.outlook_mailbox import (
     NO_MATCH_MESSAGE,
     NoMatchingOutlookEmail,
-    OutlookExportError,
     OutlookSearchError,
 )
 from report_workbench.output_layout import OutputPolicy, validate_source_filename
@@ -317,7 +316,7 @@ class ReportWorkspace:
             else None,
         )
 
-    def create(self) -> None:
+    def create(self, mail_inputs: set[Path] | None = None) -> None:
         """Create this report partition's working directories."""
         if not self.directory.resolve().is_relative_to(self.root):
             raise ValueError("Report workspace escapes its root")
@@ -369,7 +368,7 @@ class ReportWorkspace:
                         stage,
                         self.variant,
                     ),
-                    known,
+                    known | (mail_inputs or set()),
                 )
         for path in (
             self.sources_dir,
@@ -451,7 +450,7 @@ def component_definitions(
     run: Callable[[ReportWorkspace], dict[str, str | int]],
     *,
     storage_path: Path | None = None,
-    validate_paths: Callable[[ReportWorkspace], None] | None = None,
+    validate_paths: Callable[[ReportWorkspace], set[Path] | None] | None = None,
     deliver: bool = False,
     use_dbt_preflight: bool = False,
     period_type: PeriodType = "monthly",
@@ -495,9 +494,8 @@ def component_definitions(
                 run_id=context.run.run_id,
                 launch_id=context.run.tags.get("analyst_launch"),
             )
-            if validate_paths is not None:
-                validate_paths(workspace)
-            workspace.create()
+            mail_inputs = validate_paths(workspace) if validate_paths else None
+            workspace.create(mail_inputs)
             with publication_transaction():
                 metadata = run(workspace)
                 receipts = []
@@ -507,17 +505,37 @@ def component_definitions(
                         metadata, asset_key, launch_id
                     )
             if metadata.get("mail_outcome") == "matched":
-                context.log.info(f"Saved message: {metadata['message_path']}")
-                context.log.info(f"Archived message: {metadata['email_archive_path']}")
+                origin = (
+                    "manual MSG"
+                    if metadata["source_origin"] == "manual_msg"
+                    else "Outlook email"
+                )
+                reuse = "Reused cached" if metadata["cached"] else "Captured"
+                context.log.info(
+                    f"{reuse} {origin}. Metadata saved to {metadata['metadata_path']}"
+                )
+                if metadata.get("body_path"):
+                    context.log.info(f"HTML body saved to {metadata['body_path']}")
+                else:
+                    context.log.warning(
+                        "No HTML body was available. Metadata and attachments are still usable."
+                    )
             elif metadata.get("mail_outcome") == "no_match":
                 context.log.info(f"{asset_key.path[-1]}: {NO_MATCH_MESSAGE}")
-            elif metadata.get("source_origin") == "outlook":
+            elif metadata.get("attachment_path"):
+                label = {
+                    "network_fallback": "Sources fallback"
+                    if metadata.get("fallback_location") == "sources"
+                    else "network fallback",
+                    "manual_msg": "manual MSG",
+                    "outlook": "Outlook email",
+                }[str(metadata["source_origin"])]
+                if metadata.get("cached"):
+                    label += " (cached)"
+                if metadata["source_origin"] == "network_fallback":
+                    label += " after a completed search with no matches"
                 context.log.info(
-                    f"Retrieved from Outlook email: {metadata['attachment_path']}"
-                )
-            elif metadata.get("source_origin") == "network_fallback":
-                context.log.info(
-                    f"No matching Outlook email. Retrieved from network fallback: {metadata['attachment_path']}"
+                    f"Retrieved from {label}. Saved to {metadata['attachment_path']}"
                 )
             if deliver and receipts and workspace.sandbox_path is not None:
                 from report_workbench.report_delivery import DeliveryStore
@@ -540,9 +558,7 @@ def component_definitions(
                     context.log.warning(f"Delivery failed: {error}")
             return dg.MaterializeResult(metadata=metadata)
         except Exception as error:
-            if isinstance(
-                error, (OutlookSearchError, OutlookExportError, NoMatchingOutlookEmail)
-            ):
+            if isinstance(error, (OutlookSearchError, NoMatchingOutlookEmail)):
                 context.log.error(f"{asset_key.path[-1]}: {error}")
             raise dg.Failure(
                 description=f"{asset_key.to_user_string()} [{context.partition_key}]: {error}"

@@ -7,8 +7,8 @@ import re
 import shutil
 import subprocess
 import time
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Sequence
+from contextlib import suppress
 from datetime import UTC, datetime
 from itertools import count
 from pathlib import Path
@@ -23,7 +23,6 @@ from report_workbench.outlook_mailbox import (
     NO_MATCH_MESSAGE,
     MailboxMessage,
     NoMatchingOutlookEmail,
-    OutlookExportError,
     OutlookSearchError,
     load_outlook_adapter,
 )
@@ -39,6 +38,7 @@ from report_workbench.report_library import atomic_text
 from report_workbench.report_sources import (
     AttachmentSettings,
     OutlookMailSettings,
+    fallback_filename,
     unc_attachment,
 )
 from report_workbench.report_workspace import ReportWorkspace, identifier
@@ -56,7 +56,10 @@ def _outlook_call(operation, diagnostic: str, *args, **kwargs):
 
 def _search_messages(adapter, **filters):
     try:
-        return adapter.find_messages(**filters)
+        messages = adapter.find_messages(**filters)
+        if not isinstance(messages, Sequence) or isinstance(messages, (str, bytes)):
+            raise OutlookSearchError("unknown")
+        return messages
     except OutlookSearchError as error:
         code = error.code
     except PermissionError:
@@ -81,104 +84,68 @@ def _mail_results(workspace: ReportWorkspace, name: str) -> Path:
     return exact_path(workspace.directory / "mail-results" / identifier(name))
 
 
-def _mail_fingerprint(settings: OutlookMailSettings) -> str:
-    return hashlib.sha256(settings.model_dump_json().encode("utf-8")).hexdigest()
+def _scope(workspace: ReportWorkspace, source: str) -> dict:
+    return {
+        "report": workspace.report_name,
+        "period": workspace.period.key,
+        "variant": workspace.variant,
+        "location": workspace.report_location,
+        "source": source,
+    }
 
 
-def _export_message(mailbox, message, destination: Path) -> None:
-    try:
-        mailbox.save_message_as_msg(message, destination)
-        return
-    except OutlookExportError as error:
-        failure = OutlookExportError.from_worker(error.diagnostic, destination)
-    except Exception as error:  # noqa: BLE001 - Keep raw adapter errors out of Dagster logs.
-        failure = OutlookExportError.from_failure("export", destination, error)
-    raise failure
+def _digest(record: dict) -> str:
+    return hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
 
 
-@contextmanager
-def _staged_message(
-    workspace: ReportWorkspace, mailbox, message: MailboxMessage
-) -> Iterator[Path]:
-    """Give Outlook an unused basename directly in the configured Sources folder."""
-    folder = workspace.sources_dir
-    try:
-        folder.mkdir(parents=True, exist_ok=True)
-        # SaveAs requires a path that does not already exist.
-        while True:
-            staged = exact_path(folder / message_filename(uuid4().hex[:16], folder))
-            if not staged.exists():
-                break
-    except OSError as error:
-        raise OutlookExportError.from_failure("export", folder, error) from None
-
-    try:
-        _export_message(mailbox, message, staged)
-        if not staged.is_file():
-            raise OutlookExportError("missing", staged)
-        yield exact_path(staged)
-    finally:
-        staged.unlink(missing_ok=True)
-
-
-def _archive_message(
-    workspace: ReportWorkspace, source_name: str, staged: Path
-) -> Path:
-    directory = workspace.email_archive_directory(source_name)
-    target = directory
-    try:
-        directory.mkdir(parents=True, exist_ok=True)
-        # The output policy can put Sources on a different drive or share.
-        # Copy into the archive filesystem before the atomic rename.
-        with TemporaryDirectory(dir=directory) as temporary:
-            copy = Path(temporary) / "message.msg"
-            shutil.copyfile(staged, copy)
-            with copy.open("rb") as stream:
-                if stream.read(8) != _COMPOUND_FILE:
-                    raise OutlookExportError("invalid", staged)
-                stream.seek(0)
-                digest = hashlib.file_digest(stream, "sha256").hexdigest()
-            target = exact_path(directory / f"{digest}.msg")
-            if not target.is_file() or checksum(target) != digest:
-                copy.replace(target)
-        return target
-    except OSError as error:
-        raise OutlookExportError.from_failure("archive", target, error) from None
+def _identity(
+    workspace: ReportWorkspace, source: str, settings: OutlookMailSettings
+) -> dict:
+    manual = settings.manual_filename(workspace.period, workspace.variant)
+    fingerprint = settings.model_dump(exclude={"manual_overrides"})
+    if manual:
+        path = exact_path(workspace.sources_dir / manual)
+        try:
+            fingerprint["manual"] = {"path": str(path), "sha256": checksum(path)}
+        except OSError as error:
+            raise ValueError(
+                f"Cannot read manual MSG at {path}. Check the filename and permissions."
+            ) from error
+    return {
+        "scope": _scope(workspace, source),
+        "settings_hash": _digest(fingerprint),
+        "source_origin": "manual_msg" if manual else "outlook",
+    }
 
 
 def _read_result(path: Path) -> dict:
-    """A damaged receipt blocks reuse until a later successful acquisition."""
     exact_path(path)
     try:
-        result = json.loads(path.read_text(encoding="utf-8"))
-    except ValueError:
-        result = None
-    if (
-        isinstance(result, dict)
-        and isinstance(result.get("published_at"), int)
-        and "run_id" in result
-        and result.get("mail_outcome") in ("matched", "no_match", "failed")
-    ):
-        if result["mail_outcome"] == "failed":
-            return result
-        if isinstance(result.get("settings_hash"), str) and (
-            (
-                result["mail_outcome"] == "matched"
-                and isinstance(result.get("email_archive_path"), str)
-                and isinstance(result.get("message_path"), str)
-            )
-            or (
-                result["mail_outcome"] == "no_match"
-                and not any(
-                    result.get(key)
-                    for key in ("email_archive_path", "message_path", "artifact_id")
-                )
-            )
+        record = json.loads(path.read_text(encoding="utf-8"))
+        signature = record.pop("receipt_digest", None)
+        if (
+            isinstance(record.get("published_at"), int)
+            and "run_id" in record
+            and record.get("attempt") == path.stem
+            and signature == _digest(record)
         ):
-            return result
+            return record
+        if (
+            not signature
+            and "attempt" not in record
+            and isinstance(record.get("published_at"), int)
+        ):
+            # A legacy MSG remains downloadable but has no captured revision.
+            return {
+                "published_at": record["published_at"],
+                "run_id": record.get("run_id"),
+                "mail_outcome": "legacy",
+            }
+    except (ValueError, AttributeError, TypeError):
+        pass
     return {
-        "run_id": None,
         "published_at": path.stat().st_mtime_ns,
+        "run_id": None,
         "mail_outcome": "corrupt",
     }
 
@@ -187,183 +154,386 @@ def _mail_entries(directory: Path) -> list[tuple[str, dict]]:
     return [
         (path.stem, _read_result(path))
         for path in directory.glob("*.json")
-        if re.fullmatch(r"[0-9a-f]{32}", path.stem)
+        if re.fullmatch("[0-9a-f]{32}", path.stem)
     ]
 
 
-def _previous_message(workspace: ReportWorkspace, source: str) -> Path | None:
-    """Only replace a file this node published and whose bytes are unchanged."""
-    records = _mail_entries(_mail_results(workspace, source))
-    previous = max(
-        (entry for _, entry in records if entry.get("message_path")),
-        key=lambda entry: entry["published_at"],
-        default=None,
-    )
-    if not previous:
-        return None
-    path = Path(previous["message_path"])
-    if (
-        path.parent != workspace.sources_dir
-        or path.suffix.casefold() != ".msg"
-        or not exact_path(path).is_file()
-    ):
-        return None
-    digest = checksum(path)
-    if (
-        Path(previous["email_archive_path"])
-        != workspace.email_archive_directory(source) / f"{digest}.msg"
-    ):
-        return None
-    return path
-
-
-def _publish_message(
-    workspace: ReportWorkspace,
-    source: str,
-    subject: str,
-    archive: Path,
-    staged: Path,
-    revision: str,
-) -> tuple[Path, str | None]:
-    directory = staged.parent
-    previous = _previous_message(workspace, source)
-    with publication_transaction() as transaction:
-        for number in count(1):
-            path = exact_path(directory / message_filename(subject, directory, number))
-            if path == previous:
-                transaction.protect(path, staged=staged)
-                break
+def annotate_mail_outputs(directory: Path, files: list[dict]) -> None:
+    """Explain a prior publication in Assets without rewriting historical runs."""
+    outcomes = {}
+    for file in files:
+        source = file.get("mail_source")
+        if not source and (
+            file.get("artifact_type") == "mail" or file.get("mail_role")
+        ):
+            source = file["asset_id"].removeprefix("source:")
+        if not source:
+            continue
+        if source not in outcomes:
             try:
-                if os.name == "nt":
-                    staged.rename(path)
-                else:
-                    os.link(staged, path)
-            except FileExistsError:
-                continue
-            transaction.rollback.callback(path.unlink, missing_ok=True)
-            break
-        if previous and previous != path:
-            transaction.retire(previous)
-        if not workspace.sandbox_path or not workspace.output_policy:
-            return path, None
-        launch_id = workspace.launch_id or workspace.run_id
-        if not launch_id:
-            raise ValueError("Outlook Mail publication requires a report run")
-        store = ArtifactStore(workspace.sandbox_path)
-        try:
-            [record] = store.publish(
-                workspace.output_policy,
-                workspace.report_name,
-                workspace.period.key,
-                workspace.report_location,
-                f"source:{source}",
-                launch_id,
-                [("sources", path)],
-                mail_digest=archive.stem,
-                mail_revision=revision,
-                variant=workspace.variant,
+                folder = exact_path(directory / "mail-results" / identifier(source))
+                outcomes[source] = max(
+                    (record for _, record in _mail_entries(folder)),
+                    key=lambda item: item["published_at"],
+                    default={},
+                )
+            except (ValueError, OSError):
+                outcomes[source] = {"mail_outcome": "corrupt"}
+        latest = outcomes[source]
+        if not latest or latest.get("mail_outcome") in {"legacy", "pending"}:
+            continue
+        if latest.get("mail_outcome") in {"failed", "corrupt"}:
+            file["mail_status"] = latest["mail_outcome"]
+        elif file.get("mail_revision") != latest.get("revision"):
+            file["mail_status"] = (
+                "no_match" if latest["mail_outcome"] == "no_match" else "superseded"
             )
-        except OSError as error:
-            raise OutlookExportError.from_failure(
-                "register", store.folder, error
-            ) from None
-        return path, record["id"]
 
 
-def _scope(workspace: ReportWorkspace, source: str) -> dict:
-    return {
-        "report": workspace.report_name,
-        "location": workspace.report_location,
-        "period": workspace.period.key,
-        "variant": workspace.variant,
-        "source": source,
-    }
-
-
-def fetch_outlook_mail(
-    workspace: ReportWorkspace,
-    source_name: str,
-    settings: OutlookMailSettings,
-) -> dict[str, str | int]:
-    result_id = uuid4().hex
-    receipt = _mail_results(workspace, source_name) / f"{result_id}.json"
-    result: dict[str, str | int] = {"artifact_type": "mail"}
-    identity = {
-        "scope": _scope(workspace, source_name),
-        "revision": result_id,
+def _write_result(path: Path, workspace: ReportWorkspace, **fields) -> None:
+    record = {
         "run_id": workspace.run_id,
-        "settings_hash": _mail_fingerprint(settings),
+        "attempt": path.stem,
+        "published_at": time.time_ns(),
+        **fields,
     }
-    # Fail closed even if a later write fails because the disk is full.
-    atomic_text(
-        receipt,
-        json.dumps(
-            {**identity, "published_at": time.time_ns(), "mail_outcome": "failed"}
-        ),
-    )
-    artifact_id = None
-    with publication_transaction() as transaction:
+    atomic_text(path, json.dumps({**record, "receipt_digest": _digest(record)}))
+
+
+def _select(messages):
+    if len(messages) == 1:
+        return messages[0]
+    timestamps = [_received(item) for item in messages]
+    known = [stamp for stamp in timestamps if stamp is not None]
+    if len(known) != len(messages) or known.count(max(known)) != 1:
+        raise ValueError(
+            "Could not determine the most recent Outlook email. Review received times or narrow the search."
+        )
+    return messages[timestamps.index(max(known))]
+
+
+def _metadata(data: dict) -> dict:
+    # Whitelist public fields even when a workplace adapter supplies extra data.
+    def person(item):
+        return {key: item[key] for key in ("name", "email")}
+
+    try:
+        result = {
+            "subject": data["subject"],
+            "sender": person(data["sender"]),
+            "sent_at": data["sent_at"],
+            "to": [person(item) for item in data["to"]],
+            "attachments": data["attachments"],
+        }
+        if result["sent_at"] is not None:
+            datetime.fromisoformat(result["sent_at"])
+        if (
+            not isinstance(result["subject"], str)
+            or not isinstance(result["attachments"], list)
+            or any(not isinstance(name, str) for name in result["attachments"])
+            or any(
+                not isinstance(value, str)
+                for item in [result["sender"], *result["to"]]
+                for value in item.values()
+            )
+        ):
+            raise ValueError
+        return result
+    except (KeyError, TypeError, ValueError):
+        raise ValueError("The selected email has invalid metadata") from None
+
+
+def _capture(workspace, source, settings, requested, identity) -> dict:
+    manual = settings.manual_filename(workspace.period, workspace.variant)
+    message = None
+    if not manual:
         filters = settings.search_filters(workspace.period, workspace.variant)
         mailbox = _outlook_call(
             load_outlook_adapter, "Check the Outlook adapter configuration"
         )
         messages = _search_messages(mailbox, **filters)
         if not messages:
-            result["mail_outcome"] = "no_match"
+            return {"mail_outcome": "no_match", "revision": uuid4().hex}
+        message = _select(messages)
+    revision = uuid4().hex
+    directory = exact_path(workspace.email_archive_directory(source) / revision)
+    with publication_transaction() as transaction:
+        directory.mkdir(parents=True)
+        transaction.rollback.callback(shutil.rmtree, directory, ignore_errors=True)
+        if manual:
+            try:
+                from email_handler.capture import capture_msg
+            except ImportError:
+                raise OutlookSearchError("library") from None
+
+            path = exact_path(workspace.sources_dir / manual)
+            try:
+                data = capture_msg(path, directory, requested)
+            except (ValueError, OSError):
+                raise ValueError(
+                    f"Cannot read manual MSG at {path}. Check the file format and permissions."
+                ) from None
+            if identity != _identity(workspace, source, settings):
+                raise ValueError(
+                    "The manual MSG changed while being read. Retry the acquisition."
+                )
         else:
-            message = messages[0]
-            if len(messages) > 1:
-                timestamps = [_received(item) for item in messages]
-                known = [stamp for stamp in timestamps if stamp is not None]
-                if len(known) != len(timestamps) or known.count(max(known)) != 1:
-                    raise ValueError(
-                        "Could not determine the most recent Outlook email. Review received times or narrow the search."
-                    )
-                message = messages[timestamps.index(max(known))]
-            with _staged_message(workspace, mailbox, message) as staged:
-                archive = _archive_message(workspace, source_name, staged)
-                try:
-                    published, artifact_id = _publish_message(
-                        workspace,
-                        source_name,
-                        message.subject,
-                        archive,
-                        staged,
-                        result_id,
-                    )
-                except OSError as error:
-                    folder = workspace.sources_dir
-                    target = folder
-                    for candidate in (error.filename2, error.filename):
-                        if (
-                            candidate
-                            and Path(candidate).parent == folder
-                            and Path(candidate).suffix.casefold() == ".msg"
-                        ):
-                            target = Path(candidate)
-                            break
-                    raise OutlookExportError.from_failure(
-                        "publish", target, error
-                    ) from None
-            result.update(
-                mail_outcome="matched",
-                email_archive_path=str(archive),
-                message_path=str(published),
+            try:
+                data = mailbox.capture_message(message, directory, requested)
+            except OutlookSearchError:
+                raise
+            except (TimeoutError, subprocess.TimeoutExpired):
+                raise OutlookSearchError("timeout") from None
+            except Exception:  # noqa: BLE001 - avoid exposing provider data
+                raise OutlookSearchError("capture") from None
+        metadata = _metadata(data["metadata"])
+        if message and message.subject != metadata["subject"]:
+            raise ValueError(
+                "Outlook returned a different message. Refresh Outlook Mail."
             )
-            if received := _received(message):
-                result["email_received_at"] = received.isoformat()
-        transaction.protect(receipt)
-        atomic_text(
-            receipt,
-            json.dumps(
-                {
-                    **identity,
-                    "published_at": time.time_ns(),
-                    "artifact_id": artifact_id,
-                    **result,
-                }
-            ),
+        metadata_file = exact_path(directory / "metadata.json")
+        metadata_file.write_text(
+            json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8"
         )
+        hashes = {"metadata.json": checksum(metadata_file)}
+        body = exact_path(directory / "body.html")
+        if body.is_file() and body.stat().st_size:
+            hashes["body.html"] = checksum(body)
+        names = [name.casefold() for name in metadata["attachments"]]
+        errors = {name.casefold() for name in data.get("errors", [])}
+        for name in requested:
+            key = name.casefold()
+            if names.count(key) != 1 or key in errors:
+                continue
+            path = exact_path(directory / f"attachment-{names.index(key)}")
+            if path.is_file() and path.stat().st_size:
+                hashes[path.name] = checksum(path)
+            else:
+                errors.add(key)
+        record = {
+            "revision": revision,
+            "mail_outcome": "matched",
+            "hashes": hashes,
+            "attachment_errors": sorted(errors),
+            "requested": requested,
+        }
+        if message and (received := _received(message)):
+            record["email_received_at"] = received.isoformat()
+        return record
+
+
+def _archive(workspace, source, record):
+    revision = record.get("revision", "")
+    if not re.fullmatch("[0-9a-f]{32}", revision):
+        raise ValueError("Saved mail revision is corrupt. Refresh Outlook Mail.")
+    return exact_path(workspace.email_archive_directory(source) / revision)
+
+
+def _verified(directory: Path, record: dict, name: str) -> Path:
+    path = exact_path(directory / name)
+    if not path.is_file() or checksum(path) != record["hashes"].get(name):
+        raise ValueError(
+            f"Saved mail content is missing or corrupt ({name}). Refresh Outlook Mail."
+        )
+    return path
+
+
+def _validate_revision(workspace, source, record, *, all_files=False):
+    directory = _archive(workspace, source, record)
+    metadata = json.loads(
+        _verified(directory, record, "metadata.json").read_text(encoding="utf-8")
+    )
+    if "body.html" in record["hashes"]:
+        _verified(directory, record, "body.html")
+    if all_files:
+        for key in record["hashes"]:
+            if re.fullmatch("attachment-[0-9]+", key):
+                _verified(directory, record, key)
+    if workspace.output_policy and workspace.sandbox_path:
+        store = ArtifactStore(workspace.sandbox_path)
+        for name, artifact_id in record["registrations"].items():
+            entry = store.registration(artifact_id)
+            if (
+                entry.get("mail_revision") != record["revision"]
+                or entry.get("sha256") != record["hashes"][name]
+                or entry["path"] != record["published"][name]
+                or entry["asset_id"] != f"source:{source}"
+                or (
+                    entry["report_id"],
+                    entry["location"],
+                    entry["period"],
+                    entry.get("variant"),
+                )
+                != (
+                    workspace.report_name,
+                    workspace.report_location,
+                    workspace.period.key,
+                    workspace.variant,
+                )
+            ):
+                raise ValueError(
+                    "Mail registration is inconsistent. Refresh Outlook Mail."
+                )
+    return metadata
+
+
+def _owned_files(workspace, source, entries) -> set[Path]:
+    previous = next(
+        (
+            item
+            for _, item in entries
+            if item.get("published") and item.get("scope") == _scope(workspace, source)
+        ),
+        None,
+    )
+    if not previous:
+        return set()
+    owned = set()
+    for name, value in previous["published"].items():
+        path = Path(value)
+        if (
+            path.parent == workspace.sources_dir
+            and exact_path(path).is_file()
+            and checksum(path) == previous["hashes"][name]
+        ):
+            owned.add(path)
+    return owned
+
+
+def _publish(workspace, source, record, entries):
+    archive = _archive(workspace, source, record)
+    metadata = json.loads(
+        _verified(archive, record, "metadata.json").read_text(encoding="utf-8")
+    )
+    folder = workspace.sources_dir
+    folder.mkdir(parents=True, exist_ok=True)
+    previous = _owned_files(workspace, source, entries)
+    keys = [name for name in ("metadata.json", "body.html") if name in record["hashes"]]
+    with (
+        publication_transaction() as transaction,
+        TemporaryDirectory(dir=folder, prefix=".mail-") as temp,
+    ):
+        for number in count(1):
+            base = message_filename(
+                metadata["subject"], folder, number, extension=".json"
+            )[:-5]
+            targets = {
+                name: exact_path(folder / (base + Path(name).suffix)) for name in keys
+            }
+            if all(path in previous or not path.exists() for path in targets.values()):
+                break
+        for name, target in targets.items():
+            stage = Path(temp) / name
+            shutil.copyfile(_verified(archive, record, name), stage)
+            if checksum(stage) != record["hashes"][name]:
+                raise ValueError("Email content changed during publication")
+            if target in previous:
+                transaction.protect(target, staged=stage)
+            else:
+                if os.name == "nt":
+                    stage.rename(target)
+                else:
+                    os.link(stage, target)
+                transaction.rollback.callback(target.unlink, missing_ok=True)
+        for old in previous - set(targets.values()):
+            transaction.retire(old)
+        record["published"] = {key: str(value) for key, value in targets.items()}
+        record["registrations"] = {}
+        if workspace.sandbox_path and workspace.output_policy:
+            launch_id = workspace.launch_id or workspace.run_id
+            if not launch_id:
+                raise ValueError("Outlook Mail publication requires a run")
+            registered = ArtifactStore(workspace.sandbox_path).publish(
+                workspace.output_policy,
+                workspace.report_name,
+                workspace.period.key,
+                workspace.report_location,
+                f"source:{source}",
+                launch_id,
+                [("sources", path) for path in targets.values()],
+                mail_revision=record["revision"],
+                source_origin=record["source_origin"],
+                cached=record["cached"],
+                mail_files={
+                    path.name: record["hashes"][name] for name, path in targets.items()
+                },
+                email_received_at=record.get("email_received_at"),
+                variant=workspace.variant,
+            )
+            record["registrations"] = {
+                key: item["id"] for key, item in zip(keys, registered, strict=True)
+            }
+
+
+def _record_failure(path: Path, workspace: ReportWorkspace) -> None:
+    # If the disk is full, the pending receipt still prevents reuse.
+    with suppress(OSError):
+        _write_result(path, workspace, mail_outcome="failed")
+
+
+def fetch_outlook_mail(
+    workspace: ReportWorkspace,
+    source_name: str,
+    settings: OutlookMailSettings,
+    *,
+    attachments: Sequence[AttachmentSettings] = (),
+    refresh: bool = False,
+) -> dict[str, str | int]:
+    folder = _mail_results(workspace, source_name)
+    entries = sorted(
+        _mail_entries(folder), key=lambda item: item[1]["published_at"], reverse=True
+    )
+    receipt = folder / f"{uuid4().hex}.json"
+    with publication_transaction() as transaction:
+        _write_result(receipt, workspace, mail_outcome="pending")
+        transaction.rollback.callback(_record_failure, receipt, workspace)
+        identity = _identity(workspace, source_name, settings)
+        requested = sorted(
+            {
+                item.filename_for(workspace.period, variant=workspace.variant)
+                for item in attachments
+                if item.mail == source_name
+            },
+            key=str.casefold,
+        )
+        latest = entries[0][1] if entries else {}
+        cached = (
+            not refresh
+            and latest.get("mail_outcome") == "matched"
+            and all(latest.get(key) == value for key, value in identity.items())
+            and latest.get("requested") == requested
+        )
+        if cached:
+            _validate_revision(workspace, source_name, latest, all_files=True)
+            record = {
+                key: value
+                for key, value in latest.items()
+                if key not in {"run_id", "attempt", "published_at"}
+            }
+        else:
+            record = _capture(workspace, source_name, settings, requested, identity)
+        record.update(identity, cached=cached)
+        result = {
+            "artifact_type": "mail",
+            "mail_outcome": record["mail_outcome"],
+            "mail_revision": record["revision"],
+            "source_origin": record["source_origin"],
+            "cached": cached,
+        }
+        try:
+            if record["mail_outcome"] == "matched":
+                _publish(workspace, source_name, record, entries)
+                result["metadata_path"] = record["published"]["metadata.json"]
+                if "body.html" in record["published"]:
+                    result["body_path"] = record["published"]["body.html"]
+                if "email_received_at" in record:
+                    result["email_received_at"] = record["email_received_at"]
+            transaction.protect(receipt)
+            _write_result(receipt, workspace, **record)
+        except OSError as error:
+            raise OSError(
+                f"Could not publish Outlook Mail for {source_name!r}. Check write access to {workspace.sources_dir} and {folder}. {error}"
+            ) from error
     return result
 
 
@@ -396,7 +566,9 @@ def _mail_for_run(workspace: ReportWorkspace, source_name: str) -> dict:
     result_id, result = max(
         own or entries, key=lambda item: (item[1]["published_at"], item[0])
     )
-    if workspace.run_id and not (own and result["mail_outcome"] == "failed"):
+    if workspace.run_id and not (
+        own and result["mail_outcome"] in {"failed", "pending"}
+    ):
         pin = exact_path(
             workspace.directory / "mail-pins" / workspace.run_id / f"{source_name}.txt"
         )
@@ -414,60 +586,20 @@ def _mail_for_run(workspace: ReportWorkspace, source_name: str) -> dict:
             result = _read_result(directory / f"{pinned}.json")
     if result.get("mail_outcome") == "corrupt":
         raise ValueError(
-            f"Saved Outlook Mail receipt is corrupt. Run source {source_name!r} again"
+            f"Saved Outlook Mail receipt is corrupt or from a different source. Run source {source_name!r} again"
         )
     if result.get("mail_outcome") not in {"matched", "no_match"}:
         raise ValueError(
             f"Run Outlook Mail source {source_name!r} successfully before fetching attachments"
         )
-    if "revision" in result and (
-        result["revision"] != result_id
-        or result.get("scope") != _scope(workspace, source_name)
-    ):
+    if result.get("scope") != _scope(workspace, source_name):
         raise ValueError(
-            "Outlook Mail receipt belongs to a different source or reporting period"
+            "Saved Outlook Mail belongs to a different source or reporting period"
         )
     if result["mail_outcome"] == "matched":
-        archive = exact_path(Path(result["email_archive_path"]))
-        if (
-            archive.parent != workspace.email_archive_directory(source_name)
-            or not re.fullmatch(r"[0-9a-f]{64}\.msg", archive.name)
-            or not archive.is_file()
-        ):
-            raise FileNotFoundError(
-                f"Run Outlook Mail source {source_name!r} to refresh its saved message"
-            )
-        if checksum(archive) != archive.stem:
-            raise ValueError(
-                f"Saved Outlook message is corrupt. Run Outlook Mail source {source_name!r} again"
-            )
-        if workspace.sandbox_path and workspace.output_policy and "revision" in result:
-            record = ArtifactStore(workspace.sandbox_path).registration(
-                result.get("artifact_id") or ""
-            )
-            if (
-                record.get("mail_revision") != result_id
-                or record.get("mail_digest") != archive.stem
-                or record.get("path") != result.get("message_path")
-                or (
-                    record["report_id"],
-                    record["location"],
-                    record["period"],
-                    record.get("variant"),
-                    record["asset_id"],
-                )
-                != (
-                    workspace.report_name,
-                    workspace.report_location,
-                    workspace.period.key,
-                    workspace.variant,
-                    f"source:{source_name}",
-                )
-            ):
-                raise ValueError(
-                    "Outlook Mail registration does not match the saved revision"
-                )
-    result["revision"] = result_id
+        result["metadata"] = _validate_revision(workspace, source_name, result)
+    elif result.get("source_origin") != "outlook" or "published" in result:
+        raise ValueError("Invalid search miss. Refresh Outlook Mail.")
     return result
 
 
@@ -546,8 +678,10 @@ def _configured_mail(
     mail_settings: OutlookMailSettings | None,
 ) -> dict:
     result = _mail_for_run(workspace, source_name)
-    if mail_settings and result.get("settings_hash") != _mail_fingerprint(
+    if (
         mail_settings
+        and result.get("settings_hash")
+        != _identity(workspace, source_name, mail_settings)["settings_hash"]
     ):
         raise ValueError(
             f"Run Outlook Mail source {source_name!r} again after changing its search settings"
@@ -570,22 +704,33 @@ def fetch_attachment(
     metadata: dict[str, str | int]
     with atomic_output(destination) as staged:
         if result["mail_outcome"] == "matched":
-            archive = exact_path(Path(result["email_archive_path"]))
-            mailbox = _outlook_call(
-                load_outlook_adapter, "Check the Outlook adapter configuration"
-            )
-            count = _outlook_call(
-                mailbox.extract_attachment,
-                f"Could not extract {filename!r} from the saved Outlook message",
-                archive,
-                filename,
-                staged,
-            )
-            if count != 1:
+            names = [name.casefold() for name in result["metadata"]["attachments"]]
+            matches = names.count(filename.casefold())
+            if matches != 1:
                 raise ValueError(
-                    f"Expected one attachment named {filename!r}; Outlook found {count}"
+                    f"Expected one attachment named {filename!r}. The email contained {matches} matches"
                 )
-            metadata = {"source_origin": "outlook", "email_archive_path": str(archive)}
+            if filename.casefold() not in {
+                name.casefold() for name in result["requested"]
+            }:
+                raise ValueError(
+                    f"Run Outlook Mail again to capture the requested attachment {filename!r}"
+                )
+            if filename.casefold() in result["attachment_errors"]:
+                raise ValueError(
+                    f"Could not capture attachment {filename!r}. Refresh Outlook Mail and check permissions."
+                )
+            key = f"attachment-{names.index(filename.casefold())}"
+            archive = _archive(workspace, settings.mail, result)
+            shutil.copyfile(_verified(archive, result, key), staged)
+            if checksum(staged) != result["hashes"][key]:
+                raise ValueError(
+                    "The cached attachment is corrupt. Refresh Outlook Mail."
+                )
+            metadata = {
+                "source_origin": result["source_origin"],
+                "cached": result["cached"] or result["run_id"] != workspace.run_id,
+            }
             if result.get("email_received_at"):
                 metadata["email_received_at"] = result["email_received_at"]
         else:
@@ -596,10 +741,15 @@ def fetch_attachment(
             value = resolve_period_path(
                 settings.fallback_path, workspace.period, variant=workspace.variant
             )
-            settings.check_filename(unc_attachment(value).name)
+            settings.check_filename(fallback_filename(value))
             try:
-                original = _fallback_file(value)
-                if any(
+                local = value == fallback_filename(value)
+                original = (
+                    exact_path(workspace.sources_dir / value)
+                    if local
+                    else _fallback_file(value)
+                )
+                if not local and any(
                     original.is_relative_to(directory)
                     for directory in (
                         workspace.sources_dir,
@@ -613,8 +763,14 @@ def fetch_attachment(
                     )
                 shutil.copyfile(original, staged)
             except OSError as error:
-                raise OSError(f"Network fallback is unavailable: {value}") from error
-            metadata = {"source_origin": "network_fallback"}
+                raise OSError(
+                    f"Fallback file is unavailable at {workspace.sources_dir / value if local else value}"
+                ) from error
+            metadata = {
+                "source_origin": "network_fallback",
+                "fallback_location": "sources" if local else "unc",
+                "cached": False,
+            }
         _validate_attachment(staged, settings.output_filename)
 
     metadata.update(

@@ -384,9 +384,24 @@ class Workspace:
                         "The requested outputs do not match the selected run"
                     )
                 variant = run.get("variant")
-        return ArtifactStore(self.root).outputs(
+        files = ArtifactStore(self.root).outputs(
             report_id, month, location, run_id, variant=variant
         )
+        if run_id is None and any(
+            file.get("mail_source") or file.get("artifact_type") == "mail"
+            for file in files
+        ):
+            from report_workbench.outlook_publication import annotate_mail_outputs
+            from report_workbench.variants import variant_segment
+
+            root = self.root / "workspaces"
+            if location == "shared":
+                root = root / "shared"
+            directory = root / report_id / month
+            if variant:
+                directory = directory / variant_segment(variant)
+            annotate_mail_outputs(directory, files)
+        return files
 
     def close(self) -> None:
         with self.lock:

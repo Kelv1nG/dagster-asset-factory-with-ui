@@ -11,6 +11,7 @@ from report_workbench.output_layout import (
     STAGES,
     OutputPolicy,
     effective_output_policy,
+    exact_path,
     validate_identity,
     validate_workbook_filename,
 )
@@ -22,6 +23,7 @@ from report_workbench.period_headers import (
 from report_workbench.periods import PeriodType, ReportPeriod
 from report_workbench.report_sources import (
     configured_source_filenames,
+    mail_input_names,
     source_original_path_templates,
 )
 from report_workbench.variants import variant_segment
@@ -193,6 +195,13 @@ def validate_policy(
                 else config.get("variants") or [None]
             )
             for key_variant in keys_for_report:
+                declared = (
+                    mail_input_names(
+                        config.get("sources", {}), reporting_period, key_variant
+                    )
+                    if active
+                    else set()
+                )
                 for stage in STAGES:
                     path = policy.directory(
                         report,
@@ -226,7 +235,12 @@ def validate_policy(
                         library.workspace,
                         path,
                         identity,
-                        known_paths,
+                        known_paths
+                        | (
+                            {exact_path(path / name) for name in declared}
+                            if stage == "sources"
+                            else set()
+                        ),
                         create_owner=False,
                     )
                     for record in registered:
@@ -301,6 +315,12 @@ def validate_policy(
                             for kind in addon.descriptor.file_types
                         )
                 for stage, filename in filenames:
+                    if stage == "sources" and filename.casefold() in {
+                        item.casefold() for item in declared
+                    }:
+                        raise ValueError(
+                            "A mail input overlaps a generated source file"
+                        )
                     policy.file_path(
                         report, period, stage, filename, location, variant=key_variant
                     )

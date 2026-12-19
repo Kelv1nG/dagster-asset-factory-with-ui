@@ -25,6 +25,7 @@ from report_workbench.inspection_exports import atomic_output
 from report_workbench.output_layout import (
     exact_path,
     validate_attachment_filename,
+    validate_segment,
     validate_source_filename,
 )
 from report_workbench.period_headers import (
@@ -80,8 +81,50 @@ def _resolve_subjects(
     ]
 
 
+class ManualMessage(dg.Model, dg.Resolvable):
+    period: str
+    variant: str | None = None
+    filename: str
+
+    @model_validator(mode="after")
+    def validate_override(self) -> Self:
+        ReportPeriod.parse(self.period)
+        validate_segment(self.filename)
+        if self.filename.startswith((".", "~$")) or not self.filename.lower().endswith(
+            ".msg"
+        ):
+            raise ValueError(
+                "Enter a plain .msg filename in the selected Sources folder"
+            )
+        return self
+
+
+def fallback_filename(value: str) -> str:
+    if PureWindowsPath(value).drive:
+        return unc_attachment(value).name
+    return validate_attachment_filename(value)
+
+
+def mail_input_names(
+    sources: dict, period: ReportPeriod, variant: str | None
+) -> set[str]:
+    """Only explicitly declared partition inputs can predate the ownership marker."""
+    names = set()
+    for source in sources.values():
+        for override in (source.get("outlook") or {}).get("manual_overrides", []):
+            item = ManualMessage.model_validate(override)
+            if item.period == period.key and item.variant == variant:
+                names.add(item.filename)
+        fallback = (source.get("attachment") or {}).get("fallback_path")
+        if fallback:
+            value = resolve_raw_period_path(fallback, period, variant=variant)
+            if not PureWindowsPath(value).drive:
+                names.add(validate_attachment_filename(value))
+    return names
+
+
 class OutlookMailSettings(dg.Model, dg.Resolvable):
-    folder: str
+    folder: str = "Inbox"
     subject: Annotated[
         list[str],
         dg.Resolver(
@@ -89,7 +132,8 @@ class OutlookMailSettings(dg.Model, dg.Resolvable):
             model_field_type=str | list[str],
             inject_before_resolve=False,
         ),
-    ]
+    ] = Field(default_factory=list)
+    manual_overrides: list[ManualMessage] = Field(default_factory=list)
     exact_match: bool = True
     date_from: OptionalPeriodText = None
     date_to: OptionalPeriodText = None
@@ -97,6 +141,23 @@ class OutlookMailSettings(dg.Model, dg.Resolvable):
     # Read old reports without carrying account selectors into new searches or exports.
     mailbox: str | None = Field(default=None, exclude=True)
     on_multiple: str | None = Field(default=None, exclude=True)
+
+    @field_validator("manual_overrides")
+    @classmethod
+    def unique_overrides(cls, items):
+        if len({(item.period, item.variant) for item in items}) != len(items):
+            raise ValueError("Only one manual MSG is allowed per period and variant")
+        return items
+
+    def manual_filename(self, period: ReportPeriod, variant: str | None) -> str | None:
+        return next(
+            (
+                item.filename
+                for item in self.manual_overrides
+                if item.period == period.key and item.variant == variant
+            ),
+            None,
+        )
 
     @field_validator("folder")
     @classmethod
@@ -113,7 +174,9 @@ class OutlookMailSettings(dg.Model, dg.Resolvable):
     @field_validator("subject")
     @classmethod
     def required_subjects(cls, value: list[str]) -> list[str]:
-        if not value or any(not item.strip() for item in value):
+        if value == [""]:
+            return []
+        if any(not item.strip() for item in value):
             raise ValueError(
                 "Enter at least one Outlook subject and remove blank entries"
             )
@@ -147,6 +210,9 @@ class OutlookMailSettings(dg.Model, dg.Resolvable):
 
     @model_validator(mode="after")
     def validate_literal_dates(self) -> Self:
+        if not self.subject and not self.manual_overrides:
+            raise ValueError("Enter an Outlook subject or a manual MSG override")
+
         def literal(text: str | None) -> str | None:
             return None if text and "{{" in text else text
 
@@ -164,7 +230,7 @@ class OutlookMailSettings(dg.Model, dg.Resolvable):
             resolve(self.date_to) if self.date_to else None,
         )
         subjects = list(dict.fromkeys(resolve(item) for item in self.subject))
-        if not all(subjects):
+        if not subjects or not all(subjects):
             raise ValueError("Outlook subjects must resolve to nonempty text")
         return {
             "folder": self.folder,
@@ -194,7 +260,7 @@ class AttachmentSettings(dg.Model, dg.Resolvable):
         if "{{" not in self.filename:
             self.check_filename(self.filename)
         if self.fallback_path and "{{" not in self.fallback_path:
-            self.check_filename(unc_attachment(self.fallback_path).name)
+            self.check_filename(fallback_filename(self.fallback_path))
         return self
 
     def check_filename(self, filename: str) -> str:
@@ -467,7 +533,8 @@ class ReportSource(dg.Model, dg.Resolvable):
 
 def source_original_path_templates(settings: dict) -> tuple[str, ...]:
     if attachment := settings.get("attachment"):
-        return (attachment["fallback_path"],) if attachment.get("fallback_path") else ()
+        fallback = attachment.get("fallback_path")
+        return (fallback,) if fallback and PureWindowsPath(fallback).drive else ()
     return (settings["path"],) if settings.get("path") else ()
 
 
