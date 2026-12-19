@@ -257,6 +257,26 @@ class OutlookSourceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "successfully"):
             fetch_attachment(later, "sales", self.sales)
 
+    def test_legacy_msg_remains_downloadable(self):
+        import hashlib
+
+        path = self.workspace.sources_dir / "RE - archive.msg"
+        path.write_bytes(b"original")
+        store = ArtifactStore(self.root)
+        assert self.workspace.output_policy is not None
+        [entry] = store.publish(
+            self.workspace.output_policy,
+            "report",
+            "2026-10",
+            "local",
+            "source:close_mail",
+            "legacy",
+            [("sources", path)],
+            mail_digest=hashlib.sha256(path.read_bytes()).hexdigest(),
+        )
+        self.assertEqual(store.download(entry["id"]), path)
+        self.assertEqual(store.outputs("report", "2026-10")[0]["artifact_type"], "mail")
+
     def test_concurrent_branches_cannot_replace_pinned_mail_outcome(self):
         path = self.root / "pins" / "mail.txt"
         simultaneous = Barrier(2)
