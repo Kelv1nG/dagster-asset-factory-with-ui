@@ -134,6 +134,7 @@ class OutlookMailSettings(dg.Model, dg.Resolvable):
         ),
     ] = Field(default_factory=list)
     manual_overrides: list[ManualMessage] = Field(default_factory=list)
+    require_match: bool = False
     exact_match: bool = True
     date_from: OptionalPeriodText = None
     date_to: OptionalPeriodText = None

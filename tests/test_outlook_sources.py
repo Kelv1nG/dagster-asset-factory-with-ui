@@ -19,6 +19,7 @@ from report_workbench import outlook_mailbox
 from report_workbench.outlook_mailbox import (
     ClassicOutlookMailbox,
     MailboxMessage,
+    NoMatchingOutlookEmail,
 )
 from report_workbench.outlook_publication import (
     _pin_mail_result,
@@ -1014,11 +1015,57 @@ class OutlookSourceTest(unittest.TestCase):
         self.assertTrue(result.is_node_success("report__sources__sales"))
         self.assertTrue(result.is_node_failed("report__sources__briefing"))
 
+    def test_required_miss_fails_and_blocks_reuse_even_with_attachment_fallback(self):
+        first = self.acquire()
+        earlier = Path(str(first["metadata_path"]))
+        original = earlier.read_bytes()
+        later = replace(self.workspace, run_id="new", launch_id="second")
+        self.adapter.find_messages.return_value = []
+        required = self.mail.model_copy(update={"require_match": True})
+        with self.assertRaisesRegex(
+            NoMatchingOutlookEmail, "No matching Outlook email.*Fail the mail node"
+        ):
+            fetch_outlook_mail(
+                later, "close_mail", required, attachments=[self.sales], refresh=True
+            )
+        self.assertEqual(earlier.read_bytes(), original)
+        self.assertEqual(
+            ArtifactStore(self.root).outputs("report", "2026-10", run_id="second"), []
+        )
+        with self.assertRaisesRegex(ValueError, "successfully"):
+            fetch_attachment(later, "sales", self.sales, required)
+
+    def test_require_match_blocks_partial_fallback_after_optional_miss(self):
+        self.adapter.find_messages.return_value = []
+        self.assertEqual(self.acquire()["mail_outcome"], "no_match")
+        required = self.mail.model_copy(update={"require_match": True})
+        with (
+            patch("report_workbench.outlook_publication._fallback_file") as fallback,
+            self.assertRaisesRegex(NoMatchingOutlookEmail, "No matching Outlook email"),
+        ):
+            fetch_attachment(self.workspace, "sales", self.sales, required)
+        fallback.assert_not_called()
+
+    def test_new_requirement_still_reuses_a_verified_match(self):
+        self.acquire()
+        later = replace(self.workspace, run_id="new", launch_id="second")
+        required = self.mail.model_copy(update={"require_match": True})
+        result = fetch_outlook_mail(
+            later, "close_mail", required, attachments=[self.sales, self.briefing]
+        )
+        self.assertTrue(result["cached"])
+        self.adapter.find_messages.assert_called_once()
+
     def test_run_log_distinguishes_access_failure_from_completed_search(self):
         defs = load_report(
             self.root / "mail-only",
             report_id="report",
-            sources={"close_mail": {"outlook": self.mail.model_dump()}},
+            sources={
+                "close_mail": {
+                    "outlook": {**self.mail.model_dump(), "require_match": True}
+                },
+                "sales": {"attachment": self.sales.model_dump()},
+            },
             steps={},
         )
         self.adapter.find_messages.side_effect = [PermissionError("private token"), []]
@@ -1026,18 +1073,27 @@ class OutlookSourceTest(unittest.TestCase):
             patch.dict(os.environ, {"REPORT_WORKSPACE_ROOT": str(self.root / "runs")}),
             dg.DagsterInstance.ephemeral() as instance,
         ):
-            for success, expected in [
-                (False, "access denied"),
-                (True, "search completed"),
-            ]:
-                with self.subTest(success=success):
+            for expected in ["access denied", "search completed"]:
+                with self.subTest(expected=expected):
                     result = dg.materialize(
                         defs.assets,
                         instance=instance,
                         partition_key="2026-10-01",
                         raise_on_error=False,
                     )
-                    self.assertEqual(result.success, success)
+                    self.assertFalse(result.success)
+                    self.assertTrue(
+                        result.is_node_failed("report__sources__close_mail")
+                    )
+                    # A failed dependency prevents the step from starting. Dagster
+                    # does not emit STEP_SKIPPED for this case.
+                    self.assertFalse(
+                        any(
+                            event.step_key == "report__sources__sales"
+                            and event.is_step_start
+                            for event in result.all_events
+                        )
+                    )
                     messages = "\n".join(
                         event.message for event in instance.all_logs(result.run_id)
                     )
