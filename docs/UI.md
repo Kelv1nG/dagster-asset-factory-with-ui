@@ -244,14 +244,33 @@ are marked unavailable; download identifiers cannot browse arbitrary folders.
 In Windows Workbench, click the filename to open the workbook in its associated
 desktop app. If the report was delivered, the filename opens that run's delivery
 copy. Use **Download** to save a copy of the generated workbook.
-Reruns may replace workbook contents at the same path; history preserves paths,
-not immutable versions.
+For each general output, Workbench keeps the latest successful publication.
+Earlier runs retain the original filename and path. When an output is replaced,
+the old download becomes unavailable even if the filename and contents are
+identical. Changing the folder layout does not delete the files at the old root.
+Outlook attachments retain their separate revision files.
+
+New publications include a SHA-256 checksum. A missing or changed file appears
+as unavailable. Rerun its producing node to recreate it. Workbench also checks
+a delivered workbook against its delivery receipt before opening it. Older
+registrations without checksums retain path and ownership checks.
+
+If writing files or registering them fails, Workbench restores the previous
+files for that asset and reports the failure. Allow space in the destination
+for a temporary backup during replacement. If Windows prevents restoration,
+the error identifies the retained backup. Workbook delivery is a separate step
+after publication and can be retried independently.
 
 Changing settings does not move old files. The old `resources` layout and links
 remain readable. Extraction-only reruns reuse the latest fetched source copy for
 the same report/location/period, including copies under an earlier layout. SQL
 and report reruns reuse the existing working database. Fetch the source explicitly
 to refresh its copy from the original workbook.
+
+Single and batch runs support periods from January 2026 through the current
+period. The initial month follows the local calendar. Changing the period type
+uses the selected period's start date. July 2026 maps to `2026-Q3` and
+`2026-07-01`, and the annual choice is `2026`.
 
 The reporting period labels the output folders and sets the SQL bounds.
 Daily reports use `YYYY-MM-DD`, monthly reports use `YYYY-MM`, quarterly

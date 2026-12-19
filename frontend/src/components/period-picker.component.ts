@@ -29,7 +29,7 @@ import { calendarPeriodOptions, PERIOD_TYPES } from '../lib/periods.mjs';
         } @else {
           <input [id]="controlId" aria-label="Report period"
                  [type]="periodType === 'daily' ? 'date' : 'month'" [value]="value"
-                 [min]="periodType === 'daily' ? '2026-10-01' : '2026-10'"
+                 [min]="periodType === 'daily' ? '2026-01-01' : '2026-01'"
                  [disabled]="disabled" (change)="change($event)" />
         }
       </label>

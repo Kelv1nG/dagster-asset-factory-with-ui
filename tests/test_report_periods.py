@@ -12,6 +12,21 @@ from tests.report_helpers import SeededWorkspace
 
 
 class ReportPeriodsTest(unittest.TestCase):
+    def test_historical_periods(self):
+        from report_workbench.dagster_backend.execution import validate_run_period
+
+        for kind, first, july, prior in (
+            ("daily", "2026-01-01", "2026-07-15", "2025-12-31"),
+            ("monthly", "2026-01", "2026-07", "2025-12"),
+            ("quarterly", "2026-Q1", "2026-Q3", "2025-Q4"),
+            ("annual", "2026", "2026", "2025"),
+        ):
+            with self.subTest(kind=kind):
+                validate_run_period(first, kind)
+                validate_run_period(july, kind)
+                with self.assertRaises(ValueError):
+                    validate_run_period(prior, kind)
+
     def test_quarter_and_year_render_for_their_calendar_end_dates(self):
         with tempfile.TemporaryDirectory(prefix="wb-period-") as directory:
             root = Path(directory)

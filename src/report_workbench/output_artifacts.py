@@ -1,6 +1,5 @@
 """Durable publication receipts for workbook links and fetched-source reuse."""
 
-import hashlib
 import json
 import re
 import time
@@ -24,6 +23,7 @@ from report_workbench.output_ownership import (
 )
 from report_workbench.period_headers import resolve_report_filename
 from report_workbench.periods import ReportPeriod
+from report_workbench.publication import checksum, publication_transaction
 from report_workbench.report_library import atomic_text
 from report_workbench.report_workspace import Artifact, ReportWorkspace
 from report_workbench.variants import validate_variant
@@ -34,6 +34,14 @@ class ArtifactStore:
         self.sandbox = sandbox.resolve()
         self.folder = self.sandbox / "state/output-artifacts"
 
+    def _committed(self, entry: dict) -> bool:
+        group = entry.get("publication_group")
+        return group is None or (
+            isinstance(group, str)
+            and bool(re.fullmatch("[a-f0-9]{32}", group))
+            and exact_path(self.folder / "committed" / group).is_file()
+        )
+
     def entries(self) -> list[dict]:
         exact_path(self.folder)
         result = []
@@ -43,9 +51,9 @@ class ArtifactStore:
             try:
                 exact_path(path)
                 entry = json.loads(path.read_text(encoding="utf-8"))
-                if entry["id"] == path.stem:
+                if entry["id"] == path.stem and self._committed(entry):
                     result.append(entry)
-            except (OSError, ValueError, KeyError):
+            except (OSError, ValueError, KeyError, TypeError):
                 continue
         return result
 
@@ -137,27 +145,34 @@ class ArtifactStore:
             **({"variant": variant} if variant is not None else {}),
             **{
                 key: metadata[key]
-                for key in ("source_origin", "email_archive_path", "email_received_at")
+                for key in (
+                    "source_origin",
+                    "email_archive_path",
+                    "email_received_at",
+                    "mail_source",
+                    "mail_revision",
+                    "attachment_settings_hash",
+                )
                 if key in metadata
             },
         }
         if not self._path(record).is_file():
             raise FileNotFoundError("Attachment is unavailable for publication")
         exact_path(self.folder)
-        atomic_text(self.folder / f"{revision}.json", json.dumps(record))
+        record["sha256"] = checksum(path)
+        self._register([record])
 
-    def attachment(
+    def attachment_records(
         self,
-        report,
-        period,
-        location,
-        source,
-        filename=None,
+        report: str,
+        period: str,
+        location: str,
+        source: str,
         *,
         variant: str | None = None,
-    ) -> Path:
+    ) -> list[dict]:
         validate_identity(report, period, location)
-        entries = [
+        matches = [
             entry
             for entry in self.entries()
             if entry.get("attachment_revision")
@@ -170,11 +185,28 @@ class ArtifactStore:
             )
             == (report, period, location, f"source:{source}")
         ]
-        if entries:
-            entry = max(entries, key=lambda item: (item["published_at"], item["id"]))
-            if filename is None or filename.casefold() == entry["name"].casefold():
-                return self.download(entry["id"])
-        raise FileNotFoundError(f"Run Outlook Attachment {source!r} first")
+        if not matches:
+            raise FileNotFoundError(f"Run Outlook Attachment {source!r} first")
+        return sorted(
+            matches, key=lambda item: (item["published_at"], item["id"]), reverse=True
+        )
+
+    def attachment(
+        self,
+        report,
+        period,
+        location,
+        source,
+        filename=None,
+        *,
+        variant: str | None = None,
+    ) -> Path:
+        latest = self.attachment_records(
+            report, period, location, source, variant=variant
+        )[0]
+        if filename is not None and latest["name"].casefold() != filename.casefold():
+            raise FileNotFoundError(f"Run Outlook Attachment {source!r} first")
+        return self.download(latest["id"])
 
     def publish(
         self,
@@ -189,6 +221,7 @@ class ArtifactStore:
         published_at: int | None = None,
         report_fingerprint: str | None = None,
         mail_digest: str | None = None,
+        mail_revision: str | None = None,
         variant: str | None = None,
     ) -> list[dict]:
         validate_identity(report, period, location)
@@ -213,9 +246,15 @@ class ArtifactStore:
                 or not re.fullmatch(r"[a-f0-9]{64}", mail_digest)
             ):
                 raise ValueError("Invalid Outlook Mail publication")
+            digest = checksum(path)
+            expected_digest = report_fingerprint if stage == "reports" else mail_digest
+            if expected_digest is not None and digest != expected_digest:
+                raise ValueError("Published file changed before registration")
             records.append(
                 {
                     "id": uuid4().hex,
+                    "sha256": digest,
+                    **({"mail_revision": mail_revision} if mail_revision else {}),
                     "policy": policy.as_dict(),
                     "report_id": report,
                     "period": period,
@@ -251,9 +290,26 @@ class ArtifactStore:
                 output_identity(report, location, period, stage, variant),
                 known,
             )
-        for record in records:
-            atomic_text(self.folder / (record["id"] + ".json"), json.dumps(record))
+        self._register(records)
         return records
+
+    def _register(self, records: list[dict]) -> None:
+        with publication_transaction() as transaction:
+            # Readers ignore a multi-file or mail registration until its last write.
+            group = (
+                uuid4().hex
+                if len(records) > 1 or any(r.get("mail_digest") for r in records)
+                else None
+            )
+            if group:
+                marker = exact_path(self.folder / "committed" / group)
+                transaction.commits.callback(atomic_text, marker, group)
+            for record in records:
+                if group:
+                    record["publication_group"] = group
+                receipt = self.folder / (record["id"] + ".json")
+                transaction.rollback.callback(receipt.unlink, missing_ok=True)
+                atomic_text(receipt, json.dumps(record))
 
     def registration(self, artifact_id: str) -> dict:
         if not re.fullmatch(r"[a-f0-9]{32}", artifact_id):
@@ -261,27 +317,68 @@ class ArtifactStore:
         file = self.folder / (artifact_id + ".json")
         exact_path(file)
         entry = json.loads(file.read_text(encoding="utf-8"))
-        if entry["id"] != artifact_id:
+        if entry["id"] != artifact_id or not self._committed(entry):
             raise ValueError("Invalid artifact registration")
         return entry
 
-    def download(self, artifact_id: str) -> Path:
-        entry = self.registration(artifact_id)
+    @staticmethod
+    def _current_ids(entries: list[dict]) -> set[str]:
+        # A new filename retires the asset's previous output. A different
+        # asset can also take ownership of the very same destination.
+        slots = {}
+        paths = {}
+        versions = set()
+        for item in sorted(entries, key=lambda e: (e["published_at"], e["id"])):
+            paths[Path(item["path"])] = item["id"]
+            if item.get("attachment_revision"):
+                versions.add(item["id"])
+            else:
+                slot = (
+                    item["report_id"],
+                    item["location"],
+                    item["period"],
+                    item.get("variant"),
+                    item["stage"],
+                    item["asset_id"],
+                )
+                slots[slot] = item["id"]
+        return (versions | set(slots.values())) & set(paths.values())
+
+    def _download_target(
+        self, entry: dict, current: set[str]
+    ) -> tuple[Path, str | None]:
+        if entry["id"] not in current:
+            raise FileNotFoundError("This publication was replaced by a newer output")
         path = self._path(entry)
         if not path.is_file():
-            raise FileNotFoundError(f"Published workbook is unavailable: {path}")
-        if entry.get("artifact_type") == "mail" and not self._matches_message(
-            path, entry
+            raise FileNotFoundError(f"Published file is unavailable: {path}")
+        expected = entry.get(
+            "sha256", entry.get("mail_digest", entry.get("fingerprint"))
+        )
+        if entry.get("artifact_type") == "mail" and (
+            not expected or expected != entry.get("mail_digest")
         ):
-            raise FileNotFoundError("The published Outlook message was replaced")
+            raise FileNotFoundError("Missing or inconsistent Outlook message checksum")
+        return path, expected
+
+    def download_target(self, artifact_id: str) -> tuple[Path, str | None]:
+        """The caller must check the digest on the opened stream before serving it."""
+        return self._download_target(
+            self.registration(artifact_id), self._current_ids(self.entries())
+        )
+
+    def _verified_path(self, entry: dict, current: set[str]) -> Path:
+        path, expected = self._download_target(entry, current)
+        if expected is not None and checksum(path) != expected:
+            raise FileNotFoundError(
+                f"Published file was replaced or is corrupt: {path}"
+            )
         return path
 
-    @staticmethod
-    def _matches_message(path: Path, entry: dict) -> bool:
-        with path.open("rb") as stream:
-            return hashlib.file_digest(stream, "sha256").hexdigest() == entry.get(
-                "mail_digest"
-            )
+    def download(self, artifact_id: str) -> Path:
+        return self._verified_path(
+            self.registration(artifact_id), self._current_ids(self.entries())
+        )
 
     def legacy(self, report: str, period: str, location: str) -> list[dict]:
         validate_identity(report, period, location)
@@ -326,41 +423,36 @@ class ArtifactStore:
             validate_variant(variant)
         if run_id is not None and not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", run_id):
             raise ValueError("Invalid report run")
-        entries = [
-            entry
-            for entry in self.entries()
-            if (entry["report_id"], entry["period"], entry["location"])
-            == (report, period, location)
-            and (
-                entry.get("variant") == variant
-                if run_id is None
-                else entry["run_id"] == run_id
-                and (variant is None or entry.get("variant") == variant)
-            )
-        ]
+        entries = self.entries()
+        current = self._current_ids(entries)
         latest = {}
+        registered = set()
         for entry in sorted(
             entries, key=lambda item: (item["published_at"], item["id"])
         ):
-            name = (
-                entry["asset_id"]
-                if entry.get("attachment_revision")
-                or entry.get("artifact_type") == "mail"
-                else entry["name"].casefold()
-            )
-            latest[(entry["stage"], name)] = entry
+            if (entry["report_id"], entry["period"], entry["location"]) != (
+                report,
+                period,
+                location,
+            ):
+                continue
+            if run_id is not None and entry["run_id"] != run_id:
+                continue
+            if (run_id is None or variant is not None) and entry.get(
+                "variant"
+            ) != variant:
+                continue
+            registered.add((entry["stage"], entry["name"].casefold()))
+            if run_id is None and entry["id"] not in current:
+                continue
+            latest[(entry["stage"], entry["asset_id"], entry.get("variant"))] = entry
         files = []
         for entry in latest.values():
             available, size = False, 0
             try:
-                path = self._path(entry)
-                if path.is_file() and (
-                    run_id is None
-                    or entry.get("artifact_type") != "mail"
-                    or self._matches_message(path, entry)
-                ):
-                    size = path.stat().st_size
-                    available = True
+                path = self._verified_path(entry, current)
+                size = path.stat().st_size
+                available = True
             except (OSError, ValueError):
                 pass
             files.append(
@@ -398,7 +490,7 @@ class ArtifactStore:
             files.extend(
                 file
                 for file in self.legacy(report, period, location)
-                if (file["stage"], file["name"].casefold()) not in latest
+                if (file["stage"], file["name"].casefold()) not in registered
             )
         return sorted(
             files, key=lambda file: (STAGES.index(file["stage"]), file["name"])
@@ -429,9 +521,10 @@ class ArtifactStore:
         self, workspace: ReportWorkspace, asset_id: str, stage: str
     ) -> Artifact:
         """Resolve the run's receipt, or the latest publication for a partial rerun."""
+        all_entries = self.entries()
         entries = [
             item
-            for item in self.entries()
+            for item in all_entries
             if (
                 item["report_id"],
                 item["period"],
@@ -461,14 +554,7 @@ class ArtifactStore:
                 item["id"],
             ),
         )
-        path = self._path(latest)
-        if not path.is_file() or any(
-            Path(item["path"]) == path and item["published_at"] > latest["published_at"]
-            for item in entries
-        ):
-            raise FileNotFoundError(
-                f"Run {asset_id!r} again; its publication is missing or was replaced"
-            )
+        path = self._verified_path(latest, self._current_ids(all_entries))
         actual = latest.get("artifact_type", path.suffix.lower()[1:])
         if actual != path.suffix.lower()[1:]:
             raise ValueError(f"Published type {actual!r} disagrees with {path.name!r}")
@@ -486,9 +572,10 @@ class ArtifactStore:
     ) -> Path | None:
         validate_identity(report, period, location)
         filename = validate_source_filename(filename or name + ".xlsx")
+        all_entries = self.entries()
         entries = [
             entry
-            for entry in self.entries()
+            for entry in all_entries
             if not entry.get("attachment_revision")
             and entry.get("variant") == variant
             and (
@@ -517,12 +604,7 @@ class ArtifactStore:
                 raise FileNotFoundError(
                     f"Fetch source {name!r} first; its previous path was republished by another asset"
                 )
-            path = self._path(latest)
-            if not path.is_file():
-                raise FileNotFoundError(
-                    f"Fetched source {name!r} is unavailable. Fetch this source again."
-                )
-            return path
+            return self._verified_path(latest, self._current_ids(all_entries))
         if entries or variant is not None:
             return None  # A direct-path snapshot is not a named source fetch.
         if filename.casefold() != (name + ".xlsx").casefold():
@@ -537,23 +619,31 @@ class ArtifactStore:
 
     def reconcile_all(self, entries: list[dict]) -> None:
         known: dict[str, set[tuple[str, str, str]]] = {}
+        owned = set()
         for item in self.entries():
+            owned.add(Path(item["path"]))
             known.setdefault(item["run_id"], set()).add(
                 (item["asset_id"], item["stage"], item["name"])
             )
-        for entry in entries:
-            self.reconcile(entry, known=known.get(entry["id"], set()))
+        for entry in sorted(entries, key=lambda item: item["created_at"], reverse=True):
+            self.reconcile(entry, known=known.get(entry["id"], set()), owned=owned)
 
     def reconcile(
-        self, entry: dict, *, known: set[tuple[str, str, str]] | None = None
+        self,
+        entry: dict,
+        *,
+        known: set[tuple[str, str, str]] | None = None,
+        owned: set[Path] | None = None,
     ) -> None:
         """Recover missing receipts from durable successful native asset results."""
         if not entry.get("output_policy"):
             return  # Older runs are discovered by the resources adapter.
-        if known is None:
+        if known is None or owned is None:
+            records = self.entries()
+            owned = {Path(item["path"]) for item in records}
             known = {
                 (item["asset_id"], item["stage"], item["name"])
-                for item in self.entries()
+                for item in records
                 if item["run_id"] == entry["id"]
             }
         config = entry.get("configuration", {})
@@ -648,7 +738,8 @@ class ArtifactStore:
                     entry["report_location"],
                     variant=variant,
                 )
-                if path.is_file():
+                # A path claimed by another run is not evidence of this run's bytes.
+                if path not in owned and path.is_file():
                     self.publish(
                         policy,
                         entry["report_id"],
@@ -660,5 +751,6 @@ class ArtifactStore:
                         published_at=when,
                         variant=variant,
                     )
+                    owned.add(path)
             except (OSError, ValueError):
                 continue

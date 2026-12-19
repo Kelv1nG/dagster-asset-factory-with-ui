@@ -69,7 +69,7 @@ class ExecutionApiTest(unittest.TestCase):
         valid_report = base["reports"][0]
         for changes, expected_status, message in (
             ({"request_id": "invalid"}, 422, "request_id"),
-            ({"month": "2026-09"}, 400, "available month"),
+            ({"month": "2025-12"}, 400, "available month"),
             ({"reports": []}, 422, "reports"),
             ({"reports": [valid_report, valid_report]}, 400, "duplicate"),
             (

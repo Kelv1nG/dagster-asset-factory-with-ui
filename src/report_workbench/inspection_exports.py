@@ -8,6 +8,7 @@ from pathlib import Path
 import duckdb
 from openpyxl import Workbook
 
+from report_workbench.publication import protect_output
 from report_workbench.report_workspace import table_identifier
 
 
@@ -22,7 +23,7 @@ def atomic_output(path: Path):
     temporary = Path(filename)
     try:
         yield temporary
-        os.replace(temporary, path)
+        protect_output(path, staged=temporary)
     finally:
         temporary.unlink(missing_ok=True)
 

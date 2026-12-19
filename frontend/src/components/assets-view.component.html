@@ -50,6 +50,9 @@
             <td>
               <wb-outlook-origin [file]="item1.file"></wb-outlook-origin>
               @if (file) {
+                @if (statuses[node.id] === 'FAILURE' && file.available !== false) {
+                  <small>Latest attempt failed. Showing the previous successful publication.</small>
+                }
                 <div class="file-actions">
                   @if (file.open_url) {
                     <button

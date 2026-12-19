@@ -170,6 +170,11 @@ class ApiTest(unittest.TestCase):
             self.assertEqual(client.post(open_url, headers=headers).status_code, 200)
             startfile.assert_called_once_with(str(destination))
 
+            destination.write_bytes(b"newer delivery")
+            startfile.reset_mock()
+            self.assertNotIn("open_url", client.get(outputs_url).json()[0])
+            self.assertEqual(client.post(open_url, headers=headers).status_code, 404)
+            startfile.assert_not_called()
             destination.unlink()
             startfile.reset_mock()
             response = client.post(open_url, headers=headers)

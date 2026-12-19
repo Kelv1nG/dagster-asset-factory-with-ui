@@ -98,14 +98,14 @@ class BatchRunsTest(unittest.TestCase):
             time.sleep(0.05)
         self.fail(f"Batch state did not advance: {batch}")
 
-    def post_batch(self, reports, request_id=None):
+    def post_batch(self, reports, request_id=None, month="2026-10"):
         status, body = http(
             self.workspace,
             "/api/run-batches",
             "POST",
             {
                 "request_id": request_id or str(uuid4()),
-                "month": "2026-10",
+                "month": month,
                 "reports": [
                     {"report_id": report_id, "location": location}
                     for report_id, location in reports
@@ -114,6 +114,11 @@ class BatchRunsTest(unittest.TestCase):
         )
         self.assertEqual(status, 200, body)
         return json.loads(body)
+
+    def test_july_batch_preserves_period(self):
+        self.post_batch([("monthly_sales", "local")], month="2026-07")
+        self.assertEqual(self.wait_for_launch(0)[3], "2026-07")
+        self.finish("native-0")
 
     def copy_report(self, report_id, location="local"):
         source = self.workspace.report_path("monthly_sales")

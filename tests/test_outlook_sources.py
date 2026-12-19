@@ -1,5 +1,6 @@
 import asyncio
 import errno
+import json
 import os
 import subprocess
 import tempfile
@@ -25,6 +26,7 @@ from report_workbench.outlook_publication import (
     _pin_mail_result,
     fetch_attachment,
     fetch_outlook_mail,
+    fetched_attachment,
 )
 from report_workbench.output_artifacts import ArtifactStore
 from report_workbench.output_downloads import workbook_response
@@ -104,6 +106,156 @@ class OutlookSourceTest(unittest.TestCase):
         else:
             return 0
         return 1
+
+    def test_corrupt_archive_blocks_extraction_and_is_repaired_on_refresh(self):
+        metadata = fetch_outlook_mail(self.workspace, "close_mail", self.mail)
+        archive = Path(str(metadata["email_archive_path"]))
+        original = archive.read_bytes()
+        archive.write_bytes(original[:8] + b"12")
+        with self.assertRaisesRegex(ValueError, "corrupt"):
+            fetch_attachment(self.workspace, "sales", self.sales)
+        self.adapter.extract_attachment.assert_not_called()
+        fetch_outlook_mail(
+            replace(self.workspace, run_id="later", launch_id="second"),
+            "close_mail",
+            self.mail,
+        )
+        self.assertEqual(archive.read_bytes(), original)
+
+    def test_receipt_failure_restores_publication_and_blocks_downstream(self):
+        from report_workbench.report_library import atomic_text
+
+        metadata = fetch_outlook_mail(self.workspace, "close_mail", self.mail)
+        path = Path(str(metadata["message_path"]))
+        original = path.read_bytes()
+        store = ArtifactStore(self.root)
+        previous = store.entries()
+        later = replace(self.workspace, run_id="later", launch_id="second")
+        self.adapter.find_messages.return_value = [self.message(21, 11)]
+
+        def fail_success(file, data):
+            if json.loads(data).get("mail_outcome") == "matched":
+                raise OSError("disk full")
+            atomic_text(file, data)
+
+        with (
+            patch(
+                "report_workbench.outlook_publication.atomic_text",
+                side_effect=fail_success,
+            ),
+            self.assertRaises((OSError, OutlookExportError)),
+        ):
+            fetch_outlook_mail(later, "close_mail", self.mail)
+        self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(store.entries(), previous)
+        with self.assertRaisesRegex(ValueError, "successfully"):
+            fetch_attachment(later, "sales", self.sales)
+        self.adapter.extract_attachment.assert_not_called()
+
+    def test_partial_run_pins_one_revision_and_blocks_stale_attachments(self):
+        fetch_outlook_mail(self.workspace, "close_mail", self.mail)
+        first = fetch_attachment(self.workspace, "sales", self.sales)
+        branch = replace(self.workspace, run_id="branch", launch_id="branch")
+
+        def read(workspace, settings=self.sales):
+            return fetched_attachment(
+                workspace,
+                "sales",
+                "sales.xlsx",
+                settings=settings,
+                mail_settings=self.mail,
+            )
+
+        self.assertEqual(str(read(branch)), first["attachment_path"])
+        later = replace(self.workspace, run_id="later", launch_id="second")
+        self.adapter.find_messages.return_value = [self.message(22, 11)]
+        fetch_outlook_mail(later, "close_mail", self.mail)
+        with self.assertRaisesRegex(FileNotFoundError, "Attachment"):
+            read(later)
+        second = fetch_attachment(later, "sales", self.sales)
+        self.assertEqual(str(read(later)), second["attachment_path"])
+        self.assertEqual(str(read(branch)), first["attachment_path"])
+        self.assertEqual(
+            str(branch.fetched_attachment_path("sales")), first["attachment_path"]
+        )
+        with self.assertRaisesRegex(ValueError, "settings"):
+            read(later, self.sales.model_copy(update={"filename": "changed.xlsx"}))
+        read(later).write_bytes(b"damaged")
+        with self.assertRaises(FileNotFoundError):
+            read(later)
+
+    def test_forged_no_match_from_a_different_scope_cannot_trigger_fallback(self):
+        self.adapter.find_messages.return_value = []
+        fetch_outlook_mail(self.workspace, "close_mail", self.mail)
+        receipt = next(
+            (self.workspace.directory / "mail-results/close_mail").glob("*.json")
+        )
+        record = json.loads(receipt.read_text())
+        record["scope"]["location"] = "shared"
+        receipt.write_text(json.dumps(record))
+        with (
+            patch("report_workbench.outlook_publication._fallback_file") as fallback,
+            self.assertRaisesRegex(ValueError, "different"),
+        ):
+            fetch_attachment(self.workspace, "sales", self.sales)
+        fallback.assert_not_called()
+
+    def test_corrupt_success_cannot_be_reinterpreted_as_a_zero_match(self):
+        fetch_outlook_mail(self.workspace, "close_mail", self.mail)
+        receipt = next(
+            (self.workspace.directory / "mail-results/close_mail").glob("*.json")
+        )
+        record = json.loads(receipt.read_text())
+        record["mail_outcome"] = "no_match"
+        receipt.write_text(json.dumps(record))
+        with (
+            patch("report_workbench.outlook_publication._fallback_file") as fallback,
+            self.assertRaisesRegex(ValueError, "corrupt"),
+        ):
+            fetch_attachment(self.workspace, "sales", self.sales)
+        fallback.assert_not_called()
+
+    def test_invalid_receipt_blocks_reuse_but_allows_reacquisition(self):
+        fetch_outlook_mail(self.workspace, "close_mail", self.mail)
+        receipt = next(
+            (self.workspace.directory / "mail-results/close_mail").glob("*.json")
+        )
+        receipt.write_text("{")
+        later = replace(self.workspace, run_id="later", launch_id="second")
+        with self.assertRaisesRegex(ValueError, "corrupt"):
+            fetch_attachment(later, "sales", self.sales)
+        fetch_outlook_mail(later, "close_mail", self.mail)
+        fetch_attachment(later, "sales", self.sales)
+
+    def test_group_commit_failure_restores_renamed_message_and_receipt(self):
+        from report_workbench.report_library import atomic_text
+
+        metadata = fetch_outlook_mail(self.workspace, "close_mail", self.mail)
+        earlier = Path(str(metadata["message_path"]))
+        previous = earlier.read_bytes()
+        store = ArtifactStore(self.root)
+        records = store.entries()
+        later = replace(self.workspace, run_id="later", launch_id="second")
+        self.adapter.find_messages.return_value = [self.message(25, 11, "New title")]
+
+        def fail_commit(file, data):
+            if file.parent.name == "committed":
+                self.assertEqual(store.entries(), records)
+                raise OSError("disk full")
+            atomic_text(file, data)
+
+        with (
+            patch(
+                "report_workbench.output_artifacts.atomic_text", side_effect=fail_commit
+            ),
+            self.assertRaises(OSError),
+        ):
+            fetch_outlook_mail(later, "close_mail", self.mail)
+        self.assertEqual(earlier.read_bytes(), previous)
+        self.assertFalse((earlier.parent / "New title.msg").exists())
+        self.assertEqual(store.entries(), records)
+        with self.assertRaisesRegex(ValueError, "successfully"):
+            fetch_attachment(later, "sales", self.sales)
 
     def test_concurrent_branches_cannot_replace_pinned_mail_outcome(self):
         path = self.root / "pins" / "mail.txt"
@@ -775,6 +927,8 @@ class OutlookSourceTest(unittest.TestCase):
         ):
             fetch_attachment(later, "sales", self.sales)
         fallback.assert_not_called()
+        with self.assertRaisesRegex(ValueError, "successfully"):
+            later.fetched_attachment_path("sales")
         self.assertEqual(old_file.read_bytes(), old_bytes)
 
     def test_missing_attachment_does_not_use_fallback(self):

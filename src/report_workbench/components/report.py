@@ -26,7 +26,11 @@ from report_workbench.components.dbt_table import (
 )
 from report_workbench.components.excel_report import ExcelReportStep
 from report_workbench.components.excel_table import ExcelTableStep
-from report_workbench.outlook_publication import fetch_attachment, fetch_outlook_mail
+from report_workbench.outlook_publication import (
+    fetch_attachment,
+    fetch_outlook_mail,
+    fetched_attachment,
+)
 from report_workbench.period_headers import resolve_period_path, resolve_report_filename
 from report_workbench.periods import PeriodType
 from report_workbench.report_sources import ReportSource, publish_file, type_record
@@ -116,6 +120,10 @@ def _run_addon(
 
     if registration.descriptor.file_types:
         return publish_file(workspace, asset_name, registration.descriptor, invoke)
+    if registration.descriptor.output == "processed_workbook":
+        from report_workbench.publication import protect_output
+
+        protect_output(workspace.processed_dir / f"{asset_name}.xlsx")
     metadata = invoke()
     if (
         registration.descriptor.output_types
@@ -288,8 +296,12 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
         if source:
             definition = self.sources[name]
             if definition.attachment:
-                path = workspace.fetched_attachment_path(
-                    name, definition.attachment.output_filename
+                path = fetched_attachment(
+                    workspace,
+                    name,
+                    definition.attachment.output_filename,
+                    settings=definition.attachment,
+                    mail_settings=self.sources[definition.attachment.mail].outlook,
                 )
                 return Artifact(path.suffix.lower()[1:], path)
             if definition.path:

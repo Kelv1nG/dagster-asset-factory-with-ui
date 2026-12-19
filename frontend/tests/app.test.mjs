@@ -51,6 +51,13 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
     virtualConsole,
   });
   const window = dom.window;
+  // Keep the sample reports on their October fixture regardless of the host clock.
+  window.Date = class extends window.Date {
+    constructor(...args) {
+      if (args.length) super(...args);
+      else super(2026, 9, 15);
+    }
+  };
   const document = window.document;
   if (options.logScrollHeight) {
     const inheritedScrollHeight = Object.getOwnPropertyDescriptor(window.Element.prototype, 'scrollHeight');
@@ -302,6 +309,24 @@ test('Reports search preserves selections across filters and opens the correct r
     await app.click('[data-open-report="monthly_sales"][data-location="local"]');
     assert.match(app.byId('report-location').textContent, /Local/);
     assert.ok(app.byId('tab-workflow'));
+  } finally { app.close(); }
+});
+
+test('July periods survive conversions and batch selection', async () => {
+  const { periodFor, calendarPeriodOptions } = await import('../src/lib/periods.mjs');
+  assert.equal(periodFor('monthly', '2026-07-12'), '2026-07');
+  assert.equal(periodFor('daily', '2026-Q3'), '2026-07-01');
+  assert.equal(periodFor('quarterly', '2026-07'), '2026-Q3');
+  assert.equal(periodFor('annual', '2026-Q3'), '2026');
+  assert.equal(periodFor('monthly', '2026'), '2026-01');
+  assert.deepEqual(calendarPeriodOptions('quarterly', new Date(2026, 6, 1)), ['2026-Q3', '2026-Q2', '2026-Q1']);
+  const app = await openApp();
+  try {
+    assert.equal(app.byId('month').min, '2026-01');
+    await app.click('.nav-button[title="Reports"]');
+    await editInput(app, '#batch-period', '2026-07', 'change');
+    await app.click('[data-report-select="monthly_sales"][data-location="local"]');
+    assert.equal(app.byId('batch-period').value, '2026-07');
   } finally { app.close(); }
 });
 
@@ -2433,6 +2458,23 @@ test('older Outlook Mail settings keep a single subject and drop the account whe
     assert.equal(mail.mailbox, undefined);
     assert.equal(mail.on_multiple, undefined);
     assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('Assets distinguishes a failed refresh from the previous publication', async () => {
+  const app = await openApp(undefined, undefined, undefined, {
+    mailSources: { close_mail: { outlook: { folder: 'Inbox', subject: ['Sales'] } } },
+    outputFiles: [{ name: 'Sales.msg', stage: 'sources', asset_id: 'source:close_mail',
+      artifact_type: 'mail', path: '/output/Sales.msg', available: true, url: '/api/output-files/previous' }],
+  });
+  try {
+    app.runs.push({ id: 'f'.repeat(32), backend: 'dagster-api', report_id: 'monthly_sales', report_location: 'local',
+      month: '2026-10', status: 'FAILURE', created_at: '2026-12-01T00:00:00Z', nodes: { 'source:close_mail': 'FAILURE' }, logs: [] });
+    await app.poll();
+    await app.click('#tab-assets');
+    const row = assetRow(app, 'close_mail');
+    assert.match(row.textContent, /previous successful publication/i);
+    assert.ok(row.querySelector('a[href="/api/output-files/previous"]'));
   } finally { app.close(); }
 });
 
