@@ -122,11 +122,18 @@ class ExecutionService:
         *,
         asset_id: str | None = None,
         launch_id: str | None = None,
+        refresh_mail: bool = False,
         variant: str | None = None,
     ) -> dict:
         with self.mutation_lock:
             report, config, available = self.reserve(
-                report_id, month, location, revision, asset_id, variant=variant
+                report_id,
+                month,
+                location,
+                revision,
+                asset_id,
+                variant=variant,
+                refresh_mail=refresh_mail,
             )
         return self.submit(
             report_id,
@@ -137,6 +144,7 @@ class ExecutionService:
             available,
             asset_id,
             launch_id,
+            refresh_mail=refresh_mail,
             variant=variant,
         )
 
@@ -149,6 +157,7 @@ class ExecutionService:
         asset_id: str | None,
         *,
         variant: str | None = None,
+        refresh_mail: bool = False,
     ) -> tuple[dict, dict, dict]:
         report = self.library.read(report_id, location)
         if revision is not None and report["revision"] != revision:
@@ -175,6 +184,12 @@ class ExecutionService:
         if asset_id is not None and asset_id not in available:
             raise ValueError("Choose an existing asset to run")
         self.library.addons.assert_current()
+        if refresh_mail and (
+            not asset_id
+            or not asset_id.startswith("source:")
+            or not config.get("sources", {}).get(asset_id[7:], {}).get("outlook")
+        ):
+            raise ValueError("Select one Outlook Mail node to refresh")
         self.library.addons.assert_available(config, asset_id)
         with self.refresh_lock:
             if not self.preparing:
@@ -219,6 +234,7 @@ class ExecutionService:
         launch_id: str | None = None,
         *,
         variant: str | None = None,
+        refresh_mail: bool = False,
     ) -> dict:
         entry = None
         try:
@@ -260,6 +276,7 @@ class ExecutionService:
                     else {}
                 ),
                 "asset_id": asset_id,
+                "refresh_mail": refresh_mail,
                 "selection": [list(key) for key in keys],
                 "status": "QUEUED",
                 "submission_state": "preparing",

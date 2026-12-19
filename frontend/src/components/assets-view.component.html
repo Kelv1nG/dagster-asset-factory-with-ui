@@ -50,7 +50,13 @@
             <td>
               <wb-outlook-origin [file]="item1.file"></wb-outlook-origin>
               @if (file) {
-                @if (statuses[node.id] === 'FAILURE' && file.available !== false) {
+                @if (file.mail_status === 'no_match') {
+                  <small>No email matched the latest search. This file is from an earlier run.</small>
+                } @else if (file.mail_status === 'superseded') {
+                  <small>This attachment belongs to an earlier email. Run this node again.</small>
+                } @else if (file.mail_status === 'corrupt') {
+                  <small>Cannot verify the saved email. Refresh the Mail node.</small>
+                } @else if ((statuses[node.id] === 'FAILURE' || file.mail_status === 'failed') && file.available !== false) {
                   <small>Latest attempt failed. Showing the previous successful publication.</small>
                 }
                 <div class="file-actions">
@@ -74,6 +80,19 @@
                     }
                   }
                 </div>
+                @if (file.mail_role === 'metadata') {
+                  <div class="file-actions">
+                    @if (item1.body; as body) {
+                      @if (body.available !== false) {
+                        <a [href]="body.url" download [title]="body.path">{{ body.name }}</a>
+                      } @else {
+                        <span class="muted">HTML file unavailable</span>
+                      }
+                    } @else {
+                      <span class="muted">No HTML body in this email</span>
+                    }
+                  </div>
+                }
                 @if (folders.size > 1 && folder) {
                   <div class="folder-line file-folder">
                     <code>{{ folder }}</code>

@@ -131,7 +131,9 @@ export function createWorkbench() {
         const mail = source.outlook;
         delete mail.mailbox;
         delete mail.on_multiple;
+        mail.folder ??= 'Inbox';
         if (!Array.isArray(mail.subject)) mail.subject = [mail.subject || ''];
+        if (!mail.subject.length) mail.subject = [''];
         mail.exact_match ??= true;
       }
     }
@@ -183,8 +185,14 @@ export function createWorkbench() {
         if (addon) validateAddonSettings(addon, source.addon.settings);
       }
       if (source.outlook) {
-        const { folder, subject, date_from, date_to } = source.outlook;
-        if (!folder?.trim() || !subject.length || subject.some((text) => !text.trim())) {
+        const { folder, subject, date_from, date_to, manual_overrides = [] } = source.outlook;
+        for (const item of manual_overrides) {
+          if (!/^[^.<>:"/\\|?*][^<>:"/\\|?*]*\.msg$/i.test(item.filename || '')) {
+            throw new Error(name + ' needs a plain .msg filename for ' + item.period + (item.variant ? ' / ' + item.variant : ''));
+          }
+        }
+        const manualOnly = manual_overrides.length && subject.length === 1 && !subject[0];
+        if (!folder?.trim() || !subject.length || (!manualOnly && subject.some((text) => !text.trim()))) {
           throw new Error(`${name}: Enter an Outlook folder and fill in each subject.`);
         }
         const literalDate = (text, label) => {
@@ -343,8 +351,9 @@ export function createWorkbench() {
     const [group, field] = key.split('.');
     if (['outlook', 'attachment'].includes(group) && node.settings[group] && field) {
       const settings = node.settings[group];
-      const value = ['subject', 'exact_match'].includes(field) ? text : String(text);
+      const value = ['subject', 'exact_match', 'manual_overrides'].includes(field) ? text : String(text);
       if (['sender', 'date_from', 'date_to', 'fallback_path', 'mail'].includes(field) && !value.trim()) delete settings[field];
+      else if (field === 'manual_overrides' && !value.length) delete settings[field];
       else settings[field] = value;
       notify();
       changed();
@@ -485,7 +494,7 @@ export function createWorkbench() {
     changed();
   }
 
-  function startRun(assetId) {
+  function startRun(assetId, refreshMail = false) {
     const { reportId, month, reportLocation, variantScope } = model;
     const allVariants = model.config.variants?.length && !variantScope;
     if (assetId && allVariants) {
@@ -511,6 +520,7 @@ export function createWorkbench() {
         run = await api('/api/runs', 'POST', {
           report_id: reportId, month, location: reportLocation, revision: model.revision,
           ...(assetId ? { asset_id: assetId } : {}),
+          ...(refreshMail ? { refresh_mail: true } : {}),
           ...(variantScope ? { variant: variantScope } : {}),
         });
       } catch (error) {
@@ -690,8 +700,8 @@ export function createWorkbench() {
     run() {
       return startRun();
     },
-    runAsset(assetId) {
-      return startRun(assetId);
+    runAsset(assetId, refreshMail = false) {
+      return startRun(assetId, refreshMail);
     },
     async cancelRun(launchId) {
       if (model.canceling) return;

@@ -29,14 +29,16 @@ def validate_segment(value: str, *, template: bool = False) -> None:
         raise ValueError(f"Invalid Windows output folder or filename: {value!r}")
 
 
-def message_filename(subject: str, directory: Path, number: int = 1) -> str:
+def message_filename(
+    subject: str, directory: Path, number: int = 1, *, extension: str = ".msg"
+) -> str:
     """Keep the subject readable within Windows component and full path limits."""
     stem = re.sub(r"\s*:\s*", " - ", subject)
     stem = re.sub(r'[<>"/\\|?*\x00-\x1f]+', "-", stem).strip(" .")
     stem = stem or "(No subject)"
     if _DEVICES.match(stem) or stem.startswith("~$"):
         stem = "_" + stem
-    suffix = ".msg" if number == 1 else f" ({number}).msg"
+    suffix = extension if number == 1 else f" ({number}){extension}"
     # Windows measures paths in UTF-16 code units, including surrogate pairs.
     budget = min(255, 259 - len(str(directory).encode("utf-16-le")) // 2 - 1) - len(
         suffix
@@ -199,10 +201,12 @@ class OutputPolicy:
         *,
         variant: str | None = None,
     ) -> Path:
-        if stage == "sources" and filename.casefold().endswith(".msg"):
+        if stage == "sources" and filename.casefold().endswith(
+            (".msg", ".json", ".html")
+        ):
             validate_segment(filename)
             if filename.startswith((".", "~$")):
-                raise ValueError("Expected a plain .msg output filename")
+                raise ValueError("Expected a plain mail output filename")
         elif stage in {"sources", "processed"}:
             validate_source_filename(filename)
         else:

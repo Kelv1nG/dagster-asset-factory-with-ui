@@ -102,45 +102,58 @@ To find October's report when it arrives in November, select October and enter
 `{{ (reporting_period + 1M).calendar_end:YYYY-MM-DD }}` in **To**. The window
 moves with the selected report period on reruns.
 
-Run **Outlook Mail** on its own to save the email in the report period's
-`sources` folder. Workbench names the `.msg` file after the full subject, even
-when you search for only part of it. For example, **RE: Sales close** becomes
-`RE - Sales close.msg`. In **Assets**, click the filename to open it on Windows
-or select **Download** to save a copy.
+### Choose the source for a period
 
-Add one **Outlook Attachment** node per file you want to save. Connect Outlook Mail
-to each node, then enter the attachment filename and the saved filename. Outlook
-Attachment can save an Excel workbook, PDF, or PowerPoint file. Connect a workbook
-output to **Import workbook data** when you want to process it. Set a full UNC
-fallback file on any node that should use the network when no email matches.
+**Automatic (Outlook)** uses the signed-in Classic Outlook profile on Windows.
+Workbench reads the selected message directly. It never asks Outlook to export
+an MSG. This mode still requires permission to read the message and save its
+requested attachments.
 
-**Run Activity** shows the published path and the internal archive path.
-Attachment retries use the archive even if you move the published message.
-Each Outlook Attachment publishes independently. **Retrieved from**
-in Assets and Run Activity shows the origin and retrieval time. For an Outlook
-attachment, expand the details to see the path of the archived message.
+For a period outside the Outlook cache, select the report period and variant,
+then choose **Manual MSG** on the Mail node. Copy your existing MSG into the
+displayed Sources folder and enter just its filename, for example
+`July close.msg`. The folder can be on a network share. Save the report.
+This override belongs to that report, location, Mail node, period and variant.
+Switching back to **Automatic (Outlook)** removes only the displayed override.
+A manual-only report needs no search subject. Supply one before running a
+period that needs an automatic search.
 
-Outlook first saves a temporary `.msg` directly in the configured `sources`
-folder. Workbench validates the message, keeps a separate copy in its internal
-archive, and renames the temporary file using the email subject.
+### Run and refresh
 
-If export fails, check **Run Activity** for the affected stage, path and any
-Windows error code.
+Connect an **Outlook Attachment** node for each file you need. Enter the original
+attachment filename and the name to publish. The Mail node captures the files
+requested by its connected nodes, including when you run Mail by itself.
+The Attachment nodes validate and publish their own files independently.
+A missing or duplicate filename only blocks that branch. Connect an Excel
+attachment to **Import workbook data** to use it as a workbook.
 
-- **Reopen** means Outlook could not retrieve the message after the search.
-  Check that it is still in the folder and accessible in Classic Outlook.
-- **SaveAs** identifies the temporary path in `sources`. Check whether Outlook
-  can save the message to that folder. The temporary file may already be gone.
-- **Archive** means Workbench could not store the internal copy. Check write
-  access to the reported workspace folder.
-- **Publish** means the internal copy succeeded. Close any previous copy of
-  the published message in Outlook and check the reported output path.
+Run the report or use **Run this asset**. A verified capture can be reused
+regardless of age. To look for a newer message, choose **Refresh from Outlook**.
+For a manual override, **Reread MSG** reads the file again. Either button runs
+only the selected Mail node once. Run its attachment nodes again to publish
+the new files. A normal full run will reuse the refreshed capture.
 
-Export failures stop that branch and do not trigger network fallback.
+In **Assets**, a message titled *RE: Sales close* has separate downloads for
+`RE - Sales close.json` and `RE - Sales close.html`. A message without
+HTML still produces metadata and can supply attachments. Workbench does not
+render the HTML or extract tables. **Retrieved from** in Assets and Run Activity
+identifies the original source and flags cached reuse. Earlier registered MSG
+files remain accessible under the usual run history rules.
 
-Use a signed-in Classic Outlook profile on the Windows desktop running Workbench,
-or deploy a workplace adapter that provides native Outlook `.msg` export. The
-profile must be able to read the entire folder relevant to the search.
+### When a run cannot retrieve a file
+
+- **No matching email** means the automatic search completed. An attachment
+  may use its optional fallback filename in Sources or a full UNC path.
+- **Access denied or timed out** means the search or capture failed. Check
+  Outlook permissions and connectivity. A failed refresh preserves the
+  previous publication and blocks attachment reuse until Mail succeeds.
+- **Invalid manual MSG** means the selected file could not be read. Check
+  its filename, format and permissions. Manual mode never searches Outlook
+  or uses an attachment fallback.
+- **Missing or corrupt saved content** requires a refresh. If the original
+  message is no longer available in Outlook, select a manually saved MSG.
+- **Publication failure** can indicate a locked destination or insufficient
+  write access. Check the reported folder and close any locked files.
 
 ## Shared report folders
 

@@ -70,6 +70,7 @@ def start_run(request: RunRequest, workspace: WorkspaceDependency) -> dict[str, 
         request.location,
         request.revision,
         asset_id=request.asset_id,
+        refresh_mail=request.refresh_mail,
         variant=request.variant,
     )
 

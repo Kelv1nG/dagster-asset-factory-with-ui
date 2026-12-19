@@ -252,18 +252,22 @@ strict Polars construction.
 
 ## Excel attachments from Outlook
 
-An Outlook Mail source selects and saves a message for the report period. Connect
-an Outlook Attachment source to read one file from the saved message. An Excel
-import can use an Outlook Attachment with an `.xlsx` file. An
-import-only rerun checks the attachment checksum, its settings and the mail
-revision selected for the run. After a new mail acquisition, rerun the attachment
-nodes before importing their files. If an older attachment registration lacks
-revision information, fetch the attachment again from the saved message.
+Connect each **Outlook Attachment** to an **Outlook Mail** source and
+connect an Excel attachment to **Import workbook data**. Automatic Outlook
+and manual MSG inputs share the same connections. Mail captures the requested
+files when it reads the email. The HTML body is a separate download and is
+not an Excel workbook input.
 
-Each requested filename must match exactly once. A failed attachment keeps its
-previous file and blocks the steps that depend on it. Other attachment branches
-can publish independently. A confirmed email miss allows each Outlook Attachment to use
-its own configured UNC fallback. See the [configuration example](REPORTS.md#outlook-mail-and-attachment-sources).
+An import-only rerun checks the attachment checksum, attachment settings and
+mail revision selected for the run. After a fresh acquisition, run the
+attachment nodes before importing. For older MSG registrations, place a
+manually saved MSG in Sources, set the override and run Mail and the attachment
+nodes to populate the new cache.
+
+Each requested filename must match exactly once, ignoring case. One failed
+attachment leaves its previous publication intact and allows siblings to run.
+Only a completed automatic search with no matches enables a fallback file in
+Sources or at a full UNC path. See the [configuration example](REPORTS.md#outlook-mail-and-outlook-attachment-sources).
 
 ## Inference and empty data
 

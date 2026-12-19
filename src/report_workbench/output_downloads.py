@@ -15,6 +15,7 @@ from report_workbench.output_layout import ATTACHMENT_TYPES, exact_path
 DOWNLOAD_TYPES = {
     **ATTACHMENT_TYPES,
     ".json": "application/json",
+    ".html": "text/html",
     ".msg": "application/vnd.ms-outlook",
 }
 

@@ -152,6 +152,8 @@ class ArtifactStore:
                     "mail_source",
                     "mail_revision",
                     "attachment_settings_hash",
+                    "fallback_location",
+                    "cached",
                 )
                 if key in metadata
             },
@@ -222,6 +224,10 @@ class ArtifactStore:
         report_fingerprint: str | None = None,
         mail_digest: str | None = None,
         mail_revision: str | None = None,
+        mail_files: dict[str, str] | None = None,
+        source_origin: str | None = None,
+        cached: bool = False,
+        email_received_at: str | None = None,
         variant: str | None = None,
     ) -> list[dict]:
         validate_identity(report, period, location)
@@ -246,8 +252,29 @@ class ArtifactStore:
                 or not re.fullmatch(r"[a-f0-9]{64}", mail_digest)
             ):
                 raise ValueError("Invalid Outlook Mail publication")
+            mail_info = {}
+            if mail_files is not None:
+                if (
+                    stage != "sources"
+                    or not asset_id.startswith("source:")
+                    or path.name not in mail_files
+                    or path.suffix not in {".json", ".html"}
+                    or source_origin not in {"outlook", "manual_msg"}
+                    or not mail_revision
+                    or not re.fullmatch("[0-9a-f]{32}", mail_revision)
+                ):
+                    raise ValueError("Invalid Outlook Mail registration")
+                mail_info = {
+                    "mail_role": "metadata" if path.suffix == ".json" else "body",
+                    "source_origin": source_origin,
+                    "cached": cached,
+                }
+                if email_received_at:
+                    mail_info["email_received_at"] = email_received_at
             digest = checksum(path)
             expected_digest = report_fingerprint if stage == "reports" else mail_digest
+            if mail_files is not None:
+                expected_digest = mail_files[path.name]
             if expected_digest is not None and digest != expected_digest:
                 raise ValueError("Published file changed before registration")
             records.append(
@@ -263,7 +290,10 @@ class ArtifactStore:
                     "run_id": launch_id,
                     "stage": stage,
                     "name": path.name,
-                    "artifact_type": "mail" if mail_digest else path.suffix.lower()[1:],
+                    "artifact_type": "mail"
+                    if mail_digest or mail_info.get("mail_role") == "metadata"
+                    else path.suffix.lower()[1:],
+                    **mail_info,
                     **(
                         {"mail_digest": mail_digest, "source_origin": "outlook"}
                         if mail_digest
@@ -298,7 +328,8 @@ class ArtifactStore:
             # Readers ignore a multi-file or mail registration until its last write.
             group = (
                 uuid4().hex
-                if len(records) > 1 or any(r.get("mail_digest") for r in records)
+                if len(records) > 1
+                or any(r.get("mail_digest") or r.get("mail_role") for r in records)
                 else None
             )
             if group:
@@ -341,8 +372,14 @@ class ArtifactStore:
                     item["stage"],
                     item["asset_id"],
                 )
-                slots[slot] = item["id"]
-        return (versions | set(slots.values())) & set(paths.values())
+                # The JSON and optional HTML belong to one replaceable publication.
+                group = item.get("publication_group", item["id"])
+                if slot not in slots or slots[slot][0] != group:
+                    slots[slot] = (group, set())
+                slots[slot][1].add(item["id"])
+        for _, ids in slots.values():
+            versions.update(ids)
+        return versions & set(paths.values())
 
     def _download_target(
         self, entry: dict, current: set[str]
@@ -355,8 +392,12 @@ class ArtifactStore:
         expected = entry.get(
             "sha256", entry.get("mail_digest", entry.get("fingerprint"))
         )
-        if entry.get("artifact_type") == "mail" and (
-            not expected or expected != entry.get("mail_digest")
+        if entry.get("mail_role") and not expected:
+            raise FileNotFoundError("Missing Outlook capture checksum")
+        if (
+            entry.get("artifact_type") == "mail"
+            and not entry.get("mail_role")
+            and (not expected or expected != entry.get("mail_digest"))
         ):
             raise FileNotFoundError("Missing or inconsistent Outlook message checksum")
         return path, expected
@@ -445,7 +486,14 @@ class ArtifactStore:
             registered.add((entry["stage"], entry["name"].casefold()))
             if run_id is None and entry["id"] not in current:
                 continue
-            latest[(entry["stage"], entry["asset_id"], entry.get("variant"))] = entry
+            latest[
+                (
+                    entry["stage"],
+                    entry["asset_id"],
+                    entry.get("variant"),
+                    entry.get("mail_role"),
+                )
+            ] = entry
         files = []
         for entry in latest.values():
             available, size = False, 0
@@ -473,6 +521,11 @@ class ArtifactStore:
                         key: entry[key]
                         for key in (
                             "artifact_type",
+                            "mail_role",
+                            "fallback_location",
+                            "mail_revision",
+                            "mail_source",
+                            "cached",
                             "attachment_revision",
                             "source_origin",
                             "email_archive_path",
@@ -540,6 +593,7 @@ class ArtifactStore:
                 stage,
             )
             and not item.get("attachment_revision")
+            and item.get("mail_role") != "body"
         ]
         candidates = [item for item in entries if item["asset_id"] == asset_id]
         if not candidates:
@@ -556,6 +610,15 @@ class ArtifactStore:
         )
         path = self._verified_path(latest, self._current_ids(all_entries))
         actual = latest.get("artifact_type", path.suffix.lower()[1:])
+        if (
+            actual == "mail"
+            and stage == "sources"
+            and (
+                path.suffix.lower() == ".msg"
+                or (path.suffix == ".json" and latest.get("mail_role") == "metadata")
+            )
+        ):
+            return Artifact("mail", path)
         if actual != path.suffix.lower()[1:]:
             raise ValueError(f"Published type {actual!r} disagrees with {path.name!r}")
         return Artifact(actual, path)
