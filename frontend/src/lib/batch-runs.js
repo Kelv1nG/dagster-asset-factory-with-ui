@@ -1,3 +1,4 @@
+import { currentMonth } from './periods.mjs';
 import { api, outputsUrl } from './api.js';
 
 const batchUrl = '/api/run-batches';
@@ -8,7 +9,7 @@ export function createBatchRuns() {
     records: [],
     selectedId: null,
     selectedReports: [],
-    month: '2026-10',
+    month: currentMonth(),
     review: null,
     reviewItems: [],
     working: false,

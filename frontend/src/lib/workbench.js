@@ -1,7 +1,7 @@
 import { addonDefaults, addonFor, nodeType, parseAddonField, validateAddonSettings } from './addons.mjs';
 import { api, outputsUrl, reportUrl } from './api.js';
 import { connect, disconnect, nodesFor, edgesFor, removeNode, renameNode, OUTLOOK_CHOICE, ATTACHMENT_CHOICE, isWorkbookSource, validateConnections } from './graph.mjs';
-import { periodFor, PERIOD_TYPES } from './periods.mjs';
+import { currentMonth, periodFor, PERIOD_TYPES } from './periods.mjs';
 import { FIELD_LABELS, bindingEntries, bindingNameError, bindingsFromYaml, bindingTypes, columnPatternError, excelOutputColumns, excelSelectionMode, normalizeExcelHeader, parseSetting, stopBodyMode } from './settings.js';
 
 export function createWorkbench() {
@@ -18,7 +18,7 @@ export function createWorkbench() {
     sql: {},
     layout: {},
     selected: null,
-    month: '2026-10',
+    month: currentMonth(),
     variantScope: null,
     browseVariant: null,
     variantError: '',

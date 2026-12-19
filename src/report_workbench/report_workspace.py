@@ -26,13 +26,13 @@ if TYPE_CHECKING:
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 REPORT_PARTITIONS = dg.MonthlyPartitionsDefinition(
-    start_date="2026-10-01", end_offset=1
+    start_date="2026-01-01", end_offset=1
 )
 PERIOD_PARTITIONS = {
     "monthly": REPORT_PARTITIONS,
-    "daily": dg.DailyPartitionsDefinition(start_date="2026-10-01", end_offset=1),
+    "daily": dg.DailyPartitionsDefinition(start_date="2026-01-01", end_offset=1),
     "quarterly": dg.TimeWindowPartitionsDefinition(
-        start="2026-10-01", fmt="%Y-%m-%d", cron_schedule="0 0 1 */3 *", end_offset=1
+        start="2026-01-01", fmt="%Y-%m-%d", cron_schedule="0 0 1 */3 *", end_offset=1
     ),
     "annual": dg.TimeWindowPartitionsDefinition(
         start="2026-01-01", fmt="%Y-%m-%d", cron_schedule="0 0 1 1 *", end_offset=1

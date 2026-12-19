@@ -253,6 +253,11 @@ the same report/location/period, including copies under an earlier layout. SQL
 and report reruns reuse the existing working database. Fetch the source explicitly
 to refresh its copy from the original workbook.
 
+Single and batch runs support periods from January 2026 through the current
+period. The initial month follows the local calendar. Changing the period type
+uses the selected period's start date. July 2026 maps to `2026-Q3` and
+`2026-07-01`, and the annual choice is `2026`.
+
 The reporting period labels the output folders and sets the SQL bounds.
 Daily reports use `YYYY-MM-DD`, monthly reports use `YYYY-MM`, quarterly
 reports use `YYYY-Qn`, and annual reports use `YYYY`. The
