@@ -2461,6 +2461,23 @@ test('older Outlook Mail settings keep a single subject and drop the account whe
   } finally { app.close(); }
 });
 
+test('Assets distinguishes a failed refresh from the previous publication', async () => {
+  const app = await openApp(undefined, undefined, undefined, {
+    mailSources: { close_mail: { outlook: { folder: 'Inbox', subject: ['Sales'] } } },
+    outputFiles: [{ name: 'Sales.msg', stage: 'sources', asset_id: 'source:close_mail',
+      artifact_type: 'mail', path: '/output/Sales.msg', available: true, url: '/api/output-files/previous' }],
+  });
+  try {
+    app.runs.push({ id: 'f'.repeat(32), backend: 'dagster-api', report_id: 'monthly_sales', report_location: 'local',
+      month: '2026-10', status: 'FAILURE', created_at: '2026-12-01T00:00:00Z', nodes: { 'source:close_mail': 'FAILURE' }, logs: [] });
+    await app.poll();
+    await app.click('#tab-assets');
+    const row = assetRow(app, 'close_mail');
+    assert.match(row.textContent, /previous successful publication/i);
+    assert.ok(row.querySelector('a[href="/api/output-files/previous"]'));
+  } finally { app.close(); }
+});
+
 test('Assets opens and downloads the message using its actual subject', async () => {
   const mail = {
     name: 'RE - Sales close.msg', stage: 'sources', asset_id: 'source:close_mail',
