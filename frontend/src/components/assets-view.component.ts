@@ -54,7 +54,11 @@ export class AssetsViewComponent {
     return this.nodes
       .map((node) => {
         const file = this.fileFor(node);
-        return { node, file, folder: this.folderFor(file) };
+        const body = file?.mail_role === 'metadata'
+          ? this.outputs.find((other) => other.mail_role === 'body' && other.asset_id === node.id &&
+              other.mail_revision === file.mail_revision && other.run_id === file.run_id)
+          : null;
+        return { node, file, body, folder: this.folderFor(file) };
       })
       .sort(
         (left, right) =>

@@ -116,7 +116,7 @@
           lines || (awaitingLogs ? 'Starting report engine…' : 'No structured logs for this run.')
         }}</pre>
         @if (files.length) {
-          @for (file of attachmentOutputs; track file.attachment_revision) {
+          @for (file of mailOutputs; track file.id || file.attachment_revision || file.path) {
             <div class="file-note">
               <strong>{{ file.name }}</strong>
               <wb-outlook-origin [file]="file"></wb-outlook-origin>

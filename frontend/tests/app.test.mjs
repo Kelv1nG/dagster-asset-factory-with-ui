@@ -2478,6 +2478,99 @@ test('Assets distinguishes a failed refresh from the previous publication', asyn
   } finally { app.close(); }
 });
 
+test('Manual-only mail can be saved without a placeholder subject', async () => {
+  const app = await openApp(undefined, undefined, undefined, {
+    mailSources: { close_mail: { outlook: { folder: 'Inbox', subject: [''] } } },
+  });
+  try {
+    await app.click('[aria-label="Configure close_mail"]');
+    await editSetting(app, 'mail-mode', 'manual');
+    await waitFor(() => app.document.querySelector('[data-mail-folder]')?.textContent.includes('/2026-10/sources'));
+    await editSetting(app, 'manual-msg', 'approved.msg', 'input');
+    await app.click('#save');
+    await waitFor(() => app.report.configuration.sources.close_mail.outlook.manual_overrides?.length === 1);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('Mail override stays with its selected period and refresh is a one-time request', async () => {
+  const app = await openApp(undefined, undefined, undefined, {
+    mailSources: { close_mail: { outlook: { folder: 'Inbox', subject: ['Sales'] } } },
+  });
+  try {
+    await app.click('[aria-label="Configure close_mail"]');
+    await editSetting(app, 'mail-mode', 'manual', 'change');
+    await editSetting(app, 'manual-msg', 'July close.msg', 'input');
+    await app.click('#save');
+    await waitFor(() => app.report.configuration.sources.close_mail.outlook.manual_overrides?.length === 1);
+    const settings = app.report.configuration.sources.close_mail.outlook;
+    assert.equal(settings.manual_overrides[0].period, '2026-10');
+    assert.equal(settings.manual_overrides[0].filename, 'July close.msg');
+    assert.equal(settings.subject[0], 'Sales');
+    await editInput(app, '#month', '2026-07', 'change');
+    assert.equal(app.document.querySelector('[data-field="mail-mode"]').value, 'automatic');
+    await app.click('#refresh-mail');
+    await waitFor(() => app.calls.some(c => c.url === '/api/runs' && c.options.method === 'POST'));
+    const request = JSON.parse(app.calls.find(c => c.url === '/api/runs' && c.options.method === 'POST').options.body);
+    assert.equal(request.refresh_mail, true);
+    assert.equal(request.asset_id, 'source:close_mail');
+    assert.equal(request.month, '2026-07');
+    assert.equal(settings.refresh_mail, undefined);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('Assets shows metadata and HTML from the same cached manual message', async () => {
+  const mail = { stage: 'sources', asset_id: 'source:close_mail', source_origin: 'manual_msg',
+    cached: true, mail_revision: 'current', available: true };
+  const app = await openApp(undefined, undefined, undefined, {
+    mailSources: { close_mail: { outlook: { folder: 'Inbox', subject: ['Sales'] } } },
+    outputFiles: [
+      { ...mail, artifact_type: 'html', mail_role: 'body', name: 'Sales.html', path: '/out/Sales.html', url: '/body' },
+      { ...mail, artifact_type: 'mail', mail_role: 'metadata', name: 'Sales.json', path: '/out/Sales.json', url: '/metadata' },
+    ],
+  });
+  try {
+    await app.click('#tab-assets');
+    const row = assetRow(app, 'close_mail');
+    assert.ok(row.querySelector('a[download][href="/metadata"]'));
+    assert.ok(row.querySelector('a[download][href="/body"]'));
+    assert.match(row.textContent, /Manual MSG/);
+    assert.match(row.textContent, /cached/i);
+    assert.doesNotMatch(row.textContent, /Network fallback/);
+  } finally { app.close(); }
+});
+
+test('Assets distinguishes a fallback in Sources from a UNC fallback', async () => {
+  const app = await openApp(undefined, undefined, undefined, {
+    mailSources: {
+      close_mail: { outlook: { folder: 'Inbox', subject: ['Sales'] } },
+      sales: { attachment: { mail: 'close_mail', filename: 'sales.xlsx', output_filename: 'sales.xlsx' } },
+    },
+    outputFiles: [{ name: 'sales.xlsx', stage: 'sources', asset_id: 'source:sales', attachment_revision: 'a',
+      source_origin: 'network_fallback', fallback_location: 'sources', path: '/output/sales.xlsx', url: '/fallback', available: true }],
+  });
+  try {
+    await app.click('#tab-assets');
+    assert.match(assetRow(app, 'sales').textContent, /Sources fallback/);
+  } finally { app.close(); }
+});
+
+test('Assets labels a superseded attachment after mail refresh', async () => {
+  const app = await openApp(undefined, undefined, undefined, {
+    mailSources: {
+      close_mail: { outlook: { folder: 'Inbox', subject: ['Sales'] } },
+      sales: { attachment: { mail: 'close_mail', filename: 'sales.xlsx', output_filename: 'sales.xlsx' } },
+    },
+    outputFiles: [{ name: 'sales.xlsx', stage: 'sources', asset_id: 'source:sales', attachment_revision: 'a',
+      mail_status: 'superseded', path: '/output/sales.xlsx', url: '/previous', available: true }],
+  });
+  try {
+    await app.click('#tab-assets');
+    assert.match(assetRow(app, 'sales').textContent, /belongs to an earlier email/);
+  } finally { app.close(); }
+});
+
 test('Assets opens and downloads the message using its actual subject', async () => {
   const mail = {
     name: 'RE - Sales close.msg', stage: 'sources', asset_id: 'source:close_mail',

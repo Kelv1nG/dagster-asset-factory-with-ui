@@ -15,8 +15,8 @@ export class RunActivityComponent implements DoCheck {
 
   @Input() files: any;
 
-  get attachmentOutputs(): any[] {
-    return (this.files || []).filter((file) => file.attachment_revision && file.run_id === this.run?.id);
+  get mailOutputs(): any[] {
+    return (this.files || []).filter((file) => (file.attachment_revision || file.artifact_type === 'mail') && file.run_id === this.run?.id);
   }
 
   @Input() open: any;

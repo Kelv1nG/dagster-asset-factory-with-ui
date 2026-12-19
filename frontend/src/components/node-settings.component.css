@@ -97,6 +97,13 @@ header small {
   line-height: 1.5;
 }
 
+[data-mail-folder] code {
+  display: block;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
 .mail-subject {
   display: flex;
   align-items: baseline;

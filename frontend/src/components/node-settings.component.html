@@ -19,53 +19,77 @@
       <p class="section-label">CONFIGURATION</p>
       @if (outlook) {
         <label class="field">
-          Folder
-          <input data-field="folder" [disabled]="busy" required [value]="outlook.folder"
-            (input)="onfield(node, 'outlook.folder', $any($event).target.value)" />
+          <span>Source for {{ month }}{{ variant ? ' / ' + variant : '' }}</span>
+          <select data-field="mail-mode" [disabled]="busy" [ngModelOptions]="{ standalone: true }"
+            [ngModel]="manualMessage ? 'manual' : 'automatic'"
+            (change)="setManualMessage($any($event).target.value === 'manual' ? '' : undefined)">
+            <option value="automatic">Automatic (Outlook)</option>
+            <option value="manual">Manual MSG</option>
+          </select>
         </label>
-        <div class="field mail-subjects">
-          Subjects
-          @for (subject of outlook.subject; track $index) {
-            <div class="mail-subject">
-              <input [attr.aria-label]="'Subject ' + ($index + 1)" [disabled]="busy" required
-                [attr.data-field]="$first ? 'subject' : 'subject-' + $index" [value]="subject"
-                (input)="editSubject($index, $any($event).target.value)" />
-              @if (outlook.subject.length > 1) {
-                <button type="button" class="button small secondary" [disabled]="busy"
-                  [attr.aria-label]="'Remove subject ' + ($index + 1)" (click)="editSubject($index)">&times;</button>
-              }
-            </div>
-          }
-          <button type="button" class="button small secondary" data-add-subject [disabled]="busy"
-            (click)="editSubject(outlook.subject.length, '')">+ Add subject</button>
-          <small>Uses the newest email matching any subject.</small>
-        </div>
-        <label class="dependency-item">
-          <input type="checkbox" data-field="exact_match" [checked]="outlook.exact_match" [disabled]="busy"
-            (change)="onfield(node, 'outlook.exact_match', $any($event).target.checked)" />
-          Exact match
-        </label>
-        <p class="group-note">{{ outlook.exact_match ? 'Matches the full subject, including capitalization.' : 'Finds text anywhere in the subject, ignoring capitalization.' }}</p>
-        <p class="section-label">RECEIVED DATE RANGE</p>
-        @for (field of [['date_from', 'From'], ['date_to', 'To']]; track field[0]) {
+        @if (manualMessage; as override) {
           <label class="field">
-            {{ field[1] }}
-            <input [attr.data-field]="field[0]" [disabled]="busy" [value]="outlook[field[0]] || ''"
-              placeholder="YYYY-MM-DD or period expression"
-              (input)="onfield(node, 'outlook.' + field[0], $any($event).target.value)" />
+            MSG filename
+            <input data-field="manual-msg" [disabled]="busy" required placeholder="Sales close.msg"
+              [value]="override.filename" (input)="setManualMessage($any($event).target.value)" />
           </label>
-        }
-        <p class="group-note mail-date-help">Both dates are inclusive. Leave either blank for no limit.
-          For the start of next month, use <code>{{ '{{ (reporting_period + 1M).calendar_start:YYYY-MM-DD }}' }}</code></p>
-        <details class="settings-group">
-          <summary>Search options</summary>
-          <div class="settings-group-content">
-            <label class="field"><span>Sender email</span>
-              <input type="email" data-field="sender" [disabled]="busy" [value]="outlook.sender || ''"
-                (input)="onfield(node, 'outlook.sender', $any($event).currentTarget.value)" />
-            </label>
+          <p class="group-note">Place the saved message in the Sources folder for this period{{ variant ? ' and variant' : '' }}.
+            Switch back to Automatic to remove this override.</p>
+        } @else {
+          <label class="field">
+            Folder
+            <input data-field="folder" [disabled]="busy" required [value]="outlook.folder"
+              (input)="onfield(node, 'outlook.folder', $any($event).target.value)" />
+          </label>
+          <div class="field mail-subjects">
+            Subjects
+            @for (subject of outlook.subject; track $index) {
+              <div class="mail-subject">
+                <input [attr.aria-label]="'Subject ' + ($index + 1)" [disabled]="busy" required
+                  [attr.data-field]="$first ? 'subject' : 'subject-' + $index" [value]="subject"
+                  (input)="editSubject($index, $any($event).target.value)" />
+                @if (outlook.subject.length > 1) {
+                  <button type="button" class="button small secondary" [disabled]="busy"
+                    [attr.aria-label]="'Remove subject ' + ($index + 1)" (click)="editSubject($index)">&times;</button>
+                }
+              </div>
+            }
+            <button type="button" class="button small secondary" data-add-subject [disabled]="busy"
+              (click)="editSubject(outlook.subject.length, '')">+ Add subject</button>
+            <small>Uses the newest email matching any subject.</small>
           </div>
-        </details>
+          <label class="dependency-item">
+            <input type="checkbox" data-field="exact_match" [checked]="outlook.exact_match" [disabled]="busy"
+              (change)="onfield(node, 'outlook.exact_match', $any($event).target.checked)" />
+            Exact match
+          </label>
+          <p class="group-note">{{ outlook.exact_match ? 'Matches the full subject, including capitalization.' : 'Finds text anywhere in the subject, ignoring capitalization.' }}</p>
+          <p class="section-label">RECEIVED DATE RANGE</p>
+          @for (field of [['date_from', 'From'], ['date_to', 'To']]; track field[0]) {
+            <label class="field">
+              {{ field[1] }}
+              <input [attr.data-field]="field[0]" [disabled]="busy" [value]="outlook[field[0]] || ''"
+                placeholder="YYYY-MM-DD or period expression"
+                (input)="onfield(node, 'outlook.' + field[0], $any($event).target.value)" />
+            </label>
+          }
+          <p class="group-note mail-date-help">Both dates are inclusive. Leave either blank for no limit.
+            For the start of next month, use <code>{{ '{{ (reporting_period + 1M).calendar_start:YYYY-MM-DD }}' }}</code></p>
+          <details class="settings-group">
+            <summary>Search options</summary>
+            <div class="settings-group-content">
+              <label class="field"><span>Sender email</span>
+                <input type="email" data-field="sender" [disabled]="busy" [value]="outlook.sender || ''"
+                  (input)="onfield(node, 'outlook.sender', $any($event).currentTarget.value)" />
+              </label>
+            </div>
+          </details>
+        }
+        <p class="section-label">MAIL FILES</p>
+        <p class="group-note">Saves metadata and the available HTML body in Sources. Runs reuse a verified copy of the email and requested attachments.</p>
+        <button type="button" id="refresh-mail" class="button small secondary" [disabled]="busy || runDisabled"
+          (click)="onrun(node.id, true)">{{ manualMessage ? 'Reread MSG' : 'Refresh from Outlook' }}</button>
+        <p class="group-note">Runs this node once without using the cache. Run the attachment nodes again to publish the new files.</p>
       }
       @if (attachment) {
         <label class="field"><span>Outlook Mail source</span>
@@ -75,14 +99,20 @@
             @for (name of outlookSources; track name) { <option [value]="name">{{ name }}</option> }
           </select>
         </label>
-        @for (field of [['filename', 'Attachment filename'], ['output_filename', 'Saved filename'], ['fallback_path', 'Network fallback file']]; track field[0]) {
+        @for (field of [['filename', 'Attachment filename'], ['output_filename', 'Saved filename'], ['fallback_path', 'Fallback file (optional)']]; track field[0]) {
           <label class="field"><span>{{ field[1] }}</span>
             <input [attr.data-field]="field[0]" [disabled]="busy" [value]="attachment[field[0]] || ''"
               [required]="field[0] !== 'fallback_path'"
               (input)="onfield(node, 'attachment.' + field[0], $any($event).currentTarget.value)" />
           </label>
         }
-        <p class="group-note">Network fallback applies when the Outlook Mail search finds no match.</p>
+        <p class="group-note">Enter a filename in this period's Sources folder or a full UNC path. Fallback applies only when an automatic search completes with no matches.</p>
+      }
+      @if ((manualMessage || attachment) && outputPreview?.directories?.sources) {
+        <div class="group-note" data-mail-folder>
+          Sources folder
+          <code>{{ outputPreview.directories.sources }}</code>
+        </div>
       }
       @if (unavailable) {
         <p class="notice" role="status">Workplace add-on {{ addonNode.type }} is unavailable. Enable it to run this node.</p>

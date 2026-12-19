@@ -86,6 +86,19 @@ export class NodeSettingsComponent {
   get outlook() { return this.node?.settings.outlook; }
   get attachment() { return this.node?.settings.attachment; }
 
+  get manualMessage() {
+    return this.outlook?.manual_overrides?.find((item: any) =>
+      item.period === this.month && (item.variant || null) === (this.variant || null));
+  }
+
+  setManualMessage(filename?: string) {
+    const overrides = (this.outlook.manual_overrides || []).filter((item: any) => item !== this.manualMessage);
+    if (filename !== undefined) {
+      overrides.push({ period: this.month, ...(this.variant ? { variant: this.variant } : {}), filename });
+    }
+    this.onfield(this.node, 'outlook.manual_overrides', overrides);
+  }
+
   editSubject(index: number, text?: string) {
     const subjects = [...this.outlook.subject];
     if (text === undefined) subjects.splice(index, 1);
@@ -152,6 +165,7 @@ export class NodeSettingsComponent {
         this.month,
         this.variant,
         this.location,
+        Boolean(this.manualMessage || this.attachment),
         this.node?.settings.output_filename,
         this.node?.settings.delivery_folder,
         this.config?.output_storage,
@@ -162,13 +176,14 @@ export class NodeSettingsComponent {
   private runPreview(): void | (() => void) {
     this.outputPreview = null;
     this.outputError = '';
-    if (!this.datedFilename && !this.hasDelivery) return;
+    const mailInput = Boolean(this.manualMessage || this.attachment);
+    if (!this.datedFilename && !this.hasDelivery && !mailInput) return;
     const request = {
       report_id: this.config.report_id,
       month: this.month,
       location: this.location,
       ...(this.variant ? { variant: this.variant } : {}),
-      output_filename: this.node.settings.output_filename,
+      output_filename: mailInput ? 'report.xlsx' : this.node.settings.output_filename,
       report_storage: this.config.output_storage || {},
       delivery_folder: this.node.settings.delivery_folder,
     };
