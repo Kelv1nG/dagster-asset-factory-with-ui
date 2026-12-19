@@ -35,7 +35,7 @@ logsForRun(runId:$id,afterCursor:$cursor,limit:$limit){__typename
 ...on EventConnection{cursor hasMore events{__typename
 ...on MessageEvent{message timestamp level stepKey eventType}
 ...on LogsCapturedEvent{fileKey}
-...on MaterializationEvent{assetKey{path} partition}
+...on MaterializationEvent{assetKey{path} partition metadataEntries{label ...on TextMetadataEntry{text}}}
 }} ...on PythonError{message}
 }}"""
 
@@ -244,6 +244,12 @@ class DagsterApi:
             if event.get("assetKey"):
                 item["asset_key"] = tuple(event["assetKey"]["path"])
                 item["partition"] = event.get("partition")
+                for metadata in event.get("metadataEntries", []):
+                    if metadata["label"] == "mail_outcome" and metadata.get("text") in {
+                        "matched",
+                        "no_match",
+                    }:
+                        item["mail_outcome"] = metadata["text"]
             if event.get("fileKey"):
                 item["log_key"] = (run_id, "compute_logs", event["fileKey"])
             events.append(item)

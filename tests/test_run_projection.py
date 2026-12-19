@@ -9,6 +9,28 @@ from report_workbench.dagster_backend.models import UpstreamRebuildRequired
 
 
 class RunProjectionTest(unittest.TestCase):
+    def test_no_match_is_visible_and_does_not_block_fallback_after_restart(self):
+        config = {
+            "sources": {
+                "mail": {"outlook": {"folder": "Inbox"}},
+                "pdf": {"attachment": {"mail": "mail"}},
+            }
+        }
+        entry = {
+            **self.entry("source:mail", "SUCCESS"),
+            "configuration": config,
+            "created_at": "2026-10-10T10:00:00+00:00",
+            "mail_outcomes": {"source:mail": "no_match"},
+        }
+        self.projection.restore_missing([entry])
+        self.assertEqual(self.projection.nodes(entry)["source:mail"], "NO_MATCH")
+        self.projection.assert_reusable(
+            "sales", "local", "2026-10", config, "source:pdf"
+        )
+        entry["mail_outcomes"] = {"source:mail": "matched"}
+        self.projection.record(entry, [self.event("sources__mail", "SUCCESS", 4)])
+        self.assertEqual(self.projection.nodes(entry)["source:mail"], "SUCCESS")
+
     def test_missing_projection_rebuilds_from_run_scoped_cached_events(self):
         first = self.entry("raw", "SUCCESS")
         second = self.entry("summary", "SUCCESS")

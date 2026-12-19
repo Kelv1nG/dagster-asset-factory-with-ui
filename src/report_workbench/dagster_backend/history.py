@@ -116,7 +116,13 @@ class RunProjection:
                 if when < state["times"].get(name, -1):
                     continue
                 status = STEP_STATUS[event["event_type"]]
-                state["nodes"][name] = status
+                # A completed empty search is reusable by attachment fallbacks.
+                state["nodes"][name] = (
+                    "NO_MATCH"
+                    if status == "SUCCESS"
+                    and entry.get("mail_outcomes", {}).get(name) == "no_match"
+                    else status
+                )
                 state["times"][name] = when
                 state["runs"][name] = entry["id"]
                 if status == "SUCCESS":

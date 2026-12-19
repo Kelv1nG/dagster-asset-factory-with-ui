@@ -120,6 +120,30 @@ class DagsterApiTest(unittest.TestCase):
         self.assertEqual(page.events[1]["asset_key"], ("monthly_sales", "summary"))
         self.assertEqual(page.events[1]["time"], 2)
 
+    def test_mail_materialization_uses_structured_outcome(self):
+        event = {
+            "__typename": "MaterializationEvent",
+            "eventType": "ASSET_MATERIALIZATION",
+            "stepKey": "sales__sources__mail",
+            "assetKey": {"path": ["sales", "sources", "mail"]},
+            "metadataEntries": [
+                {"label": "mail_outcome", "text": "no_match"},
+                {"label": "private", "text": "other"},
+            ],
+        }
+        reply = {
+            "logsForRun": {
+                "__typename": "EventConnection",
+                "cursor": "c",
+                "hasMore": False,
+                "events": [event],
+            }
+        }
+        with patch.object(self.api, "execute", return_value=reply):
+            page = self.api.events("run", None)
+        self.assertEqual(page.events[0]["mail_outcome"], "no_match")
+        self.assertNotIn("other", str(page.events))
+
     def test_cancel_uses_safe_termination(self):
         with patch.object(
             self.api,
