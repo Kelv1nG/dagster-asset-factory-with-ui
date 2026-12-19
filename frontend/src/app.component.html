@@ -310,7 +310,7 @@
         </div>
         <div class="latest-run">
           @if (latest) {
-            <span>Latest run</span><wb-status-badge [status]="latest.status"></wb-status-badge>
+            <span>Latest run</span><wb-status-badge [status]="latest.status" [run]="latest"></wb-status-badge>
             @if (latest.duration) {
               <span>· {{ latest.duration }}s</span>
             }

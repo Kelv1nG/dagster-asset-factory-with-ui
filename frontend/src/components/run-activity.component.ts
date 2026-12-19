@@ -15,6 +15,12 @@ export class RunActivityComponent implements DoCheck {
 
   @Input() files: any;
 
+  get missedMail(): string[] {
+    return Object.keys(this.run?.mail_outcomes || {})
+      .filter(id => this.run.mail_outcomes[id] === 'no_match' && this.run.nodes?.[id] === 'SUCCESS')
+      .map(id => id.replace(/^source:/, ''));
+  }
+
   get mailOutputs(): any[] {
     return (this.files || []).filter((file) => (file.attachment_revision || file.artifact_type === 'mail') && file.run_id === this.run?.id);
   }

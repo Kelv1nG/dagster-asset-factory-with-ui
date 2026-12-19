@@ -217,6 +217,10 @@
   color: var(--success);
 }
 
+.node-state[data-status='no_match'] {
+  color: var(--warning);
+}
+
 .node-state[data-status='failure'] {
   color: var(--danger);
 }

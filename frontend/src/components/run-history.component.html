@@ -35,7 +35,7 @@
                   <div>Asset: {{ run.asset_id }}</div>
                 }
               </td>
-              <td><wb-status-badge [status]="run.status"></wb-status-badge></td>
+              <td><wb-status-badge [status]="run.status" [run]="run"></wb-status-badge></td>
               <td>{{ run.duration !== undefined ? `${run.duration}s` : '—' }}</td>
               <td>
                 <button

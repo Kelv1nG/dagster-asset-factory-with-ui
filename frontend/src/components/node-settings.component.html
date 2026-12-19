@@ -18,29 +18,34 @@
       }
       <p class="section-label">CONFIGURATION</p>
       @if (outlook) {
-        <label class="field">
-          <span>Source for {{ month }}{{ variant ? ' / ' + variant : '' }}</span>
-          <select data-field="mail-mode" [disabled]="busy" [ngModelOptions]="{ standalone: true }"
-            [ngModel]="manualMessage ? 'manual' : 'automatic'"
-            (change)="setManualMessage($any($event).target.value === 'manual' ? '' : undefined)">
-            <option value="automatic">Automatic (Outlook)</option>
-            <option value="manual">Manual MSG</option>
-          </select>
-        </label>
-        @if (manualMessage; as override) {
+        <div class="mail-row">
           <label class="field">
-            MSG filename
-            <input data-field="manual-msg" [disabled]="busy" required placeholder="Sales close.msg"
-              [value]="override.filename" (input)="setManualMessage($any($event).target.value)" />
+            <span>Source for {{ month }}{{ variant ? ' / ' + variant : '' }}</span>
+            <select data-field="mail-mode" [disabled]="busy" [ngModelOptions]="{ standalone: true }"
+              [ngModel]="manualMessage ? 'manual' : 'automatic'"
+              (change)="setManualMessage($any($event).target.value === 'manual' ? '' : undefined)">
+              <option value="automatic">Automatic</option>
+              <option value="manual">Manual MSG</option>
+            </select>
           </label>
+          @if (manualMessage; as override) {
+            <label class="field">
+              MSG filename
+              <input data-field="manual-msg" [disabled]="busy" required placeholder="Sales close.msg"
+                [value]="override.filename" (input)="setManualMessage($any($event).target.value)" />
+            </label>
+          } @else {
+            <label class="field">
+              Folder
+              <input data-field="folder" [disabled]="busy" required [value]="outlook.folder"
+                (input)="onfield(node, 'outlook.folder', $any($event).target.value)" />
+            </label>
+          }
+        </div>
+        @if (manualMessage) {
           <p class="group-note">Place the saved message in the Sources folder for this period{{ variant ? ' and variant' : '' }}.
             Switch back to Automatic to remove this override.</p>
         } @else {
-          <label class="field">
-            Folder
-            <input data-field="folder" [disabled]="busy" required [value]="outlook.folder"
-              (input)="onfield(node, 'outlook.folder', $any($event).target.value)" />
-          </label>
           <div class="field mail-subjects">
             Subjects
             @for (subject of outlook.subject; track $index) {
@@ -64,16 +69,30 @@
             Exact match
           </label>
           <p class="group-note">{{ outlook.exact_match ? 'Matches the full subject, including capitalization.' : 'Finds text anywhere in the subject, ignoring capitalization.' }}</p>
+          <label class="field mail-miss-action">
+            When no email is found
+            <select data-field="require_match" [disabled]="busy" [ngModelOptions]="{ standalone: true }"
+              [ngModel]="outlook.require_match ? 'fail' : 'continue'"
+              (change)="onfield(node, 'outlook.require_match', $any($event).target.value === 'fail')">
+              <option value="continue">Continue with attachment fallbacks</option>
+              <option value="fail">Fail the mail node</option>
+            </select>
+            <small>{{ outlook.require_match
+              ? 'All dependent attachments are skipped, even if they have fallback files.'
+              : 'Each attachment tries its own fallback. Only attachments without a usable file fail.' }}</small>
+          </label>
           <p class="section-label">RECEIVED DATE RANGE</p>
-          @for (field of [['date_from', 'From'], ['date_to', 'To']]; track field[0]) {
-            <label class="field">
-              {{ field[1] }}
-              <input [attr.data-field]="field[0]" [disabled]="busy" [value]="outlook[field[0]] || ''"
-                placeholder="YYYY-MM-DD or period expression"
-                (input)="onfield(node, 'outlook.' + field[0], $any($event).target.value)" />
-            </label>
-          }
-          <p class="group-note mail-date-help">Both dates are inclusive. Leave either blank for no limit.
+          <div class="mail-row">
+            @for (field of [['date_from', 'From'], ['date_to', 'To']]; track field[0]) {
+              <label class="field">
+                {{ field[1] }}
+                <input [attr.data-field]="field[0]" [disabled]="busy" [value]="outlook[field[0]] || ''"
+                  placeholder="YYYY-MM-DD"
+                  (input)="onfield(node, 'outlook.' + field[0], $any($event).target.value)" />
+              </label>
+            }
+          </div>
+          <p class="group-note mail-date-help">Enter dates or period expressions. Both dates are inclusive. Leave either blank for no limit.
             For the start of next month, use <code>{{ '{{ (reporting_period + 1M).calendar_start:YYYY-MM-DD }}' }}</code></p>
           <details class="settings-group">
             <summary>Search options</summary>
