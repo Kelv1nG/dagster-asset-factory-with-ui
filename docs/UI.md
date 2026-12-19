@@ -104,7 +104,7 @@ moves with the selected report period on reruns.
 
 ### Choose the source for a period
 
-**Automatic (Outlook)** uses the signed-in Classic Outlook profile on Windows.
+**Automatic** uses the signed-in Classic Outlook profile on Windows.
 Workbench reads the selected message directly. It never asks Outlook to export
 an MSG. This mode still requires permission to read the message and save its
 requested attachments.
@@ -114,9 +114,21 @@ then choose **Manual MSG** on the Mail node. Copy your existing MSG into the
 displayed Sources folder and enter just its filename, for example
 `July close.msg`. The folder can be on a network share. Save the report.
 This override belongs to that report, location, Mail node, period and variant.
-Switching back to **Automatic (Outlook)** removes only the displayed override.
+Switching back to **Automatic** removes only the displayed override.
 A manual-only report needs no search subject. Supply one before running a
 period that needs an automatic search.
+
+In **Automatic** mode, use **When no email is found** to choose what happens
+if the search finishes with zero matches.
+
+- **Continue with attachment fallbacks** (default) shows an amber **No match**
+  on Mail. Each selected attachment checks its own fallback file. A missing
+  or unusable file fails only that attachment.
+- **Fail the mail node** fails Mail and skips all dependent attachments,
+  even if they have fallback files.
+
+Select **Manual MSG** for that period to supply the message yourself.
+Access errors and timeouts always fail Mail.
 
 ### Run and refresh
 
@@ -142,8 +154,9 @@ files remain accessible under the usual run history rules.
 
 ### When a run cannot retrieve a file
 
-- **No matching email** means the automatic search completed. An attachment
-  may use its optional fallback filename in Sources or a full UNC path.
+- **No matching email** means the automatic search completed. Check the folder,
+  subject and date range. With **Continue with attachment fallbacks** selected,
+  an attachment can use a fallback filename in Sources or a full UNC path.
 - **Access denied or timed out** means the search or capture failed. Check
   Outlook permissions and connectivity. A failed refresh preserves the
   previous publication and blocks attachment reuse until Mail succeeds.
