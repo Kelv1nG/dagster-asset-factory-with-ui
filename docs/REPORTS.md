@@ -346,38 +346,41 @@ under **Add node** as **Period JSON** and **Period workbook**.
 
 ### Outlook Mail and Outlook Attachment sources
 
-Use one `outlook` source to select and save a message. Create one `attachment`
-source per file, each referencing that mail source. Each Outlook Attachment can have its
-own UNC fallback after a completed search with no matches. Workbench chooses the
-newest email across all matching subjects. A tie for the latest received time
-fails the search so that an arbitrary attachment cannot be selected.
+An Outlook Mail source produces one logical `mail` output. Its physical
+files are subject-named JSON and, when present, HTML. For example, a subject
+of *RE: Sales close* produces `RE - Sales close.json` and
+`RE - Sales close.html` under `sources`. Windows filename rules apply.
+If a filename is already in use, both files receive the same numeric suffix.
+The JSON contains only the following email data.
 
-Each match publishes a native `.msg` directly in the period's `sources` folder.
-The full email subject supplies the filename. Workbench replaces characters
-Windows disallows, shortens long names, and uses `(No subject).msg` for a
-blank subject. No filename setting is required. A rerun replaces the node's
-previous unmodified copy. If the name belongs to another file, Workbench adds
-a number such as ` (2)` before the extension. A search with no match leaves
-the last published copy in place and records the miss for attachment fallback.
-Workbench retains separate message archives for attachment retries.
+```json
+{
+  "subject": "RE: Sales close",
+  "sender": {"name": "Finance", "email": "finance@example.com"},
+  "sent_at": "2026-08-03T09:00:00+08:00",
+  "to": [{"name": "Reports", "email": "reports@example.com"}],
+  "attachments": ["sales.xlsx", "briefing.pdf"]
+}
+```
 
-Each run uses a single mail revision per source. Workbench checks the report,
-location, period, variant, source, search settings and archived message checksum
-before extracting an attachment. A saved message can be reused for its original
-period regardless of age. Rerun Outlook Mail after changing search settings or
-if the archive is missing or corrupt. A fresh acquisition repairs a damaged
-archive even when the matching message has the same digest as before.
+The filename list includes attachments that were not requested. A missing
+sent date is `null`. Outlook IDs, cache checksums and run details stay out
+of the public metadata. The HTML preserves tables for future processing.
+Both files are downloads. The app does not render untrusted email HTML.
 
-If the Outlook search, export or publication fails, Assets keeps the previous
-successful file. The failed attempt blocks new attachment runs until Outlook
-Mail succeeds. A failure never activates network fallback. The existing native
-export still requires permission to save a message in Classic Outlook.
+For July in the example below, place `July close.msg` in the July Sources
+folder. On a variant report, add `variant: North` alongside the period and
+filename to select only that variant. Remove the entry to return to the
+automatic search. The two attachment nodes keep their existing connections.
 
 ```yaml
 sources:
   close_mail:
     outlook:
       folder: Inbox
+      manual_overrides:
+        - period: '2026-07'
+          filename: 'July close.msg'
       subject:
         - 'Sales close {{ reporting_period.calendar_end:YYYY-MM-DD }}'
         - 'Sales revised {{ reporting_period.calendar_end:YYYY-MM-DD }}'
@@ -414,14 +417,45 @@ Both received date limits are optional. Each must resolve to a local date in
 The example searches the month after the report. The [workbook date rules](INGESTION.md)
 also apply to each subject. An optional `sender` filters by SMTP address.
 
-A workplace can set `WORKBENCH_OUTLOOK_ADAPTER=module:factory` for a different Outlook adapter
-that implements search, native `.msg` export, and extraction from that archive. Provide the
-adapter in the Workbench runtime. Its `find_messages` method receives `folder`,
-`subjects`, `exact_match`, `date_from`, `date_to` and `sender` as keyword arguments.
-Dates are local datetimes or `None`. Populate `MailboxMessage.subject` with the
-full subject returned by Outlook. The profile needs read access to the folder
-and the Workbench process needs access to the configured UNC paths.
-[Outlook saved message API](https://learn.microsoft.com/en-us/office/vba/api/outlook.namespace.openshareditem)
+Workbench selects the newest match across all subjects and rejects ties.
+The Windows adapter reopens the selected item with `GetItemFromID` and reads
+the metadata, HTML and requested attachments from that item. Attachment export
+uses `Attachment.SaveAsFile`. Manual MSG reading uses `extract-msg` without COM.
+
+A workplace adapter configured through `WORKBENCH_OUTLOOK_ADAPTER=module:factory`
+must implement `find_messages` and `capture_message(message, directory, requested)`.
+The search receives `folder`, `subjects`, `exact_match`, `date_from`,
+`date_to` and `sender`. Capture receives the selected `MailboxMessage`,
+a new private directory and requested filenames. Follow the capture contract
+in the sibling `email-handler` README. Older adapters that export a native
+MSG must implement this new method. Existing MSG registrations still work.
+
+#### Cache and refresh
+
+Workbench stores a private revision per acquisition, scoped to report,
+location, period, variant and Mail node. Metadata, available HTML and requested
+attachments share that revision. Checksums detect damaged files. A run pins
+one revision per Mail source, including when attachment branches run separately.
+Unrequested attachments stay out of the cache. A missing, ambiguous or
+unreadable attachment fails its own node.
+
+A saved manual override takes precedence. Its file must remain readable so
+Workbench can check its identity. A changed MSG, search configuration or list
+of requested filenames triggers a new acquisition. A valid match never expires
+because of age. A search miss is retried on the next Mail run. A failed refresh
+keeps earlier downloads and blocks new attachment runs until Mail succeeds.
+
+Use **Refresh from Outlook** or **Reread MSG** to force a new acquisition.
+The API equivalent is a one-time `POST /api/runs` for the selected source.
+
+```json
+{"report_id":"sales","month":"2026-07","asset_id":"source:close_mail","refresh_mail":true}
+```
+
+An optional `fallback_path` accepts a plain filename in the selected Sources
+folder or a full UNC file path. Only a successful automatic search with zero
+matches enables fallback. A missing attachment in a matched email, a manual
+MSG problem and a failed search all leave fallback disabled.
 
 For a subfolder such as **ORT** under **Inbox**, enter `Inbox\ORT` in the Folder
 field or use `folder: 'Inbox\ORT'` in YAML. Classic Outlook searches only the
