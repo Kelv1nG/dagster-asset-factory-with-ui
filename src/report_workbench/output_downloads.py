@@ -1,5 +1,6 @@
 """Stream the same opened workbook whose final filesystem path was verified."""
 
+import hashlib
 import os
 import stat
 from pathlib import Path
@@ -50,7 +51,9 @@ def _opened_path(stream: BinaryIO) -> Path:
     return Path(os.readlink(f"/proc/self/fd/{stream.fileno()}"))
 
 
-def workbook_response(path: Path) -> StreamingResponse:
+def workbook_response(
+    path: Path, *, expected_digest: str | None = None
+) -> StreamingResponse:
     exact_path(path)
     # Open once, then verify the actual handle. A directory may have changed
     # between the earlier registration checks and this open operation.
@@ -60,6 +63,10 @@ def workbook_response(path: Path) -> StreamingResponse:
             os.fstat(stream.fileno()).st_mode
         ):
             raise FileNotFoundError("Workbook path changed before the download opened")
+        if expected_digest is not None:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != expected_digest:
+                raise FileNotFoundError("File changed since publication")
+            stream.seek(0)
         size = os.fstat(stream.fileno()).st_size
     except BaseException:
         stream.close()

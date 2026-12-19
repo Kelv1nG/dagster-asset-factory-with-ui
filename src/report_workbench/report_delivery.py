@@ -331,7 +331,15 @@ class DeliveryStore:
             or validate_workbook_filename(path.name) != artifact["name"]
         ):
             raise ValueError("Invalid delivered workbook path")
-        return _check_pinned_delivery_path(path) if check_filesystem else path
+        if not check_filesystem:
+            return path
+        path = _check_pinned_delivery_path(path)
+        if (
+            not receipt.get("fingerprint")
+            or _fingerprint(path) != receipt["fingerprint"]
+        ):
+            return None
+        return path
 
     def statuses(self, launch_id: str, plans: dict, *, terminal: bool) -> list[dict]:
         results = []
@@ -515,7 +523,12 @@ class DeliveryStore:
             raise ValueError(
                 "The original workbook could not be verified. Run the report again to deliver it."
             )
-        source = ArtifactStore(self.sandbox).download(receipt["artifact_id"])
+        try:
+            source = ArtifactStore(self.sandbox).download(receipt["artifact_id"])
+        except FileNotFoundError as error:
+            raise ValueError(
+                "The workbook from this run is unavailable or has been replaced"
+            ) from error
         if _fingerprint(source) != receipt["fingerprint"]:
             raise ValueError("The workbook from this run has been replaced")
         return self._attempt(receipt)

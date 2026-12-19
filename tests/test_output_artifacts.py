@@ -39,6 +39,26 @@ class OutputArtifactsTest(unittest.TestCase):
         )
         return path, records[0]
 
+    def test_replaced_run_cannot_download_identical_republication(self):
+        _, old = self.publish()
+        _, new = self.publish(launch="b" * 32)
+        history = self.store.outputs("monthly_sales", "2026-12", run_id=old["run_id"])
+        self.assertFalse(history[0]["available"])
+        with self.assertRaises(FileNotFoundError):
+            self.store.download(old["id"])
+        self.assertTrue(self.store.download(new["id"]).is_file())
+
+    def test_tampered_source_is_unavailable_for_listing_download_and_reuse(self):
+        path, record = self.publish(
+            asset="source:sales", stage="sources", filename="sales.xlsx"
+        )
+        path.write_bytes(b"modified")
+        self.assertFalse(self.store.outputs("monthly_sales", "2026-12")[0]["available"])
+        with self.assertRaises(FileNotFoundError):
+            self.store.download(record["id"])
+        with self.assertRaises(FileNotFoundError):
+            self.store.source("monthly_sales", "2026-12", "local", "sales")
+
     def test_failed_rename_does_not_try_to_restore_an_unchanged_locked_file(self):
         from unittest.mock import patch
 
@@ -246,6 +266,41 @@ class OutputArtifactsTest(unittest.TestCase):
             new,
         )
         self.assertEqual(old.read_bytes(), b"complete")
+
+    def test_reconciliation_does_not_attribute_a_newer_file_to_an_old_run(self):
+        _, current = self.publish(launch="new")
+        self.store.reconcile(
+            {
+                "id": "older",
+                "output_policy": current["policy"],
+                "report_id": "monthly_sales",
+                "report_location": "local",
+                "month": "2026-12",
+                "created_at": "2026-12-01T00:00:00+00:00",
+                "nodes": {"summary": "SUCCESS"},
+                "configuration": {"steps": {"summary": {"type": "dbt_table"}}},
+            }
+        )
+        self.assertEqual(self.store.entries(), [current])
+
+    def test_download_rechecks_the_open_file_after_lookup(self):
+        from unittest.mock import patch
+
+        from report_workbench.output_downloads import _opened_path
+
+        path, record = self.publish()
+
+        def replace_contents(stream):
+            path.write_bytes(b"unexpected")
+            return _opened_path(stream)
+
+        with patch(
+            "report_workbench.output_downloads._opened_path",
+            side_effect=replace_contents,
+        ):
+            self.assertEqual(
+                http(self.app, "/api/output-files/" + record["id"])[0], 404
+            )
 
     def test_reconcile_recovers_a_source_with_a_custom_filename(self):
         policy = OutputPolicy(self.root / "new")

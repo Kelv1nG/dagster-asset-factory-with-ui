@@ -244,8 +244,16 @@ are marked unavailable; download identifiers cannot browse arbitrary folders.
 In Windows Workbench, click the filename to open the workbook in its associated
 desktop app. If the report was delivered, the filename opens that run's delivery
 copy. Use **Download** to save a copy of the generated workbook.
-Reruns may replace workbook contents at the same path; history preserves paths,
-not immutable versions.
+For each general output, Workbench keeps the latest successful publication.
+Earlier runs retain the original filename and path. When an output is replaced,
+the old download becomes unavailable even if the filename and contents are
+identical. Changing the folder layout does not delete the files at the old root.
+Outlook attachments retain their separate revision files.
+
+New publications include a SHA-256 checksum. A missing or changed file appears
+as unavailable. Rerun its producing node to recreate it. Workbench also checks
+a delivered workbook against its delivery receipt before opening it. Older
+registrations without checksums retain path and ownership checks.
 
 If writing files or registering them fails, Workbench restores the previous
 files for that asset and reports the failure. Allow space in the destination

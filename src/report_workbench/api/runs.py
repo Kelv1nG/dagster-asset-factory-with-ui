@@ -153,7 +153,7 @@ def list_outputs(
             delivered = None
             if file["stage"] == "reports" and not legacy:
                 try:
-                    delivered = deliveries.delivered_path(file, check_filesystem=False)
+                    delivered = deliveries.delivered_path(file)
                 except (OSError, ValueError, KeyError, TypeError):
                     pass
                 if delivered is not None:
@@ -170,8 +170,8 @@ def download_output(
     artifact_id: str, workspace: WorkspaceDependency
 ) -> StreamingResponse:
     try:
-        path = ArtifactStore(workspace.root).download(artifact_id)
-        return workbook_response(path)
+        path, digest = ArtifactStore(workspace.root).download_target(artifact_id)
+        return workbook_response(path, expected_digest=digest)
     except (OSError, ValueError, KeyError):
         raise HTTPException(status_code=404, detail="File not found") from None
 
