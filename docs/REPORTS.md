@@ -361,6 +361,18 @@ a number such as ` (2)` before the extension. A search with no match leaves
 the last published copy in place and records the miss for attachment fallback.
 Workbench retains separate message archives for attachment retries.
 
+Each run uses a single mail revision per source. Workbench checks the report,
+location, period, variant, source, search settings and archived message checksum
+before extracting an attachment. A saved message can be reused for its original
+period regardless of age. Rerun Outlook Mail after changing search settings or
+if the archive is missing or corrupt. A fresh acquisition repairs a damaged
+archive even when the matching message has the same digest as before.
+
+If the Outlook search, export or publication fails, Assets keeps the previous
+successful file. The failed attempt blocks new attachment runs until Outlook
+Mail succeeds. A failure never activates network fallback. The existing native
+export still requires permission to save a message in Classic Outlook.
+
 ```yaml
 sources:
   close_mail:

@@ -255,7 +255,10 @@ strict Polars construction.
 An Outlook Mail source selects and saves a message for the report period. Connect
 an Outlook Attachment source to read one file from the saved message. An Excel
 import can use an Outlook Attachment with an `.xlsx` file. An
-import-only rerun reads that attachment's latest successful published file.
+import-only rerun checks the attachment checksum, its settings and the mail
+revision selected for the run. After a new mail acquisition, rerun the attachment
+nodes before importing their files. If an older attachment registration lacks
+revision information, fetch the attachment again from the saved message.
 
 Each requested filename must match exactly once. A failed attachment keeps its
 previous file and blocks the steps that depend on it. Other attachment branches

@@ -145,7 +145,14 @@ class ArtifactStore:
             **({"variant": variant} if variant is not None else {}),
             **{
                 key: metadata[key]
-                for key in ("source_origin", "email_archive_path", "email_received_at")
+                for key in (
+                    "source_origin",
+                    "email_archive_path",
+                    "email_received_at",
+                    "mail_source",
+                    "mail_revision",
+                    "attachment_settings_hash",
+                )
                 if key in metadata
             },
         }
@@ -155,18 +162,17 @@ class ArtifactStore:
         record["sha256"] = checksum(path)
         self._register([record])
 
-    def attachment(
+    def attachment_records(
         self,
-        report,
-        period,
-        location,
-        source,
-        filename=None,
+        report: str,
+        period: str,
+        location: str,
+        source: str,
         *,
         variant: str | None = None,
-    ) -> Path:
+    ) -> list[dict]:
         validate_identity(report, period, location)
-        entries = [
+        matches = [
             entry
             for entry in self.entries()
             if entry.get("attachment_revision")
@@ -179,11 +185,28 @@ class ArtifactStore:
             )
             == (report, period, location, f"source:{source}")
         ]
-        if entries:
-            entry = max(entries, key=lambda item: (item["published_at"], item["id"]))
-            if filename is None or filename.casefold() == entry["name"].casefold():
-                return self.download(entry["id"])
-        raise FileNotFoundError(f"Run Outlook Attachment {source!r} first")
+        if not matches:
+            raise FileNotFoundError(f"Run Outlook Attachment {source!r} first")
+        return sorted(
+            matches, key=lambda item: (item["published_at"], item["id"]), reverse=True
+        )
+
+    def attachment(
+        self,
+        report,
+        period,
+        location,
+        source,
+        filename=None,
+        *,
+        variant: str | None = None,
+    ) -> Path:
+        latest = self.attachment_records(
+            report, period, location, source, variant=variant
+        )[0]
+        if filename is not None and latest["name"].casefold() != filename.casefold():
+            raise FileNotFoundError(f"Run Outlook Attachment {source!r} first")
+        return self.download(latest["id"])
 
     def publish(
         self,
@@ -198,6 +221,7 @@ class ArtifactStore:
         published_at: int | None = None,
         report_fingerprint: str | None = None,
         mail_digest: str | None = None,
+        mail_revision: str | None = None,
         variant: str | None = None,
     ) -> list[dict]:
         validate_identity(report, period, location)
@@ -230,6 +254,7 @@ class ArtifactStore:
                 {
                     "id": uuid4().hex,
                     "sha256": digest,
+                    **({"mail_revision": mail_revision} if mail_revision else {}),
                     "policy": policy.as_dict(),
                     "report_id": report,
                     "period": period,
