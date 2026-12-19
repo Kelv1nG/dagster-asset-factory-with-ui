@@ -19,6 +19,7 @@ from report_workbench.outlook_mailbox import (
 )
 from report_workbench.output_layout import OutputPolicy, validate_source_filename
 from report_workbench.periods import PeriodType, ReportPeriod
+from report_workbench.publication import publication_transaction
 from report_workbench.variants import validate_variants, variant_segment
 
 if TYPE_CHECKING:
@@ -300,6 +301,8 @@ class ReportWorkspace:
             ):
                 if path.parent == directory:
                     files.append((stage, path))
+        if not files:
+            return []
         return ArtifactStore(self.sandbox_path).publish(
             self.output_policy,
             self.report_name,
@@ -495,7 +498,14 @@ def component_definitions(
             if validate_paths is not None:
                 validate_paths(workspace)
             workspace.create()
-            metadata = run(workspace)
+            with publication_transaction():
+                metadata = run(workspace)
+                receipts = []
+                if workspace.output_policy is not None:
+                    launch_id = context.run.tags["analyst_launch"]
+                    receipts = workspace.record_publications(
+                        metadata, asset_key, launch_id
+                    )
             if metadata.get("mail_outcome") == "matched":
                 context.log.info(f"Saved message: {metadata['message_path']}")
                 context.log.info(f"Archived message: {metadata['email_archive_path']}")
@@ -509,32 +519,25 @@ def component_definitions(
                 context.log.info(
                     f"No matching Outlook email. Retrieved from network fallback: {metadata['attachment_path']}"
                 )
-            if workspace.output_policy is not None:
-                launch_id = context.run.tags["analyst_launch"]
-                receipts = workspace.record_publications(metadata, asset_key, launch_id)
-                if deliver and receipts and workspace.sandbox_path is not None:
-                    from report_workbench.report_delivery import DeliveryStore
+            if deliver and receipts and workspace.sandbox_path is not None:
+                from report_workbench.report_delivery import DeliveryStore
 
-                    try:
-                        journal = (
-                            workspace.sandbox_path / "runs" / (launch_id + ".json")
+                try:
+                    journal = workspace.sandbox_path / "runs" / (launch_id + ".json")
+                    plans = json.loads(journal.read_text(encoding="utf-8")).get(
+                        "delivery_plans", {}
+                    )
+                    plan = plans.get(asset_key.path[-1])
+                    if plan:
+                        result = DeliveryStore(workspace.sandbox_path).deliver(
+                            receipts[0],
+                            Path(plan["path"]),
+                            create_period=plan["create_period"],
                         )
-                        plans = json.loads(journal.read_text(encoding="utf-8")).get(
-                            "delivery_plans", {}
-                        )
-                        plan = plans.get(asset_key.path[-1])
-                        if plan:
-                            result = DeliveryStore(workspace.sandbox_path).deliver(
-                                receipts[0],
-                                Path(plan["path"]),
-                                create_period=plan["create_period"],
-                            )
-                            if result["status"] == "failed":
-                                context.log.warning(
-                                    f"Delivery failed: {result['error']}"
-                                )
-                    except (OSError, ValueError) as error:
-                        context.log.warning(f"Delivery failed: {error}")
+                        if result["status"] == "failed":
+                            context.log.warning(f"Delivery failed: {result['error']}")
+                except (OSError, ValueError) as error:
+                    context.log.warning(f"Delivery failed: {error}")
             return dg.MaterializeResult(metadata=metadata)
         except Exception as error:
             if isinstance(

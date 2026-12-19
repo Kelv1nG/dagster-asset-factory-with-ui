@@ -39,6 +39,110 @@ class OutputArtifactsTest(unittest.TestCase):
         )
         return path, records[0]
 
+    def test_failed_rename_does_not_try_to_restore_an_unchanged_locked_file(self):
+        from unittest.mock import patch
+
+        from report_workbench.inspection_exports import atomic_output
+        from report_workbench.publication import publication_transaction
+
+        path, old = self.publish()
+        with (
+            patch("os.replace", side_effect=PermissionError("locked")) as replace_file,
+            self.assertRaisesRegex(PermissionError, "locked"),
+            publication_transaction(),
+            atomic_output(path) as staged,
+        ):
+            staged.write_bytes(b"new")
+        self.assertEqual(replace_file.call_count, 1)
+        self.assertEqual(self.store.download(old["id"]).read_bytes(), b"complete")
+
+    def test_july_dagster_asset_restores_previous_file_on_registration_failure(self):
+        import json
+        import os
+        from unittest.mock import patch
+
+        import dagster as dg
+
+        from report_workbench.inspection_exports import atomic_output
+        from report_workbench.report_workspace import component_definitions
+
+        policy = OutputPolicy(self.root / "managed")
+        environment = {
+            "REPORT_WORKSPACE_ROOT": str(self.app.root / "workspaces"),
+            "REPORT_OUTPUT_POLICY": json.dumps(policy.as_dict()),
+            "REPORT_SANDBOX_ROOT": str(self.app.root),
+            "REPORT_LOCATION": "local",
+        }
+
+        def write(workspace):
+            destination = workspace.processed_dir / "summary.xlsx"
+            with atomic_output(destination) as staged:
+                staged.write_bytes(workspace.launch_id.encode())
+            return {"preview_path": str(destination)}
+
+        definitions = component_definitions(
+            "sales", dg.AssetKey(["sales", "summary"]), [], write
+        )
+        assets = [
+            asset
+            for asset in definitions.assets or []
+            if isinstance(asset, dg.AssetsDefinition)
+        ]
+
+        def launch(key):
+            return dg.materialize(
+                assets,
+                partition_key="2026-07-01",
+                tags={"analyst_launch": key},
+                raise_on_error=False,
+            )
+
+        with patch.dict(os.environ, environment):
+            self.assertTrue(launch("first").success)
+            with patch.object(
+                ArtifactStore, "publish", side_effect=OSError("disk full")
+            ):
+                self.assertFalse(launch("second").success)
+        [current] = self.store.outputs("sales", "2026-07")
+        self.assertEqual(current["run_id"], "first")
+        self.assertTrue(current["available"])
+        self.assertEqual(self.store.download(current["id"]).read_bytes(), b"first")
+        self.assertEqual(self.store.outputs("sales", "2026-10"), [])
+
+    def test_multi_file_registration_rolls_back_files_and_receipts(self):
+        from unittest.mock import patch
+
+        from report_workbench.inspection_exports import atomic_output
+        from report_workbench.publication import publication_transaction
+        from report_workbench.report_library import atomic_text
+
+        path, old = self.publish()
+        policy = OutputPolicy.from_dict(old["policy"])
+        other = policy.file_path("monthly_sales", "2026-12", "inputs", "summary.xlsx")
+        files = [("processed", path), ("inputs", other)]
+
+        def fail_second(file, data):
+            if file.parent == self.store.folder and '"inputs"' in data:
+                raise OSError("disk full")
+            atomic_text(file, data)
+
+        with (
+            self.assertRaisesRegex(OSError, "disk full"),
+            patch(
+                "report_workbench.output_artifacts.atomic_text", side_effect=fail_second
+            ),
+            publication_transaction(),
+        ):
+            for _, target in files:
+                with atomic_output(target) as staged:
+                    staged.write_bytes(b"new")
+            self.store.publish(
+                policy, "monthly_sales", "2026-12", "local", "summary", "new", files
+            )
+        self.assertFalse(other.exists())
+        self.assertEqual(self.store.entries(), [old])
+        self.assertEqual(self.store.download(old["id"]).read_bytes(), b"complete")
+
     def test_external_files_download_by_registered_id_and_survive_restart(self):
         path, record = self.publish()
         files = self.app.outputs("monthly_sales", "2026-12")

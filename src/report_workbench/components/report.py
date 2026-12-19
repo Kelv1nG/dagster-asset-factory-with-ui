@@ -116,6 +116,10 @@ def _run_addon(
 
     if registration.descriptor.file_types:
         return publish_file(workspace, asset_name, registration.descriptor, invoke)
+    if registration.descriptor.output == "processed_workbook":
+        from report_workbench.publication import protect_output
+
+        protect_output(workspace.processed_dir / f"{asset_name}.xlsx")
     metadata = invoke()
     if (
         registration.descriptor.output_types

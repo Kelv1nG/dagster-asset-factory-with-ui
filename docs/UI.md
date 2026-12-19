@@ -247,6 +247,12 @@ copy. Use **Download** to save a copy of the generated workbook.
 Reruns may replace workbook contents at the same path; history preserves paths,
 not immutable versions.
 
+If writing files or registering them fails, Workbench restores the previous
+files for that asset and reports the failure. Allow space in the destination
+for a temporary backup during replacement. If Windows prevents restoration,
+the error identifies the retained backup. Workbook delivery is a separate step
+after publication and can be retried independently.
+
 Changing settings does not move old files. The old `resources` layout and links
 remain readable. Extraction-only reruns reuse the latest fetched source copy for
 the same report/location/period, including copies under an earlier layout. SQL

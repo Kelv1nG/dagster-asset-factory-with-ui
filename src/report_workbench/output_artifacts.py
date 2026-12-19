@@ -24,6 +24,7 @@ from report_workbench.output_ownership import (
 )
 from report_workbench.period_headers import resolve_report_filename
 from report_workbench.periods import ReportPeriod
+from report_workbench.publication import publication_transaction
 from report_workbench.report_library import atomic_text
 from report_workbench.report_workspace import Artifact, ReportWorkspace
 from report_workbench.variants import validate_variant
@@ -34,6 +35,14 @@ class ArtifactStore:
         self.sandbox = sandbox.resolve()
         self.folder = self.sandbox / "state/output-artifacts"
 
+    def _committed(self, entry: dict) -> bool:
+        group = entry.get("publication_group")
+        return group is None or (
+            isinstance(group, str)
+            and bool(re.fullmatch("[a-f0-9]{32}", group))
+            and exact_path(self.folder / "committed" / group).is_file()
+        )
+
     def entries(self) -> list[dict]:
         exact_path(self.folder)
         result = []
@@ -43,9 +52,9 @@ class ArtifactStore:
             try:
                 exact_path(path)
                 entry = json.loads(path.read_text(encoding="utf-8"))
-                if entry["id"] == path.stem:
+                if entry["id"] == path.stem and self._committed(entry):
                     result.append(entry)
-            except (OSError, ValueError, KeyError):
+            except (OSError, ValueError, KeyError, TypeError):
                 continue
         return result
 
@@ -144,7 +153,7 @@ class ArtifactStore:
         if not self._path(record).is_file():
             raise FileNotFoundError("Attachment is unavailable for publication")
         exact_path(self.folder)
-        atomic_text(self.folder / f"{revision}.json", json.dumps(record))
+        self._register([record])
 
     def attachment(
         self,
@@ -251,9 +260,26 @@ class ArtifactStore:
                 output_identity(report, location, period, stage, variant),
                 known,
             )
-        for record in records:
-            atomic_text(self.folder / (record["id"] + ".json"), json.dumps(record))
+        self._register(records)
         return records
+
+    def _register(self, records: list[dict]) -> None:
+        with publication_transaction() as transaction:
+            # Readers ignore a multi-file or mail registration until its last write.
+            group = (
+                uuid4().hex
+                if len(records) > 1 or any(r.get("mail_digest") for r in records)
+                else None
+            )
+            if group:
+                marker = exact_path(self.folder / "committed" / group)
+                transaction.commits.callback(atomic_text, marker, group)
+            for record in records:
+                if group:
+                    record["publication_group"] = group
+                receipt = self.folder / (record["id"] + ".json")
+                transaction.rollback.callback(receipt.unlink, missing_ok=True)
+                atomic_text(receipt, json.dumps(record))
 
     def registration(self, artifact_id: str) -> dict:
         if not re.fullmatch(r"[a-f0-9]{32}", artifact_id):
@@ -261,7 +287,7 @@ class ArtifactStore:
         file = self.folder / (artifact_id + ".json")
         exact_path(file)
         entry = json.loads(file.read_text(encoding="utf-8"))
-        if entry["id"] != artifact_id:
+        if entry["id"] != artifact_id or not self._committed(entry):
             raise ValueError("Invalid artifact registration")
         return entry
 
