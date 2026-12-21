@@ -19,6 +19,12 @@ h3 {
   margin: 18px 0 8px;
   font-size: 14px;
 }
+p {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+  margin: 6px 0 12px;
+}
 dl {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);

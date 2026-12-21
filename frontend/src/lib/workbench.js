@@ -407,7 +407,7 @@ export function createWorkbench() {
           }
         } else settings[value] = marker;
         extractionDrafts.set(settings, inactive);
-      } else if (['marker_header', 'delivery_folder'].includes(key) && !value.trim()) {
+      } else if (['marker_header', 'delivery_folder', 'publication_mode', 'missing_output', 'delivery_policy'].includes(key) && !value.trim()) {
         delete node.settings[key];
       } else {
         if (key === 'columns' && node.settings.columns?.includes(node.settings.marker_header)

@@ -138,7 +138,7 @@
             [disabled]="!model.config || workbench.busy"
             (click)="handleReportOutputSettingsClick()"
           >
-            <wb-icon name="folder" [size]="16"></wb-icon>Output settings
+            <wb-icon name="folder" [size]="16"></wb-icon>Report settings
           </button>
           <button
             id="duplicate"
@@ -474,6 +474,7 @@
   @for (key2 of [model.config]; track key2) {
     <wb-report-output-settings
       [storage]="model.config.output_storage"
+      [publication]="model.config.publication"
       [defaults]="model.workspace?.report_settings"
       [reportId]="model.reportId"
       [month]="model.month"

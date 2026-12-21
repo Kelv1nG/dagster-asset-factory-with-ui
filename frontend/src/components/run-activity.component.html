@@ -84,6 +84,22 @@
         @if (run.error) {
           <p class="run-error">{{ run.error }}</p>
         }
+        @if (run.render_attempt && awaitingLogs) {
+          <p class="file-note">Generating workbooks from validated inputs…</p>
+        }
+        @for (result of publications; track result.name) {
+          <details class="file-note" [open]="result.partial">
+            <summary><strong>{{ result.partial ? 'Partial workbook' : 'Complete workbook' }} · {{ result.filename }}</strong></summary>
+            @for (input of result.inputs; track input.table) {
+              <div>{{ input.table }} · {{ input.status }} {{ input.reason || '' }}</div>
+            }
+            @if (result.diagnostic_count) {
+              <strong>Template diagnostics ({{ result.diagnostic_count }})</strong>
+              @for (message of result.diagnostics; track $index) { <div>{{ message }}</div> }
+              @if (result.diagnostic_count > result.diagnostics.length) { <div>Showing the first {{ result.diagnostics.length }} messages.</div> }
+            }
+          </details>
+        }
         @for (delivery of run.deliveries || []; track delivery.asset_id) {
           @let result = deliveryUpdates[run.id + '/' + delivery.asset_id] || delivery;
           <div class="file-note">

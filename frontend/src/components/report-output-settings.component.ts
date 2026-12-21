@@ -1,14 +1,20 @@
 import { AfterViewInit, Component, ElementRef, Input, OnDestroy, ViewChild } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { publicationOptions } from '../lib/publication';
 import { PreviewInputs } from '../lib/preview';
 import { api, title } from '../lib/api.js';
 
 @Component({
   selector: 'wb-report-output-settings',
+  imports: [FormsModule],
   templateUrl: './report-output-settings.component.html',
   styleUrl: './report-output-settings.component.css',
 })
 export class ReportOutputSettingsComponent implements AfterViewInit, OnDestroy {
   @Input() storage: any;
+  @Input() publication?: Record<string, string>;
+  readonly options = publicationOptions;
+  choices: Record<string, string> = {};
 
   @Input() defaults: any;
 
@@ -66,6 +72,7 @@ export class ReportOutputSettingsComponent implements AfterViewInit, OnDestroy {
     this.previewInputs.destroy();
   }
   private mount(): void | (() => void) {
+    this.choices = { ...this.publication };
     this.root = this.storage?.root || '';
     this.layout = this.storage?.layout || '';
     this.ready = true;
@@ -146,7 +153,7 @@ export class ReportOutputSettingsComponent implements AfterViewInit, OnDestroy {
 
   handleFormSubmit(event: any) {
     event.preventDefault();
-    if (this.writable && !this.needsAdoption && !this.pending && !this.error) this.onapply(this.proposal());
+    if (this.writable && !this.needsAdoption && !this.pending && !this.error) this.onapply(this.proposal(), this.choices);
   }
 
   handleButtonClick() {

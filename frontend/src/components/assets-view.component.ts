@@ -58,7 +58,9 @@ export class AssetsViewComponent {
           ? this.outputs.find((other) => other.mail_role === 'body' && other.asset_id === node.id &&
               other.mail_revision === file.mail_revision && other.run_id === file.run_id)
           : null;
-        return { node, file, body, folder: this.folderFor(file) };
+        const partial = node.type === 'excel_report'
+          ? this.outputs.find(other => other.partial && other.asset_id === node.id) : null;
+        return { node, file, body, partial, folder: this.folderFor(file) };
       })
       .sort(
         (left, right) =>
@@ -144,7 +146,7 @@ export class AssetsViewComponent {
         (node.type === 'source' && node.settings.filename_mode === 'original'));
     const latestDatedFile = hasDate
       ? this.outputs
-          .filter((file) => file.stage === stage && file.asset_id === node.id)
+          .filter((file) => file.stage === stage && file.asset_id === node.id && !file.partial)
           .reduce(
             (latest, file) =>
               latest === null || Number(file.published_at || 0) > Number(latest.published_at || 0)

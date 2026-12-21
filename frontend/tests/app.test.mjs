@@ -1018,6 +1018,25 @@ test('Assets shows and copies the folder containing the finished report', async 
   } finally { app.close(); }
 });
 
+test('Assets distinguishes the latest partial publication from the last complete workbook', async () => {
+  const complete = { name: 'monthly_sales.xlsx', stage: 'reports', asset_id: 'report',
+    path: '/exports/monthly_sales.xlsx', url: '/api/output-files/complete', available: true };
+  const partial = { ...complete, name: 'monthly_sales.partial.xlsx', path: '/exports/monthly_sales.partial.xlsx',
+    url: '/api/output-files/partial', partial: true };
+  for (const outputFiles of [[partial, complete], [partial]]) {
+    const app = await openApp(undefined, undefined, undefined, { outputFiles });
+    try {
+      await app.click('#tab-assets');
+      const row = app.document.querySelector('#assets-view tbody tr');
+      assert.match(row.textContent, /Latest partial workbook/);
+      assert.doesNotMatch(row.textContent, /No file yet/);
+      assert.equal(row.querySelector('a[href="/api/output-files/partial"]').textContent, partial.name);
+      assert.equal(row.textContent.includes('Last complete workbook'), outputFiles.length === 2);
+      assert.equal(row.querySelectorAll('a[download]').length, outputFiles.length);
+    } finally { app.close(); }
+  }
+});
+
 test('Assets opens a workbook by clicking its filename and retains a download link', async () => {
   const outputFiles = [{
     name: 'monthly_sales.xlsx', stage: 'reports', asset_id: 'report',
@@ -2379,6 +2398,58 @@ test('report output settings preview and save only the selected report override'
   } finally { app.close(); }
 });
 
+test('Report settings support inherited publication choices and optional workbook overrides', async () => {
+  const app = await openApp();
+  try {
+    await app.click('#report-output-settings');
+    const choice = (id, value) => {
+      const select = app.byId(id);
+      select.value = value;
+      select.dispatchEvent(new app.window.Event('change', { bubbles: true }));
+    };
+    assert.equal(app.byId('report-mode').value, 'partial');
+    assert.equal(app.byId('report-delivery').value, 'complete_only');
+    choice('report-mode', 'strict');
+    choice('report-missing-output', 'blank');
+    await waitFor(() => !app.byId('apply-report-output-settings').disabled);
+    await app.click('#apply-report-output-settings');
+    await app.click('[aria-label="Configure report"]');
+    assert.match(app.document.querySelector('[data-field="publication_mode"]').selectedOptions[0].textContent, /Strict/);
+    assert.match(app.document.querySelector('[data-field="missing_output"]').selectedOptions[0].textContent, /blank/);
+    await editSetting(app, 'publication_mode', 'partial');
+    await editSetting(app, 'delivery_policy', 'include_partial');
+    await editSetting(app, 'missing_output', 'error');
+    await editSetting(app, 'missing_output', '');
+    await app.click('#save');
+    const config = app.report.configuration;
+    assert.equal(config.publication.mode, 'strict');
+    assert.equal(config.publication.missing_output, 'blank');
+    assert.equal(config.steps.report.publication_mode, 'partial');
+    assert.equal(config.steps.report.delivery_policy, 'include_partial');
+    assert.ok(!('missing_output' in config.steps.report));
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('Run Activity explains partial publication even when the upstream run failed', async () => {
+  const app = await openApp();
+  try {
+    await app.click('#run');
+    await waitFor(() => app.runs.length === 1);
+    Object.assign(app.runs[0], {status:'FAILURE', publications:{report:{partial:true,
+      filename:'sales.partial.xlsx', inputs:{raw:{status:'reused',table:'inputs.raw'},
+        summary:{status:'stale',table:'processed.summary',reason:'Input raw changed'}},
+      diagnostics:['W1301 Sales!C6: Missing field'],diagnostic_count:1}}});
+    await app.poll();
+    await waitFor(() => app.byId('run-detail')?.textContent.includes('Partial workbook'));
+    const detail = app.byId('run-detail').textContent;
+    assert.match(detail, /processed.summary/);
+    assert.match(detail, /Input raw changed/);
+    assert.match(detail, /reused/);
+    assert.match(detail, /W1301 Sales!C6/);
+  } finally { app.close(); }
+});
+
 test('Excel report delivery previews the copy and retries a failed delivery from Run Activity', async () => {
   const app = await openApp();
   try {
@@ -2764,7 +2835,7 @@ test('Connected tables follow report edges, expose copyable expressions and pers
     assert.match(tables().textContent, /Single row/);
     assert.doesNotMatch(tables().textContent, /inputs.sales/);
     assert.equal(app.byId('add-binding'), null);
-    assert.equal(app.document.querySelector('[data-field="missing_output"]').value, 'preserve');
+    assert.equal(app.document.querySelector('[data-field="missing_output"]').value, '');
     await editSetting(app, 'missing_output', 'error');
     await app.click('[data-dependency="raw"]');
     assert.match(tables().textContent, /for row in inputs.sales/);

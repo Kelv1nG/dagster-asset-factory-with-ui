@@ -441,17 +441,20 @@
         }
       }
       @if (node.type === 'excel_report') {
-        <label class="field">
-          <span>Missing template values</span>
-          <select data-field="missing_output" [disabled]="busy"
-            [ngModelOptions]="{ standalone: true }" [ngModel]="node.settings.missing_output || 'preserve'"
-            (change)="onfield(node, 'missing_output', $any($event).currentTarget.value)">
-            <option value="preserve">Preserve template text</option>
-            <option value="blank">Leave blank</option>
-            <option value="error">Fail report</option>
-          </select>
-          <small>Applies to missing values and loops. A failed upstream node still blocks this report.</small>
-        </label>
+        @for (option of publicationOptions; track option.field) {
+          <label class="field">
+            <span>{{ option.label }}</span>
+            <select [attr.data-field]="option.field" [disabled]="busy"
+              [ngModelOptions]="{ standalone: true }" [ngModel]="node.settings[option.field] || ''"
+              (change)="onfield(node, option.field, $any($event).currentTarget.value)">
+              <option value="">Inherit · {{ inheritedLabel(option, config.publication) }}</option>
+              @for (choice of option.choices; track choice.value) {
+                <option [value]="choice.value">{{ choice.label }}</option>
+              }
+            </select>
+          </label>
+        }
+        <small>Partial workbooks use a separate .partial.xlsx file. Invalid templates still fail.</small>
         <wb-available-tables
           [inputs]="node.settings.depends_on || []"
           [steps]="config.steps"

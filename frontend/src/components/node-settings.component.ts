@@ -1,4 +1,5 @@
 import { Component, Input } from '@angular/core';
+import { inheritedLabel, publicationOptions } from '../lib/publication';
 import { PreviewInputs } from '../lib/preview';
 import { api } from '../lib/api.js';
 import { TYPES, compatible, nodesFor, nodeTypes, wouldCycle } from '../lib/graph.mjs';
@@ -39,6 +40,8 @@ type PatternEntry = { type: 'header' | 'capture' | 'skip_blank'; name?: string }
   ],
 })
 export class NodeSettingsComponent {
+  readonly publicationOptions = publicationOptions;
+  readonly inheritedLabel = inheritedLabel;
   @Input() node: any;
 
   @Input() registry: any;
