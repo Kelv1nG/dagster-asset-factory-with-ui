@@ -19,6 +19,7 @@ from report_workbench.dagster_backend.models import (
     NativeRun,
     UpstreamRebuildRequired,
 )
+from report_workbench.report_library import atomic_text
 from tests.report_helpers import SeededWorkspace as Workspace
 
 
@@ -36,6 +37,29 @@ class ExecutionServiceTest(unittest.TestCase):
         self.service = ExecutionService(
             self.workspace.root, self.workspace.library, api=self.api
         )
+
+    def test_journal_retries_transient_windows_sharing_conflicts_only(self):
+        entry = {"id": "a" * 32, "backend": "dagster-api", "status": "RUNNING"}
+        self.service.write(entry)
+        entry["status"] = "SUCCESS"
+        conflict = PermissionError("Journal open by another process")
+        conflict.winerror = 5
+        target = "report_workbench.dagster_backend.execution.atomic_text"
+
+        attempts = [conflict]
+
+        def write(path, content):
+            if attempts:
+                raise attempts.pop()
+            atomic_text(path, content)
+
+        with patch(target, side_effect=write):
+            self.service.write(entry)
+        self.assertEqual(self.service.entries(), [entry])
+        with patch(target, side_effect=PermissionError("denied")) as failure:
+            with self.assertRaises(PermissionError):
+                self.service.write(entry)
+            self.assertEqual(failure.call_count, 1)
 
     def native(self, status="STARTED"):
         return NativeRun(
@@ -233,6 +257,9 @@ class ExecutionServiceTest(unittest.TestCase):
         self.api.find_launch.assert_not_called()
 
     def test_terminal_event_outage_blocks_reuse_until_failure_is_projected(self):
+        draft = self.workspace.report("monthly_sales")
+        draft["configuration"]["publication"] = {"mode": "strict"}
+        self.workspace.save("monthly_sales", draft)
         self.service.launch("monthly_sales", "2026-10", asset_id="summary")
         self.api.get_run.return_value = self.native()
         self.service.runs()
@@ -266,6 +293,75 @@ class ExecutionServiceTest(unittest.TestCase):
         with self.assertRaises(EngineUnavailable):
             self.service.launch("monthly_sales", "2026-10", asset_id="report")
         self.assertEqual(self.api.launch.call_count, 1)
+
+    def test_unknown_render_submission_reconciles_once_and_keeps_original_failure(self):
+        entry = self.service.launch("monthly_sales", "2026-10")
+        self.api.get_run.return_value = self.native("FAILURE")
+        self.api.events.return_value = EventPage(
+            [
+                {
+                    "step_key": "monthly_sales__summary",
+                    "event_type": "STEP_FAILURE",
+                    "time": 1,
+                },
+            ],
+            "final",
+            False,
+        )
+        self.api.launch.side_effect = EngineUnavailable("reply lost")
+        result = self.service.runs()[0]
+        self.assertEqual(result["status"], "RUNNING")
+        self.assertTrue(self.service.busy())
+        self.assertEqual(result["render_attempt"]["submission_state"], "unknown")
+        self.assertEqual(
+            self.api.launch.call_args.args[3], (("monthly_sales", "report"),)
+        )
+        self.assertEqual(self.api.launch.call_args.kwargs["parent_launch"], entry["id"])
+        self.service.runs()
+        self.api.find_launch.assert_called_with(result["render_attempt"]["id"])
+        self.api.find_launch.return_value = [self.native("SUCCESS")]
+        self.api.get_run.return_value = self.native("SUCCESS")
+        self.api.events.return_value = EventPage(
+            [
+                {
+                    "step_key": "monthly_sales__report",
+                    "event_type": "STEP_SUCCESS",
+                    "time": 5,
+                },
+            ],
+            "second",
+            False,
+        )
+        for _ in range(2):
+            final = self.service.runs()[0]
+            self.assertEqual(final["status"], "FAILURE")
+            self.assertEqual(final["nodes"]["report"], "SUCCESS")
+            self.assertEqual(final["nodes"]["summary"], "FAILURE")
+            self.assertEqual(self.api.launch.call_count, 2)
+
+    def test_strict_override_does_not_start_another_run(self):
+        draft = self.workspace.report("monthly_sales")
+        draft["configuration"]["steps"]["report"]["publication_mode"] = "strict"
+        self.workspace.save("monthly_sales", draft)
+        self.service.launch("monthly_sales", "2026-10")
+        self.api.get_run.return_value = self.native("FAILURE")
+        self.api.events.return_value = EventPage(
+            [
+                {
+                    "step_key": "monthly_sales__summary",
+                    "event_type": "STEP_FAILURE",
+                    "time": 1,
+                },
+            ],
+            "final",
+            False,
+        )
+        result = self.service.runs()[0]
+        self.assertEqual(result["nodes"]["report"], "SKIPPED")
+        self.assertEqual(result["status"], "FAILURE")
+        self.assertEqual(self.api.launch.call_count, 1)
+        with self.assertRaises(UpstreamRebuildRequired):
+            self.service.launch("monthly_sales", "2026-10", asset_id="report")
 
     def test_terminal_compute_logs_drain_to_the_last_diagnostic(self):
         self.service.launch("monthly_sales", "2026-10", asset_id="summary")

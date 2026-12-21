@@ -43,7 +43,9 @@ class BatchRunsTest(unittest.TestCase):
         self.api.logs.return_value = LogPage("", "", "0")
         self.workspace.execution.api = self.api
 
-    def launch(self, prepared, launch_id, month, keys, *, variant=None):
+    def launch(
+        self, prepared, launch_id, month, keys, *, variant=None, parent_launch=None
+    ):
         with self.changed:
             if any(status == "STARTED" for status in self.statuses.values()):
                 raise AssertionError("Dagster was asked to run two jobs concurrently")
@@ -114,6 +116,37 @@ class BatchRunsTest(unittest.TestCase):
         )
         self.assertEqual(status, 200, body)
         return json.loads(body)
+
+    def test_manual_publication_continues_when_browser_stops_polling(self):
+        self.workspace.start_engine()
+
+        def events(run_id, cursor):
+            if cursor:
+                return EventPage([], cursor, False)
+            failed = run_id == "native-0"
+            return EventPage(
+                [
+                    {
+                        "step_key": "monthly_sales__summary"
+                        if failed
+                        else "monthly_sales__report",
+                        "event_type": "STEP_FAILURE" if failed else "STEP_SUCCESS",
+                        "time": 1 if failed else 2,
+                    }
+                ],
+                "final",
+                False,
+            )
+
+        self.api.events.side_effect = events
+        self.workspace.launch("monthly_sales", "2026-10")
+        self.finish("native-0", "FAILURE")
+        with self.changed:
+            self.assertTrue(
+                self.changed.wait_for(lambda: len(self.calls) == 2, timeout=8)
+            )
+        self.assertEqual(self.calls[1][-1], (("monthly_sales", "report"),))
+        self.finish("native-1", "SUCCESS")
 
     def test_july_batch_preserves_period(self):
         self.post_batch([("monthly_sales", "local")], month="2026-07")

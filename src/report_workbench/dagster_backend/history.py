@@ -5,6 +5,7 @@ import threading
 from datetime import datetime
 from pathlib import Path
 
+from report_workbench.dagster_backend.freshness import digest
 from report_workbench.dagster_backend.models import UpstreamRebuildRequired
 from report_workbench.report_library import atomic_text
 from report_workbench.report_workspace import identifier
@@ -127,6 +128,32 @@ class RunProjection:
                 state["runs"][name] = entry["id"]
                 if status == "SUCCESS":
                     state["invalid"].pop(name, None)
+                    if name in entry.get("node_revisions", {}):
+                        validated = state.setdefault("validated", {})
+                        saved = entry.setdefault("validated", {})
+                        if name not in saved:
+                            parents = asset_parents(entry["configuration"], name)
+                            inputs = {
+                                parent: validated.get(parent, {}).get("version")
+                                for parent in parents
+                            }
+                            revision = entry["node_revisions"][name]
+                            fingerprint = entry.get("fingerprints", {}).get(name)
+                            saved[name] = {
+                                "run_id": entry["id"],
+                                "revision": revision,
+                                "inputs": inputs,
+                                "fingerprint": fingerprint,
+                                "table": entry.get("table_schemas", {})
+                                .get(name, {})
+                                .get("table"),
+                                "version": digest(
+                                    [revision, inputs, fingerprint or entry["id"]]
+                                ),
+                            }
+                        validated[name] = saved[name]
+                    else:
+                        state.get("validated", {}).pop(name, None)
                 elif status in {"RUNNING", "FAILURE"}:
                     state["invalid"][name] = status
             if entry["status"] in {"CANCELED", "INTERRUPTED"}:

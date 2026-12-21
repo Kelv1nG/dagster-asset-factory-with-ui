@@ -32,6 +32,7 @@ class BatchRuns:
         self.lock = threading.RLock()
         self.wake = threading.Event()
         self.stopped = threading.Event()
+        self.watch_manual = False
         self.thread: threading.Thread | None = None
         # Reloading the workspace requires a fresh decision to run waiting items.
         for batch in self.recent():
@@ -167,11 +168,12 @@ class BatchRuns:
                 self.start()
             return batch
 
-    def start(self) -> None:
+    def start(self, *, watch_manual: bool = False) -> None:
         with self.lock:
+            self.watch_manual |= watch_manual
             if self.stopped.is_set():
                 return
-            if self.thread is None and self._unfinished():
+            if self.thread is None and (self.watch_manual or self._unfinished()):
                 self.thread = threading.Thread(
                     target=self._work, name="report-batch", daemon=True
                 )
@@ -189,11 +191,18 @@ class BatchRuns:
     def _work(self) -> None:
         while not self.stopped.is_set():
             batch = None
+            watching = False
             try:
                 with self.lock:
                     batch = self._unfinished()
                 if batch:
                     self._advance(batch)
+                # A manual full run may need a render-only follow-up. The server
+                # must observe its terminal events even with no browser polling.
+                if self.watch_manual and (not batch or batch["status"] == "PAUSED"):
+                    watching = self.execution.busy()
+                    if watching:
+                        self.execution.runs()
             except Exception:
                 logger.exception("Could not advance the report batch")
                 if batch:
@@ -205,7 +214,7 @@ class BatchRuns:
                 batch["status"] != "PAUSED"
                 or any(item["status"] in ACTIVE_ITEMS for item in batch["items"])
             )
-            self.wake.wait(timeout=0.25 if advancing else None)
+            self.wake.wait(timeout=0.25 if advancing else 1 if watching else None)
             self.wake.clear()
 
     def _pause(self, batch_id: str, error: str) -> None:

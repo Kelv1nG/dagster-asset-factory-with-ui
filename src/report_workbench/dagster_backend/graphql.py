@@ -143,8 +143,10 @@ class DagsterApi:
         asset_keys: tuple[AssetKeyPath, ...],
         *,
         variant: str | None = None,
+        parent_launch: str | None = None,
     ) -> str:
         tags = {
+            **({"workbench/parent_launch": parent_launch} if parent_launch else {}),
             **native_partition_tags(month, variant),
             "analyst_launch": launch_id,
             "workbench/workspace_id": self.workspace_id,
@@ -246,6 +248,15 @@ class DagsterApi:
                 item["partition"] = event.get("partition")
                 entries = event.get("metadataEntries", [])
                 fields = {meta["label"]: meta.get("text") for meta in entries}
+                if fields.get("output_version"):
+                    item["output_version"] = fields["output_version"]
+                if fields.get("publication"):
+                    try:
+                        publication = json.loads(fields["publication"])
+                    except (ValueError, TypeError):
+                        publication = None
+                    if isinstance(publication, dict):
+                        item["publication"] = publication
                 if fields.get("table") and fields.get("table_columns"):
                     try:
                         columns = json.loads(fields["table_columns"])

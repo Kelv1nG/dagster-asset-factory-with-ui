@@ -65,6 +65,11 @@ def resolve_delivery_path(
 def delivery_destinations(
     config: dict, period: str, asset_id: str | None, *, variant: str | None = None
 ) -> dict:
+    from report_workbench.report_publication import (
+        partial_filename,
+        publication_settings,
+    )
+
     paths = {}
     for name, step in config["steps"].items():
         if asset_id is not None and name != asset_id:
@@ -86,6 +91,15 @@ def delivery_destinations(
             "path": str(path),
             "create_period": Path(folder.strip()).name == "{period}",
         }
+        if publication_settings(config, name).delivery == "include_partial":
+            paths[name]["partial_path"] = str(
+                resolve_delivery_path(
+                    folder,
+                    period,
+                    partial_filename(step["output_filename"]),
+                    variant=variant,
+                )
+            )
     return paths
 
 
@@ -356,6 +370,8 @@ class DeliveryStore:
                     published = self._published_reports(launch_id)
                 if name not in published:
                     continue  # No rendered workbook reached the delivery step.
+                if published[name].get("partial") and not plan.get("partial_path"):
+                    continue
                 receipt = self._registered_delivery(published[name], plan)
             status = receipt["status"]
             if terminal and status == "copying":
@@ -478,25 +494,40 @@ class DeliveryStore:
                     )
 
     def deliver(
-        self, artifact: dict, destination: Path, *, create_period: bool = False
+        self,
+        artifact: dict,
+        destination: Path,
+        *,
+        create_period: bool = False,
+        partial_path: str | None = None,
     ) -> dict:
         if artifact["stage"] != "reports":
             raise ValueError("Only a completed Excel report can be delivered")
         return self._attempt(
             self._registered_delivery(
-                artifact, {"path": str(destination), "create_period": create_period}
+                artifact,
+                {
+                    "path": str(destination),
+                    "create_period": create_period,
+                    "partial_path": partial_path,
+                },
             )
         )
 
     @staticmethod
     def _registered_delivery(artifact: dict, plan: dict) -> dict:
+        destination = plan["path"]
+        if artifact.get("partial"):
+            destination = plan.get("partial_path")
+            if not destination or Path(destination).name != artifact["name"]:
+                raise ValueError("Partial delivery was not enabled for this workbook")
         return {
             **{
                 key: artifact[key]
                 for key in ("run_id", "asset_id", "report_id", "location", "period")
             },
             "artifact_id": artifact["id"],
-            "path": plan["path"],
+            "path": destination,
             "create_period": plan["create_period"],
             **(
                 {"variant": artifact["variant"]}

@@ -21,6 +21,7 @@ from report_workbench.period_headers import (
     resolve_report_filename,
 )
 from report_workbench.periods import PeriodType, ReportPeriod
+from report_workbench.report_publication import partial_filename
 from report_workbench.report_sources import (
     configured_source_filenames,
     mail_input_names,
@@ -284,15 +285,16 @@ def validate_policy(
                         )
                 for name, step in config["steps"].items():
                     if step["type"] == "excel_report":
-                        filenames.append(
-                            (
-                                "reports",
-                                resolve_report_filename(
-                                    step["output_filename"],
-                                    reporting_period,
-                                    variant=key_variant,
-                                ),
-                            )
+                        filename = resolve_report_filename(
+                            step["output_filename"],
+                            reporting_period,
+                            variant=key_variant,
+                        )
+                        filenames.extend(
+                            [
+                                ("reports", filename),
+                                ("reports", partial_filename(filename)),
+                            ]
                         )
                     elif step["type"] == "dbt_table":
                         filenames.append(("processed", name + ".xlsx"))

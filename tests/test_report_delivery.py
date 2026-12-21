@@ -1,5 +1,6 @@
 """Delivery copies the registered report and preserves existing workbooks."""
 
+import json
 import os
 import stat
 import tempfile
@@ -195,6 +196,41 @@ class ReportDeliveryTest(unittest.TestCase):
             paths[link / suffix] = target / "Other Accounts" / suffix.name
             with self.assertRaisesRegex(ValueError, "redirects"):
                 report_delivery._checked_delivery_path(requested)
+
+    def test_partial_delivery_is_forbidden_even_on_retry_without_explicit_opt_in(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            policy = OutputPolicy(root / "output")
+            workbook = policy.file_path(
+                "sales", "2026-12", "reports", "sales.partial.xlsx"
+            )
+            workbook.parent.mkdir(parents=True)
+            workbook.write_bytes(b"incomplete")
+            launch_id = "a" * 32
+            (artifact,) = ArtifactStore(root).publish(
+                policy,
+                "sales",
+                "2026-12",
+                "local",
+                "report",
+                launch_id,
+                [("reports", workbook)],
+                partial=True,
+            )
+            store = DeliveryStore(root)
+            destination = root / "sales.xlsx"
+            destination.write_bytes(b"complete")
+            plans = {"report": {"path": str(destination), "create_period": False}}
+            (root / "runs").mkdir(exist_ok=True)
+            (root / "runs" / (launch_id + ".json")).write_text(
+                json.dumps({"delivery_plans": plans})
+            )
+            self.assertEqual(store.statuses(launch_id, plans, terminal=True), [])
+            with self.assertRaisesRegex(ValueError, "Partial delivery"):
+                store.deliver(artifact, destination)
+            with self.assertRaisesRegex(ValueError, "Partial delivery"):
+                store.retry(launch_id, "report")
+            self.assertEqual(destination.read_bytes(), b"complete")
 
     def test_unavailable_folder_can_be_retried_from_the_registered_workbook(self):
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as directory:

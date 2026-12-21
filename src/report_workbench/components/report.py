@@ -1,5 +1,6 @@
 """Build a report's asset graph from named steps sharing one report identity."""
 
+import hashlib
 import json
 import os
 from dataclasses import replace
@@ -36,6 +37,11 @@ from report_workbench.outlook_publication import (
 )
 from report_workbench.period_headers import resolve_period_path, resolve_report_filename
 from report_workbench.periods import PeriodType
+from report_workbench.report_publication import (
+    PublicationSettings,
+    available,
+    partial_filename,
+)
 from report_workbench.report_sources import ReportSource, publish_file, type_record
 from report_workbench.report_workspace import (
     Artifact,
@@ -148,6 +154,18 @@ def _run_addon(
     return metadata
 
 
+def table_signature(connection, table: str) -> tuple[list[str], str]:
+    """Fingerprint ordered, typed rows without keeping a second table in memory."""
+    result = connection.execute(f"SELECT * FROM {table_identifier(table)}")
+    columns = [column[0] for column in result.description]
+    digest = hashlib.sha256(
+        repr([(c[0], str(c[1])) for c in result.description]).encode()
+    )
+    while rows := result.fetchmany(2048):
+        digest.update(repr(rows).encode())
+    return columns, digest.hexdigest()
+
+
 class ReportOutputStorage(dg.Model, dg.Resolvable):
     root: str | None = None
     layout: str | None = None
@@ -171,6 +189,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
     variants: list[StrictStr] = Field(default_factory=list)
     storage_path: Annotated[str, Field(min_length=1)] | None = None
     output_storage: ReportOutputStorage | None = None
+    publication: PublicationSettings = Field(default_factory=PublicationSettings)
     sources: dict[str, ReportSource] = Field(default_factory=dict)
     steps: Annotated[
         dict[str, ReportStep],
@@ -254,15 +273,11 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 outputs.append(workspace.processed_dir / f"{name}.xlsx")
             elif isinstance(step, ExcelReportStep):
                 originals.append(project_path(step.template_path, base_path))
-                outputs.append(
-                    workspace.report_path(
-                        resolve_report_filename(
-                            step.output_filename,
-                            reporting_period,
-                            variant=workspace.variant,
-                        )
-                    )
+                filename = resolve_report_filename(
+                    step.output_filename, reporting_period, variant=workspace.variant
                 )
+                outputs.append(workspace.report_path(filename))
+                outputs.append(workspace.report_path(partial_filename(filename)))
             elif registration := registry.get(step.type):
                 outputs.extend(
                     workspace.processed_dir / f"{name}.{kind}"
@@ -407,13 +422,47 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
         report_base = (
             base_path if isinstance(self.steps[name], ExcelReportStep) else None
         )
+        plan = workspace.input_plan
+        if plan is not None:
+            for parent, item in plan.items():
+                if not available(item):
+                    continue
+                if not workspace.database_path.is_file():
+                    item.update(status="missing", reason="Period database unavailable")
+                    continue
+                with duckdb.connect(str(workspace.database_path), read_only=True) as db:
+                    try:
+                        _, fingerprint = table_signature(db, item["table"])
+                    except duckdb.CatalogException:
+                        item.update(
+                            status="missing",
+                            reason="Table unavailable in period database",
+                        )
+                        continue
+                    if fingerprint != item["fingerprint"]:
+                        item.update(
+                            status="stale",
+                            reason="Table no longer matches its validated output",
+                        )
         for parent in parents:
+            if plan is not None and parent in plan and not available(plan[parent]):
+                if report_base is not None:
+                    continue
+                raise ValueError(
+                    f"Rerun {parent!r} before {name!r}: {plan[parent]['reason']}"
+                )
             producer = declarations[parent]
             if producer is None:
                 raise ValueError(unavailable_message(parent))
             artifact = self._artifact(
                 workspace, parent, producer, report_base=report_base
             )
+            if (
+                report_base is not None
+                and plan is not None
+                and (parent not in plan or artifact.table != plan[parent].get("table"))
+            ):
+                raise ValueError(f"Unverified report input {parent!r}")
             if artifact.type not in producer.output_types:
                 raise ValueError(
                     f"{parent!r} produced {artifact.type!r}, expected {producer.output_types}"
@@ -432,13 +481,10 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 with duckdb.connect(
                     str(workspace.database_path), read_only=True
                 ) as connection:
-                    result = connection.execute(
-                        f"SELECT * FROM {table_identifier(table)} LIMIT 0"
-                    )
+                    columns, fingerprint = table_signature(connection, table)
                     metadata["table"] = table
-                    metadata["table_columns"] = json.dumps(
-                        [column[0] for column in result.description]
-                    )
+                    metadata["table_columns"] = json.dumps(columns)
+                    metadata["output_version"] = fingerprint
         if consumer.output_types and not isinstance(self.steps[name], AddOnStep):
             metadata["artifact_type"] = consumer.output_types[0]
         return metadata
@@ -668,6 +714,8 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                     for other_name, model in dbt_models.items()
                     if other_name != name
                 }
+            if isinstance(step, ExcelReportStep):
+                run_kwargs["defaults"] = self.publication
             run = partial(step.run, **run_kwargs)
             if isinstance(step, AddOnStep) and (
                 registration := registry.get(step.type)

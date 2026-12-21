@@ -218,7 +218,18 @@ class AnalystUITest(unittest.TestCase):
         failed = self.workspace.runs()[0]
         self.assertEqual(failed["status"], "FAILURE", failed["console"])
         self.assertEqual(failed["nodes"]["summary"], "FAILURE")
-        self.assertEqual(failed["nodes"]["report"], "SKIPPED")
+        self.assertEqual(failed["nodes"]["report"], "SUCCESS", failed["console"])
+        detail = failed["publications"]["report"]
+        self.assertTrue(detail["partial"])
+        self.assertEqual(detail["inputs"]["summary"]["status"], "failed")
+        self.assertEqual(detail["inputs"]["totals"]["status"], "skipped")
+        self.assertEqual(detail["inputs"]["product_catalog"]["status"], "success")
+        partial = load_workbook(output.with_suffix(".partial.xlsx"), data_only=True)
+        try:
+            self.assertEqual(partial["Product Catalog"]["A4"].value, "GDT")
+            self.assertIn("processed.totals", partial.active["B5"].value)
+        finally:
+            partial.close()
         self.assertEqual(output.read_bytes(), original)
         self.assertEqual(len(self.workspace.runs()), 2)
 
