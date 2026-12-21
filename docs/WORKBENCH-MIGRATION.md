@@ -21,10 +21,9 @@ before opening the updated application.
    ```
 
    This rename alone leaves `attributes` and `settings.json` unchanged. New reports and saves already use the new path.
-3. If the sandbox has an `execution/active.json` pointing to a snapshot with the
-   former type, move that pointer into the backup while Workbench is closed.
-   Dagster reads it at startup. The next launch of a report creates a new
-   pointer. Leave `execution/snapshots/` and `runs/` intact. Use the original
+3. Leave `execution/active.json`, `execution/snapshots/` and `runs/` intact.
+   Workbench starts without loading the previous report. On the next run it
+   builds a new snapshot for the current component format. Use the original
    release if you need to load an old snapshot directly.
 4. Reopen the migrated report, save it, and verify its top-level type. Run a
    known test period in a separate sandbox and check the generated workbook.

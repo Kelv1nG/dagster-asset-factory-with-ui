@@ -1,15 +1,20 @@
 """Template context comes only from directly connected DuckDB assets."""
 
+import json
 import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
 
 import duckdb
-from excel_template_writer.diagnostics import TemplateRenderError
+from excel_template_writer.diagnostics import (
+    TemplateCompilationError,
+    TemplateRenderError,
+)
 from openpyxl import Workbook, load_workbook
 
 from report_workbench.components.excel_report import ExcelReportStep
+from report_workbench.report_publication import PublicationSettings
 from report_workbench.report_workspace import Artifact
 from tests.report_helpers import workspace
 
@@ -130,6 +135,57 @@ class ExcelReportTest(unittest.TestCase):
             self.assertEqual(self.values(), [("previous",)])
         self.render(["Value {{ missing }}"], missing_output="blank")
         self.assertEqual(self.values(), [("Value ",)])
+
+    def test_no_eligible_tables_respect_inheritance_and_keep_both_last_good_files(self):
+        self.render(["last complete"])
+        complete = self.output.read_bytes()
+        missing = "{% for row in inputs.sales %}{{ row.amount }}{% endfor %}"
+        self.target = replace(
+            self.target,
+            input_plan={
+                "raw": {
+                    "status": "skipped",
+                    "table": "inputs.sales",
+                    "reason": "upstream failure",
+                }
+            },
+        )
+        inputs = {"raw": Artifact("duckdb", self.target.database_path, "inputs.sales")}
+        metadata = self.render([missing], inputs=inputs)
+        partial = self.output.with_suffix(".partial.xlsx")
+        self.assertEqual(Path(metadata["report_path"]), partial)
+        self.assertTrue(json.loads(metadata["publication"])["partial"])
+        self.assertFalse(self.target.database_path.exists())
+        book = load_workbook(partial)
+        try:
+            self.assertEqual(book.active["A1"].value, missing)
+        finally:
+            book.close()
+        previous = partial.read_bytes()
+        with self.assertRaises(TemplateCompilationError):
+            self.render(["{% invalid %}"], inputs=inputs)
+        with self.assertRaises(TemplateRenderError):
+            self.render([missing], inputs=inputs, missing_output="error")
+        step = ExcelReportStep(
+            depends_on=["raw"],
+            template_path=str(self.template),
+            output_filename="test.xlsx",
+        )
+        with self.assertRaisesRegex(ValueError, "Unavailable report inputs"):
+            step.run(self.target, "report", defaults=PublicationSettings(mode="strict"))
+        self.assertEqual(self.output.read_bytes(), complete)
+        self.assertEqual(partial.read_bytes(), previous)
+
+    def test_unconnected_expression_in_workbench_is_partial_even_with_no_failed_steps(
+        self,
+    ):
+        self.render(["last complete"])
+        self.target = replace(self.target, sandbox_path=self.template.parent)
+        metadata = self.render(["{{ disconnected.total }}"])
+        self.assertEqual(self.values(), [("last complete",)])
+        self.assertEqual(
+            Path(metadata["report_path"]), self.output.with_suffix(".partial.xlsx")
+        )
 
     def test_template_cannot_be_the_output_file(self):
         self.render(["previous"])

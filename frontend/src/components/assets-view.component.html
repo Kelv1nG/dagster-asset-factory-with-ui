@@ -49,6 +49,17 @@
             <td><wb-status-badge [status]="statuses[node.id]"></wb-status-badge></td>
             <td>
               <wb-outlook-origin [file]="item1.file"></wb-outlook-origin>
+              @if (item1.partial; as partial) {
+                <div class="file-actions">
+                  <small>Latest partial workbook</small>
+                  @if (partial.available !== false) {
+                    <a [href]="partial.url" download [title]="partial.path">{{ partial.name }}</a>
+                  } @else {
+                    <span class="muted">File unavailable</span>
+                  }
+                </div>
+                @if (file) { <small>Last complete workbook</small> }
+              }
               @if (file) {
                 @if (file.mail_status === 'no_match') {
                   <small>No email matched the latest search. This file is from an earlier run.</small>
@@ -107,7 +118,7 @@
                 } @else {
                   <small class="output-path">{{ file.path }}</small>
                 }
-              } @else {
+              } @else if (!item1.partial) {
                 <span class="muted">No file yet</span>
               }
             </td>

@@ -14,9 +14,9 @@ is a separate change.
    supports preserving missing repeat blocks. Refresh the installed package with
    `uv sync --locked --reinstall-package excel-template-writer`. Packaged users
    need a build that includes that writer.
-3. If `execution/active.json` in the sandbox points at an incompatible snapshot,
-   move the pointer into the backup while the app is closed. The next report
-   launch sets a new pointer. Keep snapshots and run history intact.
+3. Leave the sandbox's `execution/active.json`, snapshots and run history
+   intact. Workbench loads a report only when you run it. Migrate the saved
+   definition and workbook before running that report.
 
 ## Replace each query
 
@@ -72,11 +72,12 @@ See [the dbt profile and model setup](DBT.md). Excel retains `{{ report_name }}`
   produces nine workbooks including the source copy and previews. October 2026
   totals 1400 and November totals 200.
 - Check zero and duplicate matches for single-row lookups. Both fail the SQL
-  node and skip dependent nodes. Staging and rollback can temporarily require
-  space for two extra copies of the period database.
+  node and skip dependent transforms. Workbench can still publish a partial
+  workbook. Staging and rollback can temporarily require space for two extra
+  copies of the period database.
 - Choose the missing-output policy before enabling delivery. The default
   `preserve` leaves unresolved output tags and repeat blocks in the workbook.
-  `blank` clears them and `error` fails the render. A report-only run can read
-  previous period-specific results after a failed transform. Use a full run
-  to validate the new configuration. [Phase 2](todo/02-partial-publication.md)
-  covers future freshness checks and publication after failures.
+  `blank` clears them and `error` fails the render. Check the
+  [publication defaults](REPORTS.md#publication-and-freshness). Workbench
+  reserves `.partial.xlsx` for incomplete reports and delivers complete files
+  only by default. Rebuild old tables with a full run to record their versions.

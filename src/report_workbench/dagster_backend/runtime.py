@@ -19,14 +19,10 @@ from report_workbench.dagster_backend.models import EngineUnavailable
 from report_workbench.dagster_backend.owned_process import OwnedProcessTree
 from report_workbench.report_library import atomic_text
 
-ENTRY = """from pathlib import Path
-import dagster as dg
-descriptor = Path(__file__).with_name('active.json')
-if descriptor.exists():
-    from report_workbench.dagster_backend.definitions import load_definitions
-    defs = load_definitions(descriptor)
-else:
-    defs = dg.Definitions()
+# Start with an empty repository even if the last report now references
+# unavailable components. SnapshotCatalog.activate installs the report loader.
+BOOTSTRAP = """import dagster as dg
+defs = dg.Definitions()
 """
 
 
@@ -88,7 +84,7 @@ class DagsterRuntime:
         if settings["run_launcher"]["class"] != "DefaultRunLauncher":
             raise ValueError("This local app requires the local DefaultRunLauncher")
         config.write_text(yaml.safe_dump(settings), encoding="utf-8")
-        (folder / "code_location.py").write_text(ENTRY, encoding="utf-8")
+        atomic_text(folder / "code_location.py", BOOTSTRAP)
         workspace = folder / "workspace.yaml"
         workspace.write_text(
             yaml.safe_dump(

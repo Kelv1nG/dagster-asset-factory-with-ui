@@ -127,6 +127,7 @@ class ReportWorkspace:
     run_id: str | None = None
     launch_id: str | None = None
     inputs: dict[str, Artifact] = field(default_factory=dict, compare=False)
+    input_plan: dict | None = None
     staging_path: Path | None = None
     variant: str | None = None
 
@@ -320,6 +321,7 @@ class ReportWorkspace:
             launch_id,
             files,
             variant=self.variant,
+            partial=bool(metadata.get("partial")),
             report_fingerprint=str(metadata["report_fingerprint"])
             if metadata.get("report_fingerprint")
             else None,
@@ -501,18 +503,42 @@ def component_definitions(
             workspace = replace(
                 workspace,
                 run_id=context.run.run_id,
-                launch_id=context.run.tags.get("analyst_launch"),
+                launch_id=context.run.tags.get("workbench/parent_launch")
+                or context.run.tags.get("analyst_launch"),
             )
+            journal_data = {}
+            if (
+                workspace.sandbox_path
+                and workspace.launch_id
+                and len(asset_key.path) == 2
+            ):
+                if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", workspace.launch_id):
+                    raise ValueError("Invalid launch ID")
+                journal = (
+                    workspace.sandbox_path / "runs" / (workspace.launch_id + ".json")
+                )
+                if journal.exists():
+                    journal_data = json.loads(journal.read_text(encoding="utf-8"))
+                    plan = journal_data.get("input_plans", {}).get(asset_key.path[-1])
+                    workspace = replace(workspace, input_plan=plan)
+                if (
+                    context.run.tags.get("workbench/parent_launch")
+                    and workspace.input_plan is None
+                ):
+                    raise ValueError("Missing input selection for partial render")
             mail_inputs = validate_paths(workspace) if validate_paths else None
             workspace.create(mail_inputs)
             with publication_transaction():
                 metadata = run(workspace)
                 receipts = []
                 if workspace.output_policy is not None:
-                    launch_id = context.run.tags["analyst_launch"]
+                    launch_id = workspace.launch_id
+                    assert launch_id
                     receipts = workspace.record_publications(
                         metadata, asset_key, launch_id
                     )
+            if receipts and len(asset_key.path) == 3:
+                metadata["output_version"] = receipts[0]["sha256"]
             if metadata.get("mail_outcome") == "matched":
                 origin = (
                     "manual MSG"
@@ -550,16 +576,17 @@ def component_definitions(
                 from report_workbench.report_delivery import DeliveryStore
 
                 try:
-                    journal = workspace.sandbox_path / "runs" / (launch_id + ".json")
-                    plans = json.loads(journal.read_text(encoding="utf-8")).get(
-                        "delivery_plans", {}
+                    plan = journal_data.get("delivery_plans", {}).get(
+                        asset_key.path[-1]
                     )
-                    plan = plans.get(asset_key.path[-1])
-                    if plan:
+                    if plan and (
+                        not metadata.get("partial") or plan.get("partial_path")
+                    ):
                         result = DeliveryStore(workspace.sandbox_path).deliver(
                             receipts[0],
                             Path(plan["path"]),
                             create_period=plan["create_period"],
+                            partial_path=plan.get("partial_path"),
                         )
                         if result["status"] == "failed":
                             context.log.warning(f"Delivery failed: {result['error']}")

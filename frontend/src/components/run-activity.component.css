@@ -4,6 +4,13 @@
   font-size: 12px;
   line-height: 1.5;
 }
+details.file-note {
+  overflow-wrap: anywhere;
+}
+details.file-note summary {
+  color: var(--text);
+  cursor: pointer;
+}
 .delivery-path {
   overflow-wrap: anywhere;
 }

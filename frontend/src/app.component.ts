@@ -338,7 +338,9 @@ export class AppComponent implements AfterViewInit, DoCheck, OnDestroy {
     this.model.foldersOpen = false;
   };
 
-  handleReportOutputSettingsApply = (storage: any) => {
+  handleReportOutputSettingsApply = (storage: any, publication: Record<string,string>) => {
+    if (Object.keys(publication).length) this.model.config.publication = publication;
+    else delete this.model.config.publication;
     if (Object.keys(storage).length || this.model.config.storage_path)
       this.model.config.output_storage = storage;
     else delete this.model.config.output_storage;

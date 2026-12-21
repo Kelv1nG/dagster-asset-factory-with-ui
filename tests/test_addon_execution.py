@@ -230,7 +230,10 @@ class AddOnExecutionTest(unittest.TestCase):
                         outputs = workspace.outputs(report, "2026-10")
                         self.assertTrue(
                             any(
-                                file["name"] == "region_snapshot.xlsx"
+                                # The fixture returns a collection, so the original
+                                # single-row expressions cannot be resolved.
+                                file["name"] == "region_snapshot.partial.xlsx"
+                                and file["partial"]
                                 for file in outputs
                             )
                         )

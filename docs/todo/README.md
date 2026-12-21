@@ -1,8 +1,8 @@
 # Reporting roadmap
 
-Phase 1 makes direct table connections the Excel template context and validates
-single-row SQL outputs. A failed upstream asset still blocks its descendants.
-The following plans describe later work. They are proposals, not current settings.
+Phase 1 connects tables directly to Excel templates. Phase 2 adds
+[partial publication and freshness checks](../REPORTS.md#publication-and-freshness).
+Phases 3 and 4 describe planned work.
 
 1. [Phase 2 — Partial publication and freshness](02-partial-publication.md)
 2. [Phase 3 — Report cycles, retries and revisions](03-report-cycles.md)

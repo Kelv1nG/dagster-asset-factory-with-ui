@@ -230,12 +230,32 @@ directory segment. For example, `{period}/{report}/{stage}` groups reports by
 period instead. Literal segments such as `exports/` are allowed. The preview is
 validated by the same resolver as execution; it does not create directories.
 
-On an open report, **Output settings** overrides the output folder, folder
+On an open report, **Report settings** overrides the output folder, folder
 layout, or both for that report. Leave a field blank to inherit the app setting.
 The preview lists the four generated folders for the selected period and variant. Apply the
 changes to the draft, then save the report. Overrides on shared reports apply
 to everyone running that definition, so use a path accessible to each runner.
 Earlier runs keep their registered file paths.
+
+### Publication settings
+
+Open **Report settings** to choose defaults for all Excel nodes. Select a node
+to override a choice or choose **Inherit** to use the displayed default again.
+Apply changes to the draft and save the report.
+
+- **Generate a partial workbook** uses the successful connected inputs even if
+  a different branch fails. **Strict** requires all connected tables.
+- **Missing template values** controls what happens to missing expressions and
+  loops. Preserve their text by default, leave blanks or fail the report.
+- **Complete workbooks only** is the default delivery policy. **Include partial
+  workbooks** also copies the separate `.partial.xlsx` file to the delivery
+  folder. A partial file can contain unresolved text and incomplete figures.
+
+In **Run Activity**, expand the workbook to see which inputs were used or
+reused, why others were omitted, and the first 30 template diagnostics. The run
+still shows failures for upstream nodes. **Assets** keeps the last complete
+workbook and latest partial workbook available separately. Rebuild changed or
+failed inputs before rerunning just the report to produce a complete workbook.
 
 On an **Excel Report** node, **Output filename** accepts expressions such as
 `Sales_{{ reporting_period.business_end:YYYY-MM-DD }}.xlsx`. The preview shows
@@ -353,8 +373,8 @@ must contain all required months; folder naming does not aggregate data.
   when they are unavailable from settings. Previously discovered fields
   describe the last successful run for that selection.
 - **Missing template values** defaults to **Preserve template text**. Choose
-  **Leave blank** or **Fail report** as needed. A failed upstream step still
-  blocks dependent steps. Move existing report queries into SQL transforms
+  **Leave blank** or **Fail report** as needed. See [publication settings](#publication-settings).
+  Move existing report queries into SQL transforms
   using the [migration guide](TABLE-BINDING-MIGRATION.md).
 - Select a node and choose **Rename** to change its asset name after creation.
   Source links and step dependencies follow the new name. Its workbook filename,

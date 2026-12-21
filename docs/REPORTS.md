@@ -594,16 +594,67 @@ Use simple identifiers for both parts of each destination. Names beginning with
 in SQL. The built-in values `report_name` and `partition`, plus `run.variant`
 when configured, are available even without any connected tables.
 
-`missing_output` defaults to `preserve`. Missing output expressions and unresolved
-repeat blocks keep their template text. Use `blank` to clear them or `error`
-to reject the render. Invalid expressions and missing conditions can still fail.
-A missing connected table is an execution error. A failed upstream asset blocks
-its descendants in a full run. Running only the report reads the selected
-period's existing tables and does not check freshness. A failed render leaves
-the last published workbook intact.
+## Publication and freshness
 
-See [migrating SQL bindings](TABLE-BINDING-MIGRATION.md) and the
-[partial publication plan](todo/02-partial-publication.md).
+Workbench generates **partial workbooks by default**. If `raw` succeeds and
+`summary` fails, an Excel node with `depends_on: [raw, summary]` can still use
+`raw`. With only `summary` connected, the workbook gets the built-ins and no
+tables. A successful empty table is available and produces zero iterations.
+
+Set these defaults under `attributes`. Each Excel node can override individual
+settings. Omit an override to inherit the report setting.
+
+```yaml
+publication:
+  mode: partial
+  missing_output: preserve
+  delivery: complete_only
+```
+
+| Report setting | Excel node override | Choices |
+| --- | --- | --- |
+| `mode` | `publication_mode` | `partial` renders available inputs. `strict` requires every direct table to be current. |
+| `missing_output` | `missing_output` | `preserve` keeps missing output tags and repeat blocks, `blank` clears them, `error` rejects them. |
+| `delivery` | `delivery_policy` | `complete_only` or `include_partial`. Both require a configured `delivery_folder` for a copy. |
+
+A missing table and a missing expression are different checks. A disconnected
+table referenced by the template can still cause a missing expression even when
+every connected producer succeeded. To require both complete inputs and fully
+resolved tags, use `strict` and `error` together. Invalid directives, malformed
+templates and unknown conditions still fail. A render failure preserves both
+previous files.
+
+Workbench reserves `.partial.xlsx` for incomplete publications. For example,
+`sales.xlsx` and `sales.partial.xlsx` are separate, replaceable files. Missing
+inputs or writer diagnostics for missing values or null collections mark a
+workbook partial. This also applies to configured blanks. Complete-only delivery
+keeps partials local to the output folder. When enabled, partial delivery uses
+the distinct partial filename. Downstream processors cannot consume a partial
+workbook as a complete result.
+
+### Which results are eligible?
+
+- During a full Workbench run, normal Dagster dependencies block transforms on
+  a failed branch. After upstream results settle, Workbench selects only skipped
+  Excel nodes in partial mode for one render-only attempt. That attempt uses
+  validated direct tables from the same run. A failed render is never retried
+  as a partial. The original run stays failed even if a partial workbook succeeds.
+  Cancellation prevents a new attempt.
+- On a selected-node run, Workbench checks the latest attempt, node settings,
+  SQL project and input versions in the same report location, period and variant.
+  Replacing an input with changed data invalidates derived tables until rebuilt.
+  A changed layout or an identical successful import can keep results eligible.
+  Workbench verifies the actual DuckDB contents against saved fingerprints.
+  The original external file is read again when its source runs.
+- Existing results from before this feature lack validation records. Run the
+  full report once after upgrading. A report-only run with no eligible inputs
+  can still produce a partial file. Strict mode requires rebuilding missing inputs.
+- The Workbench service coordinates partial runs. Calling Dagster materialization
+  directly still follows Dagster's normal dependency rules. There is no automatic
+  retry of failed producers or scheduled publication in this phase.
+
+See [migrating SQL bindings](TABLE-BINDING-MIGRATION.md) and
+[report settings and run details](UI.md#publication-settings).
 
 ## Migrating standalone component configuration
 

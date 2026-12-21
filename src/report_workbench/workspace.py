@@ -221,19 +221,23 @@ class Workspace:
         refresh_mail: bool = False,
         variant: str | None = None,
     ) -> dict:
-        return self.execution.launch(
-            report_id,
-            month,
-            location,
-            revision,
-            asset_id=asset_id,
-            variant=variant,
-            refresh_mail=refresh_mail,
-        )
+        try:
+            return self.execution.launch(
+                report_id,
+                month,
+                location,
+                revision,
+                asset_id=asset_id,
+                variant=variant,
+                refresh_mail=refresh_mail,
+            )
+        finally:
+            # An ambiguous submission must also be reconciled.
+            self.batch_runs.wake.set()
 
     def start_engine(self):
         service = self.execution.start()
-        self.batch_runs.start()
+        self.batch_runs.start(watch_manual=True)
         return service
 
     def cancel(self, launch_id: str) -> dict:

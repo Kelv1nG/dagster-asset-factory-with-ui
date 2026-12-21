@@ -15,6 +15,12 @@ export class RunActivityComponent implements DoCheck {
 
   @Input() files: any;
 
+  get publications() {
+    return Object.entries(this.run?.publications || {}).map(([name, result]: [string, any]) => ({
+      name, ...result, inputs: Object.values(result.inputs || {}) as any[],
+    }));
+  }
+
   get missedMail(): string[] {
     return Object.keys(this.run?.mail_outcomes || {})
       .filter(id => this.run.mail_outcomes[id] === 'no_match' && this.run.nodes?.[id] === 'SUCCESS')

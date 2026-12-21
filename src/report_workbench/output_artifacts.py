@@ -222,6 +222,7 @@ class ArtifactStore:
         *,
         published_at: int | None = None,
         report_fingerprint: str | None = None,
+        partial: bool = False,
         mail_digest: str | None = None,
         mail_revision: str | None = None,
         mail_files: dict[str, str] | None = None,
@@ -290,6 +291,7 @@ class ArtifactStore:
                     "run_id": launch_id,
                     "stage": stage,
                     "name": path.name,
+                    **({"partial": True} if partial and stage == "reports" else {}),
                     "artifact_type": "mail"
                     if mail_digest or mail_info.get("mail_role") == "metadata"
                     else path.suffix.lower()[1:],
@@ -371,6 +373,7 @@ class ArtifactStore:
                     item.get("variant"),
                     item["stage"],
                     item["asset_id"],
+                    item.get("partial", False),
                 )
                 # The JSON and optional HTML belong to one replaceable publication.
                 group = item.get("publication_group", item["id"])
@@ -492,6 +495,7 @@ class ArtifactStore:
                     entry["asset_id"],
                     entry.get("variant"),
                     entry.get("mail_role"),
+                    entry.get("partial", False),
                 )
             ] = entry
         files = []
@@ -521,6 +525,7 @@ class ArtifactStore:
                         key: entry[key]
                         for key in (
                             "artifact_type",
+                            "partial",
                             "mail_role",
                             "fallback_location",
                             "mail_revision",
@@ -608,6 +613,10 @@ class ArtifactStore:
                 item["id"],
             ),
         )
+        if latest.get("partial"):
+            raise ValueError(
+                f"Run {asset_id!r} successfully with complete inputs before using its workbook"
+            )
         path = self._verified_path(latest, self._current_ids(all_entries))
         actual = latest.get("artifact_type", path.suffix.lower()[1:])
         if (
@@ -770,6 +779,10 @@ class ArtifactStore:
                         )
                     except (KeyError, ValueError):
                         continue
+                    if entry.get("publications", {}).get(asset, {}).get("partial"):
+                        from report_workbench.report_publication import partial_filename
+
+                        filename = partial_filename(filename)
                     outputs.append(("reports", filename))
                 elif not any(item[:2] == (asset, "processed") for item in known):
                     if actual := self._recorded_type(entry["id"], "processed", asset):
@@ -812,6 +825,9 @@ class ArtifactStore:
                         entry["id"],
                         [(stage, path)],
                         published_at=when,
+                        partial=bool(
+                            entry.get("publications", {}).get(asset, {}).get("partial")
+                        ),
                         variant=variant,
                     )
                     owned.add(path)

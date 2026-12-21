@@ -1,7 +1,9 @@
 """Render an authored workbook from this report partition's DuckDB results."""
 
 import hashlib
+import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Annotated, Literal
 
 import dagster as dg
@@ -9,10 +11,16 @@ import duckdb
 from excel_template_writer.xlsx import render_workbook
 from pydantic import Field
 
-from report_workbench.inspection_exports import atomic_output
 from report_workbench.period_headers import (
     resolve_path_template,
     resolve_report_filename,
+)
+from report_workbench.publication import protect_output
+from report_workbench.report_publication import (
+    PublicationSettings,
+    available,
+    blocked_inputs,
+    partial_filename,
 )
 from report_workbench.report_workspace import (
     PROJECT_ROOT,
@@ -75,7 +83,9 @@ class ExcelReportStep(dg.Model, dg.Resolvable):
         ),
     ]
     delivery_folder: str | None = None
-    missing_output: Literal["preserve", "blank", "error"] = "preserve"
+    missing_output: Literal["preserve", "blank", "error"] | None = None
+    publication_mode: Literal["strict", "partial"] | None = None
+    delivery_policy: Literal["complete_only", "include_partial"] | None = None
 
     def _context(self, workspace: ReportWorkspace) -> dict:
         context: dict = {
@@ -84,14 +94,19 @@ class ExcelReportStep(dg.Model, dg.Resolvable):
         }
         if workspace.variant is not None:
             context["run"] = {"variant": workspace.variant}
-        if not self.depends_on:
+        names = [
+            name
+            for name in self.depends_on
+            if workspace.input_plan is None or available(workspace.input_plan[name])
+        ]
+        if not names:
             return context
         if not workspace.database_path.is_file():
             raise FileNotFoundError(
                 f"Run upstream assets first: {workspace.database_path}"
             )
         with duckdb.connect(str(workspace.database_path), read_only=True) as connection:
-            for name in self.depends_on:
+            for name in names:
                 artifact = workspace.inputs.get(name)
                 if not artifact or artifact.type != "duckdb" or not artifact.table:
                     raise ValueError(f"Missing connected DuckDB table for {name!r}")
@@ -123,6 +138,7 @@ class ExcelReportStep(dg.Model, dg.Resolvable):
         workspace: ReportWorkspace,
         asset_name: str,
         base_path: Path = PROJECT_ROOT,
+        defaults: PublicationSettings | None = None,
     ) -> dict[str, str | int]:
         """Render the direct inputs and publish the resulting workbook atomically.
 
@@ -147,18 +163,66 @@ class ExcelReportStep(dg.Model, dg.Resolvable):
             raise ValueError("The report output must be different from its template")
         if not template.is_file():
             raise FileNotFoundError(f"Report template does not exist: {template}")
+        policy = defaults or PublicationSettings()
+        plan = workspace.input_plan
+        if plan is None:
+            plan = {
+                name: {"status": "success", "table": item.table}
+                for name, item in workspace.inputs.items()
+                if name in self.depends_on
+            }
+        blocked = blocked_inputs(self.publication_mode or policy.mode, plan)
+        if blocked:
+            raise ValueError("Unavailable report inputs: " + ", ".join(blocked))
+        missing = [name for name, item in plan.items() if not available(item)]
         context = self._context(workspace)
-        # Publish only after a complete render, preserving the last report on failure.
-        with atomic_output(output) as temporary:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=output.parent, prefix=".render-") as directory:
+            temporary = Path(directory) / "render.xlsx"
             result = render_workbook(
-                template, temporary, context, missing_output=self.missing_output
+                template,
+                temporary,
+                context,
+                missing_output=self.missing_output or policy.missing_output,
             )
+            # Unbound workbook expressions are incomplete even when every connected
+            # producer succeeded. Standalone writer calls retain their original path.
+            partial = bool(missing) or (
+                workspace.sandbox_path is not None
+                and any(
+                    issue.code in {"W1301", "W1302"} for issue in result.diagnostics
+                )
+            )
+            if partial:
+                output = workspace.report_path(partial_filename(output.name))
+                if template == output.resolve():
+                    raise ValueError(
+                        "The report output must be different from its template"
+                    )
             fingerprint = None
             if self.delivery_folder and self.delivery_folder.strip():
                 with temporary.open("rb") as workbook:
                     fingerprint = hashlib.file_digest(workbook, "sha256").hexdigest()
+            protect_output(output, staged=temporary)
+        publication = {
+            "partial": partial,
+            "filename": output.name,
+            "missing_inputs": missing,
+            "inputs": {
+                name: {
+                    k: v
+                    for k, v in info.items()
+                    if k in {"table", "status", "reason", "run_id"}
+                }
+                for name, info in plan.items()
+            },
+            "diagnostic_count": len(result.diagnostics),
+            "diagnostics": [str(issue) for issue in result.diagnostics[:30]],
+        }
         return {
             "database_path": str(workspace.database_path),
+            "partial": int(partial),
+            "publication": json.dumps(publication),
             "report_path": str(output),
             "template_path": str(template),
             "diagnostic_count": len(result.diagnostics),

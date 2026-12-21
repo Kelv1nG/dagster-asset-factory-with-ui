@@ -1,9 +1,27 @@
 <dialog #dialogRef (cancel)="handleDialogCancel($event)">
   <form (submit)="handleFormSubmit($event)">
-    <h2>Report output settings</h2>
+    <h2>Report settings</h2>
     @if (!writable) {
       <p>This shared report is read-only.</p>
     }
+    <h3>Publication defaults</h3>
+    <p>Excel reports inherit these settings. Partial workbooks use a separate .partial.xlsx file.</p>
+    @for (option of options; track option.key) {
+      <label class="field">
+        {{ option.label }}
+        <select [id]="option.id" [ngModelOptions]="{ standalone: true }" [disabled]="!writable"
+          [ngModel]="choices[option.key] || option.choices[0].value"
+          (ngModelChange)="choices[option.key] = $event">
+          @for (choice of option.choices; track choice.value) {
+            <option [value]="choice.value">{{ choice.label }}</option>
+          }
+        </select>
+      </label>
+    }
+    @if (choices['delivery'] === 'include_partial') {
+      <p class="notice">Partial workbooks can contain missing data and unresolved template text.</p>
+    }
+    <h3>Storage</h3>
     @if (legacyPath && !storage && !adoptAppSettings) {
       <p>This report uses a legacy storage path. Apply an override or use app settings to run it here.</p>
     }
