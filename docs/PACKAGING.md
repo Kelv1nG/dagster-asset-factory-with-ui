@@ -104,7 +104,7 @@ do not execute package build hooks or download parser binaries.
 
 The runtime is moved to a different folder containing spaces before its own
 interpreter runs the acceptance check. That check imports the native dependencies,
-starts the private Dagster service, executes real dbt through GraphQL, verifies six
+starts the private Dagster service, executes real dbt through GraphQL, verifies nine
 workbook outputs under `output/monthly_sales/2026-10/<stage>` and the October total
 of 1400, reruns only the SQL summary asset,
 cancels a running dbt query, and reruns after cancellation. It also checks that the

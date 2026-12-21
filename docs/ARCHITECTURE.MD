@@ -36,7 +36,7 @@ A report folder contains `defs.yaml`, with a stable `report_id`, named sources, 
 1. A source asset copies an Excel workbook into the selected period's published source folder.
 2. An Excel ingestion step reads a table or worksheet range, writes a DuckDB table, and exports an inspection workbook.
 3. A dbt step selects a model from the configured dbt project and runs its SQL against the period's DuckDB database. A workplace step can also process data at this stage.
-4. A render step evaluates table and scalar bindings against DuckDB and fills an Excel template. Workbench publishes the resulting workbook and can deliver it to a configured folder.
+4. A render step reads directly connected tables from DuckDB and fills an Excel template. Workbench publishes the resulting workbook and can deliver it to a configured folder.
 
 DuckDB carries data between steps. The inspection workbooks show intermediate results in Assets. [Excel ingestion](INGESTION.md) · [dbt integration](DBT.md)
 

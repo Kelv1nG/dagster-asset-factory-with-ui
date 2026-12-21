@@ -4,6 +4,10 @@ The application now ships only the `report_workbench` Python package. Plan the
 report and Windows launcher updates together. Older launchers cannot start this
 release, and Dagster cannot import the former component path.
 
+This guide covers the Python package rename. For reports with manual SQL
+bindings, also follow the [table binding migration](TABLE-BINDING-MIGRATION.md)
+before opening the updated application.
+
 ## Report owners
 
 1. Wait for runs to finish, close Workbench, and back up the affected report
@@ -16,8 +20,7 @@ release, and Dagster cannot import the former component path.
    type: report_workbench.components.report.ReportComponent
    ```
 
-   Keep all `attributes`, nested step types, SQL, bindings, templates, and
-   `settings.json` unchanged. New reports and saves already use the new path.
+   This rename alone leaves `attributes` and `settings.json` unchanged. New reports and saves already use the new path.
 3. If the sandbox has an `execution/active.json` pointing to a snapshot with the
    former type, move that pointer into the backup while Workbench is closed.
    Dagster reads it at startup. The next launch of a report creates a new

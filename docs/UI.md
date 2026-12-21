@@ -67,7 +67,7 @@ type of an existing report, use **Reporting period type** next to the period
 picker and save the report. The picker offers a day, month, quarter, or year
 according to that setting.
 Set the workbook path, worksheet and column headers, then set the report's
-template path and bindings. Replace the starter's `Column1` header with a name
+template path and connect its inputs. Replace the starter's `Column1` header with a name
 from your workbook. You supply the workbook and template; the starter
 does not include sample files. Paths can be absolute, or relative to the report
 folder shown in the header.
@@ -311,8 +311,7 @@ where transaction_date >= cast('{{ var("partition_start") }}' as date)
   and transaction_date < cast('{{ var("partition_end") }}' as date)
 ```
 
-Report-node SELECT bindings use the same pattern with `$partition_start` and
-`$partition_end` parameters instead of dbt's `var(...)`. The source/working tables
+Use a SQL transform to filter by period. The source tables
 must contain all required months; folder naming does not aggregate data.
 
 ## Prototype workflow
@@ -344,17 +343,19 @@ must contain all required months; folder naming does not aggregate data.
   that asset. Choose another asset name if it would reuse an existing model
   name. Custom dbt folders need their own `dbt_project.yml` and `profiles.yml`.
   SQL in an external project is edited in that project rather than in the panel.
-- In a **Report** node, select **Add binding** and enter a name, type, and
-  read-only SELECT query. **Table** returns a list of rows. **Row** requires
-  exactly one row and exposes its columns as `{{ name.column }}`. **Scalar**
-  requires one row and one column and exposes its value as `{{ name }}`.
-  A Row query that returns zero or multiple rows fails with an error naming
-  the binding. Connect the SQL transform that produces the queried table to
-  the Report node so it runs first. For report bindings defined by a template
-  expression, edit the bindings in YAML.
-- Add extraction, transformation, or rendering steps; connect an output port to
-  an input port, or edit the dependency list in the settings panel. Connections
-  control execution order; SQL and query bindings still name their input tables.
+- Under **Expected output**, choose **Single row** for a SQL lookup or total.
+  The transform fails on zero or multiple matches. Use **Table** for lists.
+- In a **Report** node, connect tables using **Inputs** or draw connections on
+  the canvas. Expand a destination in **Available tables** to see its shape,
+  upstream status, and fields. Copy the loop and field expressions into Excel.
+  A single row exposes fields directly. For example, use
+  `{{ processed.totals.total_sales }}`. Run the producer to discover columns
+  when they are unavailable from settings. Previously discovered fields
+  describe the last successful run for that selection.
+- **Missing template values** defaults to **Preserve template text**. Choose
+  **Leave blank** or **Fail report** as needed. A failed upstream step still
+  blocks dependent steps. Move existing report queries into SQL transforms
+  using the [migration guide](TABLE-BINDING-MIGRATION.md).
 - Select a node and choose **Rename** to change its asset name after creation.
   Source links and step dependencies follow the new name. Its workbook filename,
   destination table, SQL model name, and report output filename stay as configured.
