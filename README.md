@@ -67,9 +67,14 @@ src/report_workbench/examples/monthly_sales/
 Start with the [report guide](src/report_workbench/examples/monthly_sales/README.md),
 [configuration](src/report_workbench/examples/monthly_sales/defs.yaml), or
 [SQL model](src/report_workbench/examples/monthly_sales/dbt/models/summary.sql).
-See the [binding migration](docs/TABLE-BINDING-MIGRATION.md) for older
-report definitions and the [reporting roadmap](docs/todo/README.md) for planned
-partial publication, retries and scheduling.
+Workbench publishes a separate `.partial.xlsx` workbook by default when a
+connected table fails or becomes stale. The last complete workbook stays
+available. Delivery defaults to complete workbooks only. Use **Report settings**
+to require all tables or change the missing-value and delivery policies.
+
+See [publication and freshness](docs/REPORTS.md#publication-and-freshness),
+[the binding migration](docs/TABLE-BINDING-MIGRATION.md) and the
+[roadmap for retries and scheduling](docs/todo/README.md).
 
 For a smaller workflow with one native Excel Table, a SQL step that keeps one
 row, and three report values, see the

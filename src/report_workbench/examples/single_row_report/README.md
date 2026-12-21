@@ -16,7 +16,9 @@ For the sample data, that row is `North | 1,250 | 1,000 | 250`.
 
 The `selected_region` SQL step declares `expected_output: single_row`.
 If the filter matches zero or multiple rows, the transform fails and Workbench
-skips the dependent report. The previous table and preview stay intact.
+publishes a separate `region_snapshot.partial.xlsx` with unresolved fields.
+The previous table, preview and complete report stay intact. Strict publication
+mode skips the dependent report instead.
 
 The template uses `{{ processed.selected_region.actual_sales }}`,
 `{{ processed.selected_region.sales_target }}` and `{{ processed.selected_region.variance }}` in

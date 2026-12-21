@@ -105,7 +105,9 @@ between these steps. Declare the inputs explicitly in `depends_on`.
 Missing period databases fail before dbt runs. A skipped model or an empty
 SQL file fails the step even if dbt exits successfully. A materialized table
 with zero rows is valid in `table` mode. Invalid SQL fails the asset and
-blocks its descendants. If a preview export fails, rerun the SQL step.
+blocks dependent transforms. Workbench can still publish a
+[partial report](REPORTS.md#publication-and-freshness) from available inputs.
+If a preview export fails, rerun the SQL step.
 In `table` mode dbt may have already committed its table. In `single_row` mode
 Workbench discards the staged database and keeps the prior preview.
 
