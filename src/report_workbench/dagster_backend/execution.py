@@ -353,6 +353,8 @@ class ExecutionService:
             self.write(entry)
             api = self.start()
             if self.loaded_snapshot != prepared.snapshot_id:
+                # A failed reload can leave the code location empty.
+                self.loaded_snapshot = None
                 self.catalog.activate(prepared)
                 api.reload_location(prepared.snapshot_id)
                 self.loaded_snapshot = prepared.snapshot_id
@@ -492,12 +494,12 @@ class ExecutionService:
             entry["output_policy"],
             self.library.addons.digest,
         )
-        if (
-            self.loaded_snapshot != prepared.snapshot_id
-            and api.job_tags().get("workbench/snapshot_id") != prepared.snapshot_id
-        ):
+        # A fresh engine has no report job. Finish reconciling the old run
+        # without launching new work against a different session's snapshot.
+        if self.loaded_snapshot != prepared.snapshot_id:
             entry["error"] = (
-                "Could not verify the original snapshot for partial publication."
+                "The original report is no longer loaded. Run the report again "
+                "to generate a partial workbook."
             )
             self.write(entry)
             return

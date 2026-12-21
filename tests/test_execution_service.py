@@ -294,6 +294,39 @@ class ExecutionServiceTest(unittest.TestCase):
             self.service.launch("monthly_sales", "2026-10", asset_id="report")
         self.assertEqual(self.api.launch.call_count, 1)
 
+    def test_new_engine_can_finish_history_without_a_loaded_report_job(self):
+        self.service.launch("monthly_sales", "2026-10")
+        self.service.loaded_snapshot = None
+        self.api.job_tags.side_effect = EngineUnavailable("Report job not loaded")
+        self.api.get_run.return_value = self.native("FAILURE")
+        self.api.events.return_value = EventPage(
+            [
+                {
+                    "step_key": "monthly_sales__summary",
+                    "event_type": "STEP_FAILURE",
+                    "time": 1,
+                }
+            ],
+            "final",
+            False,
+        )
+        result = self.service.runs()[0]
+        self.assertEqual(result["status"], "FAILURE")
+        self.assertFalse(self.service.busy())
+        self.api.job_tags.assert_not_called()
+        self.api.launch.assert_called_once()
+
+    def test_failed_activation_does_not_leave_previous_report_marked_loaded(self):
+        self.service.launch("monthly_sales", "2026-10")
+        self.api.get_run.return_value = self.native("SUCCESS")
+        self.service.runs()
+        self.api.reload_location.side_effect = EngineUnavailable("Invalid snapshot")
+        with self.assertRaises(EngineUnavailable):
+            self.service.launch("single_row_report", "2026-10")
+        self.api.reload_location.side_effect = None
+        self.service.launch("monthly_sales", "2026-10")
+        self.assertEqual(self.api.reload_location.call_count, 3)
+
     def test_unknown_render_submission_reconciles_once_and_keeps_original_failure(self):
         entry = self.service.launch("monthly_sales", "2026-10")
         self.api.get_run.return_value = self.native("FAILURE")

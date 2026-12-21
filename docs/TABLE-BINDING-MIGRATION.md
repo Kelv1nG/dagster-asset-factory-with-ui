@@ -14,9 +14,9 @@ is a separate change.
    supports preserving missing repeat blocks. Refresh the installed package with
    `uv sync --locked --reinstall-package excel-template-writer`. Packaged users
    need a build that includes that writer.
-3. If `execution/active.json` in the sandbox points at an incompatible snapshot,
-   move the pointer into the backup while the app is closed. The next report
-   launch sets a new pointer. Keep snapshots and run history intact.
+3. Leave the sandbox's `execution/active.json`, snapshots and run history
+   intact. Workbench loads a report only when you run it. Migrate the saved
+   definition and workbook before running that report.
 
 ## Replace each query
 

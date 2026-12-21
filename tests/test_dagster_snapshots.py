@@ -1,7 +1,9 @@
 """Native job snapshots preserve edits, references, and Local/Shared identity."""
 
+import hashlib
 import json
 import os
+import runpy
 import shutil
 import tempfile
 import unittest
@@ -12,6 +14,7 @@ import dagster as dg
 import yaml
 
 from report_workbench.dagster_backend.definitions import load_definitions
+from report_workbench.dagster_backend.runtime import DagsterRuntime
 from report_workbench.dagster_backend.snapshots import SnapshotCatalog
 from report_workbench.report_library import ReportConflict, write_configuration
 from tests.report_helpers import SeededWorkspace as Workspace
@@ -184,6 +187,68 @@ class DagsterSnapshotsTest(unittest.TestCase):
             (first.snapshot_path / "_templates/report.xlsx").read_bytes(),
             external.read_bytes(),
         )
+
+    def test_startup_ignores_previous_snapshot_until_explicit_activation(self):
+        prepared = self.prepare()
+        self.catalog.activate(prepared)
+        folder = self.workspace.root / "execution"
+        pointer = folder / "active.json"
+        previous = pointer.read_bytes()
+        old = prepared.snapshot_path / "defs.yaml"
+        original = old.read_bytes()
+        old.write_text("type: removed_package.components.report.ReportComponent\n")
+        runtime = DagsterRuntime(self.workspace.root)
+        self.addCleanup(runtime.close)
+        with (
+            patch(
+                "report_workbench.dagster_backend.runtime.OwnedProcessTree.start"
+            ) as start,
+            patch(
+                "report_workbench.dagster_backend.runtime.DagsterApi.ready",
+                return_value=True,
+            ),
+        ):
+            start.return_value.job = None
+            start.return_value.pid = 1234
+            start.return_value.poll.return_value = None
+            runtime.start()
+        entry = folder / "code_location.py"
+        self.assertFalse(runpy.run_path(str(entry))["defs"].assets)
+        self.assertEqual(pointer.read_bytes(), previous)
+        self.assertIn("removed_package", old.read_text())
+        old.write_bytes(original)
+        self.catalog.activate(prepared)
+        with patch.dict(os.environ):
+            defs = runpy.run_path(str(entry))["defs"]
+            self.assertIsNotNone(defs.resolve_job_def("workbench_report"))
+
+    def test_old_snapshot_cache_is_not_reused_for_an_unchanged_report(self):
+        report = self.workspace.report("monthly_sales")
+        root = self.workspace.root
+        values = [
+            "monthly_sales",
+            "local",
+            str((root / "reports/monthly_sales").resolve()),
+            report["revision"],
+            {"root": str(root / "output"), "template": "{report}/{period}/{stage}"},
+        ]
+        legacy_id = hashlib.sha256(
+            json.dumps(values, sort_keys=True).encode()
+        ).hexdigest()
+        cache = root / "execution/snapshots" / legacy_id[:24]
+        (cache / "report").mkdir(parents=True)
+        (cache / "descriptor.json").write_text(
+            json.dumps({"schema": 1, "snapshot_id": legacy_id})
+        )
+        legacy = cache / "report/defs.yaml"
+        legacy.write_text("type: removed_package.components.report.ReportComponent\n")
+        current = self.prepare()
+        self.assertNotEqual(current.snapshot_id, legacy_id)
+        self.assertIn(
+            "report_workbench.components.report.ReportComponent",
+            (current.snapshot_path / "defs.yaml").read_text(encoding="utf-8"),
+        )
+        self.assertIn("removed_package", legacy.read_text())
 
     def test_missing_active_descriptor_loads_empty_bootstrap(self):
         definitions = load_definitions(self.workspace.root / "execution/active.json")

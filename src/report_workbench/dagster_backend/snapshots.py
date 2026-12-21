@@ -18,6 +18,15 @@ from report_workbench.report_library import (
     write_configuration,
 )
 
+# Include the generated definition format in the cache key. Older snapshots
+# can still reference the former component package for an unchanged report.
+SNAPSHOT_SCHEMA = 2
+
+REPORT_LOADER = """from pathlib import Path
+from report_workbench.dagster_backend.definitions import load_definitions
+defs = load_definitions(Path(__file__).with_name("active.json"))
+"""
+
 
 class SnapshotCatalog:
     def __init__(self, root: Path, library: ReportLibrary):
@@ -48,7 +57,14 @@ class SnapshotCatalog:
                     self.root, self.library.settings, config.get("output_storage")
                 )
             ).as_dict()
-            identity_values = [report_id, location, str(source), revision, policy]
+            identity_values = [
+                SNAPSHOT_SCHEMA,
+                report_id,
+                location,
+                str(source),
+                revision,
+                policy,
+            ]
             addons_digest = self.library.addons.digest
             if addons_digest is not None:
                 identity_values.append(addons_digest)
@@ -113,7 +129,7 @@ class SnapshotCatalog:
     @staticmethod
     def descriptor(prepared: PreparedReport) -> dict:
         return {
-            "schema": 1,
+            "schema": SNAPSHOT_SCHEMA,
             "snapshot_id": prepared.snapshot_id,
             "snapshot_path": str(prepared.snapshot_path),
             "report_id": prepared.report_id,
@@ -132,3 +148,4 @@ class SnapshotCatalog:
             atomic_text(
                 self.folder / "active.json", json.dumps(self.descriptor(prepared))
             )
+            atomic_text(self.folder / "code_location.py", REPORT_LOADER)
