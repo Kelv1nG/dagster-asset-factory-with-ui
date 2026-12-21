@@ -2,6 +2,7 @@
 
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -13,7 +14,7 @@ from report_workbench.components.dbt_table import DbtTableStep
 from report_workbench.components.excel_report import ExcelReportStep
 from report_workbench.components.excel_table import ExcelTableStep
 from report_workbench.report_sources import ReportSource
-from report_workbench.report_workspace import PROJECT_ROOT, ReportWorkspace
+from report_workbench.report_workspace import PROJECT_ROOT, Artifact, ReportWorkspace
 
 BUNDLE = PROJECT_ROOT / "src/report_workbench/examples/single_row_report"
 
@@ -28,9 +29,9 @@ class SingleRowReportExampleTest(unittest.TestCase):
             self.assertEqual(
                 [sheet[cell].value for cell in ("C6", "C7", "C8")],
                 [
-                    "{{ selected_region.actual_sales }}",
-                    "{{ selected_region.sales_target }}",
-                    "{{ selected_region.variance }}",
+                    "{{ processed.selected_region.actual_sales }}",
+                    "{{ processed.selected_region.sales_target }}",
+                    "{{ processed.selected_region.variance }}",
                 ],
             )
         finally:
@@ -41,11 +42,8 @@ class SingleRowReportExampleTest(unittest.TestCase):
         report_config = config["steps"]["report"]
         self.assertEqual(report_config["depends_on"], ["selected_region"])
         self.assertEqual(
-            report_config["row_bindings"],
-            {"selected_region": "SELECT * FROM processed.selected_region"},
+            config["steps"]["selected_region"]["expected_output"], "single_row"
         )
-        self.assertFalse(report_config.get("table_bindings"))
-        self.assertFalse(report_config.get("scalar_bindings"))
         with tempfile.TemporaryDirectory(dir=PROJECT_ROOT) as root:
             workspace = ReportWorkspace(
                 Path(root),
@@ -76,7 +74,21 @@ class SingleRowReportExampleTest(unittest.TestCase):
                 )
 
             report = ExcelReportStep.model_validate(report_config)
-            report.run(workspace, "report", base_path=BUNDLE)
+            report.run(
+                replace(
+                    workspace,
+                    inputs={
+                        "selected_region": Artifact(
+                            "duckdb",
+                            workspace.database_path,
+                            selected.target_table,
+                            selected.expected_output,
+                        )
+                    },
+                ),
+                "report",
+                base_path=BUNDLE,
+            )
             output = load_workbook(
                 workspace.report_path("region_snapshot.xlsx"), data_only=True
             )

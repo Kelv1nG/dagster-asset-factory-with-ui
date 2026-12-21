@@ -102,7 +102,7 @@ def read_archive(path: Path) -> dict:
             or acceptance.get("build_id") != build_id
             or acceptance.get("report") != "passed"
             or acceptance.get("report_total") != 1400
-            or acceptance.get("output_workbooks") != 6
+            or acceptance.get("output_workbooks") not in (6, 9)
             or acceptance.get("payload_unchanged") is not True
             or acceptance.get("python_version")
             != metadata.get("runtime", {}).get("python_version")

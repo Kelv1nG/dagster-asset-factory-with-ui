@@ -65,9 +65,6 @@ class CreateReportTest(unittest.TestCase):
                 "depends_on": ["raw"],
                 "template_path": "template.xlsx",
                 "output_filename": "new_report.xlsx",
-                "table_bindings": {},
-                "row_bindings": {},
-                "scalar_bindings": {},
             },
         )
         self.assertEqual(draft["sql"], {})

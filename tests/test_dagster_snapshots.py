@@ -118,7 +118,7 @@ class DagsterSnapshotsTest(unittest.TestCase):
                 os.environ["REPORT_STORAGE_ROOT"],
                 str(self.workspace.root / "output"),
             )
-        self.assertEqual(len(prepared.asset_keys), 6)
+        self.assertEqual(len(prepared.asset_keys), 9)
 
     def test_snapshot_keeps_workbook_date_expressions_until_the_run_month(self):
         report = self.workspace.report("monthly_sales")

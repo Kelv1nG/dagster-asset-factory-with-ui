@@ -12,8 +12,9 @@ import dagster as dg
 import duckdb
 import yaml
 from dagster.components.core.component_tree import ComponentTreeException
+from openpyxl import Workbook, load_workbook
 
-from tests.report_helpers import COLUMN_TYPES, SOURCE
+from tests.report_helpers import BUNDLE, COLUMN_TYPES, SOURCE
 
 
 def source_step(**overrides):
@@ -46,6 +47,57 @@ def load_report(directory, **attributes):
 
 
 class ReportComponentTest(unittest.TestCase):
+    def test_report_only_run_resolves_dbt_alias_and_uses_declared_shape(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            book = Workbook()
+            book.active["A1"] = "{{ processed.regional_sales.amount }}"
+            book.save(root / "template.xlsx")
+            book.close()
+            loaded = load_report(
+                root,
+                report_id="sales",
+                steps={
+                    "summary": {
+                        "type": "dbt_table",
+                        "project_dir": str(BUNDLE / "dbt"),
+                        "dbt_model": "summary",
+                        "expected_output": "single_row",
+                    },
+                    "report": {
+                        "type": "excel_report",
+                        "depends_on": ["summary"],
+                        "template_path": "template.xlsx",
+                        "output_filename": "report.xlsx",
+                    },
+                },
+            )
+            folder = root / "workspaces/sales/2026-10"
+            folder.mkdir(parents=True)
+            with duckdb.connect(str(folder / "data.duckdb")) as db:
+                db.execute("CREATE SCHEMA processed")
+                db.execute(
+                    "CREATE TABLE processed.regional_sales AS SELECT 77 AS amount"
+                )
+            with patch.dict(
+                os.environ, {"REPORT_WORKSPACE_ROOT": str(root / "workspaces")}
+            ):
+                result = dg.materialize(
+                    [
+                        a
+                        for a in loaded.assets or []
+                        if isinstance(a, dg.AssetsDefinition)
+                    ],
+                    selection=[dg.AssetKey(["sales", "report"])],
+                    partition_key="2026-10-01",
+                )
+            self.assertTrue(result.success)
+            output = load_workbook(root / "storage/reports/2026-10/report.xlsx")
+            try:
+                self.assertEqual(output.active["A1"].value, 77)
+            finally:
+                output.close()
+
     def test_workbook_path_dates_survive_definition_loading_with_scoped_templates(self):
         from report_workbench.components.report import ReportComponent
 
@@ -102,8 +154,7 @@ class ReportComponentTest(unittest.TestCase):
                             "depends_on": ["summary"],
                             "template_path": "{{ template }}",
                             "output_filename": "report.xlsx",
-                            "table_bindings": {},
-                            "scalar_bindings": {"total": "{{ query }}"},
+                            "missing_output": "{{ policy }}",
                         },
                     },
                 }
@@ -114,7 +165,7 @@ class ReportComponentTest(unittest.TestCase):
                 "model": "summary",
                 "project": "dbt",
                 "template": "template.xlsx",
-                "query": "SELECT 1",
+                "policy": "blank",
             },
         )
         raw = resolved.steps["raw"].model_dump()
@@ -125,8 +176,8 @@ class ReportComponentTest(unittest.TestCase):
         self.assertEqual(summary["dbt_model"], "summary")
         self.assertEqual(summary["project_dir"], "dbt")
         self.assertEqual(report["template_path"], "template.xlsx")
-        self.assertEqual(report["row_bindings"], {})
-        self.assertEqual(report["scalar_bindings"], {"total": "SELECT 1"})
+        self.assertEqual(report["missing_output"], "blank")
+        self.assertEqual(summary["expected_output"], "table")
 
     def test_step_collection_fields_resolve_dagster_templates(self):
         from report_workbench.components.report import ReportComponent
@@ -147,9 +198,6 @@ class ReportComponentTest(unittest.TestCase):
                             "depends_on": ["summary"],
                             "template_path": "template.xlsx",
                             "output_filename": "report.xlsx",
-                            "table_bindings": "{{ tables }}",
-                            "row_bindings": "{{ rows }}",
-                            "scalar_bindings": "{{ scalars }}",
                         },
                     },
                 }
@@ -157,25 +205,35 @@ class ReportComponentTest(unittest.TestCase):
             scope={
                 "overrides": {"unit_price": "DECIMAL(18,2)"},
                 "upstream": ["raw"],
-                "tables": {"rows": "SELECT * FROM inputs.sales"},
-                "rows": {"selected": "SELECT 1 AS amount"},
-                "scalars": {"total": "SELECT 1"},
             },
         )
         self.assertEqual(
             resolved.steps["raw"].column_types, {"unit_price": "DECIMAL(18,2)"}
         )
         self.assertEqual(resolved.steps["summary"].depends_on, ["raw"])
-        self.assertEqual(
-            resolved.steps["report"].table_bindings,
-            {"rows": "SELECT * FROM inputs.sales"},
-        )
-        self.assertEqual(
-            resolved.steps["report"].row_bindings, {"selected": "SELECT 1 AS amount"}
-        )
-        self.assertEqual(
-            resolved.steps["report"].scalar_bindings, {"total": "SELECT 1"}
-        )
+        self.assertEqual(resolved.steps["report"].depends_on, ["summary"])
+
+    def test_reserved_schema_and_old_sql_bindings_are_rejected(self):
+        from report_workbench.components.excel_report import ExcelReportStep
+
+        report = {"template_path": "template.xlsx", "output_filename": "report.xlsx"}
+        for name in ("table_bindings", "row_bindings", "scalar_bindings"):
+            with self.assertRaisesRegex(ValueError, name):
+                ExcelReportStep.model_validate({**report, name: {}})
+        for table in ("partition.data", "_private.data", "run.data", "inputs._hidden"):
+            with (
+                tempfile.TemporaryDirectory() as root,
+                self.assertRaises(ComponentTreeException) as caught,
+            ):
+                load_report(
+                    root,
+                    report_id="sales",
+                    steps={
+                        "raw": source_step(target_table=table),
+                        "report": dict(report, type="excel_report", depends_on=["raw"]),
+                    },
+                )
+            self.assertIn("reserved or inaccessible", str(caught.exception.__cause__))
 
     def test_duplicate_yaml_step_names_fail_before_a_step_is_discarded(self):
         with tempfile.TemporaryDirectory() as root:
@@ -213,8 +271,6 @@ class ReportComponentTest(unittest.TestCase):
                         "depends_on": ["summary"],
                         "template_path": "template.xlsx",
                         "output_filename": "report.xlsx",
-                        "table_bindings": {},
-                        "scalar_bindings": {},
                     },
                     "summary": {
                         "type": "dbt_table",

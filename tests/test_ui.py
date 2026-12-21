@@ -184,7 +184,15 @@ class AnalystUITest(unittest.TestCase):
         self.assertEqual(run["id"], entry["id"])
         self.assertEqual(run["status"], "SUCCESS", run["console"])
         self.assertEqual(set(run["nodes"].values()), {"SUCCESS"})
-        self.assertEqual(len(run["nodes"]), 6)
+        self.assertEqual(len(run["nodes"]), 9)
+        self.assertEqual(
+            run["table_schemas"]["summary"],
+            {
+                "table": "processed.regional_sales",
+                "columns": ["region", "sales_amount"],
+            },
+        )
+        self.assertIn("sku", run["table_schemas"]["products"]["columns"])
         self.assertTrue(run["logs"])
         output = (
             self.workspace.root
@@ -195,7 +203,7 @@ class AnalystUITest(unittest.TestCase):
         self.assertEqual(book.active.cell(book.active.max_row, 2).value, 1400)
         book.close()
         files = self.workspace.outputs("monthly_sales", "2026-10")
-        self.assertEqual(len(files), 6)
+        self.assertEqual(len(files), 9)
         status, payload = http(
             self.workspace, next(f["url"] for f in files if f["stage"] == "reports")
         )

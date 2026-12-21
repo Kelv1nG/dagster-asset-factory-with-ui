@@ -339,7 +339,7 @@ class ApiTest(unittest.TestCase):
         status, body = http(self.workspace, "/api/outputs?month=2026-10")
         self.assertEqual(status, 200, body)
         files = json.loads(body)
-        self.assertEqual(len(files), 6)
+        self.assertEqual(len(files), 9)
         report = next(item for item in files if item["stage"] == "reports")
         status, workbook = http(self.workspace, report["url"])
         self.assertEqual(status, 200)

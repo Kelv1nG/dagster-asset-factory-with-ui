@@ -42,24 +42,29 @@ attributes:
       type: dbt_table
       depends_on: [raw]
       dbt_model: summary
+      target_table: processed.regional_sales
+
+    product_catalog:
+      type: dbt_table
+      depends_on: [products]
+      dbt_model: product_catalog
+      target_table: processed.product_catalog
+
+    regional_targets:
+      type: dbt_table
+      depends_on: [targets, summary]
+      dbt_model: regional_targets
+      target_table: processed.regional_targets
+
+    totals:
+      type: dbt_table
+      depends_on: [summary]
+      dbt_model: totals
+      target_table: processed.totals
+      expected_output: single_row
 
     report:
       type: excel_report
-      depends_on: [summary, products, targets]
+      depends_on: [summary, product_catalog, regional_targets, totals]
       template_path: template.xlsx
       output_filename: monthly_sales.xlsx
-      table_bindings:
-        regional_sales: SELECT region, sales_amount FROM processed.regional_sales ORDER BY region
-        product_catalog: SELECT sku, product_name, list_price FROM inputs.products ORDER BY product_name
-        regional_targets: |
-          SELECT
-            targets.sales_region AS region,
-            targets.owner,
-            targets.monthly_target AS target_amount,
-            COALESCE(sales.sales_amount, 0) AS actual_sales,
-            COALESCE(sales.sales_amount, 0) - targets.monthly_target AS variance
-          FROM inputs.targets AS targets
-          LEFT JOIN processed.regional_sales AS sales ON sales.region = targets.sales_region
-          ORDER BY targets.sales_region
-      scalar_bindings:
-        total_sales: SELECT COALESCE(SUM(sales_amount), 0) FROM processed.regional_sales

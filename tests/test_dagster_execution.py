@@ -30,7 +30,7 @@ class NativeReportTest(unittest.TestCase):
                 )
                 self.assertEqual(self.wait(api, first), "SUCCESS")
                 self.assertEqual(api.find_launch("whole-report")[0].run_id, first)
-                self.assertEqual(len(workspace.outputs("monthly_sales", "2026-10")), 6)
+                self.assertEqual(len(workspace.outputs("monthly_sales", "2026-10")), 9)
 
                 rerun = api.launch(
                     prepared, "summary-only", "2026-10", (("monthly_sales", "summary"),)
@@ -51,7 +51,7 @@ class NativeReportTest(unittest.TestCase):
                 self.assertTrue(keys)
                 console = "".join(api.logs(key, None).stdout for key in keys)
                 self.assertIn("Running with dbt", console)
-                self.assertEqual(len(workspace.outputs("monthly_sales", "2026-10")), 6)
+                self.assertEqual(len(workspace.outputs("monthly_sales", "2026-10")), 9)
             finally:
                 runtime.close()
                 workspace.close()

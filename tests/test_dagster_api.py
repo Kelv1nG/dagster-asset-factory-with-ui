@@ -107,6 +107,10 @@ class DagsterApiTest(unittest.TestCase):
                         "stepKey": "monthly_sales__summary",
                         "assetKey": {"path": ["monthly_sales", "summary"]},
                         "partition": "2026-10-01",
+                        "metadataEntries": [
+                            {"label": "table", "text": "processed.sales"},
+                            {"label": "table_columns", "text": '["region", "amount"]'},
+                        ],
                     },
                 ],
             }
@@ -119,6 +123,10 @@ class DagsterApiTest(unittest.TestCase):
         )
         self.assertEqual(page.events[1]["asset_key"], ("monthly_sales", "summary"))
         self.assertEqual(page.events[1]["time"], 2)
+        self.assertEqual(
+            page.events[1]["table_schema"],
+            {"table": "processed.sales", "columns": ["region", "amount"]},
+        )
 
     def test_mail_materialization_uses_structured_outcome(self):
         event = {

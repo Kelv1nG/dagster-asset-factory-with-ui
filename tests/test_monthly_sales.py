@@ -18,10 +18,10 @@ class MonthlySalesTest(unittest.TestCase):
         configuration = yaml.safe_load((BUNDLE / "defs.yaml").read_text())
         report = configuration["attributes"]["steps"]["report"]
         self.assertEqual(
-            set(report["table_bindings"]),
-            {"regional_sales", "product_catalog", "regional_targets"},
+            report["depends_on"],
+            ["summary", "product_catalog", "regional_targets", "totals"],
         )
-        self.assertEqual(set(report["scalar_bindings"]), {"total_sales"})
+        self.assertFalse(any(key.endswith("_bindings") for key in report))
         workbook = load_workbook(BUNDLE / "template.xlsx")
         self.addCleanup(workbook.close)
         self.assertEqual(
@@ -29,13 +29,16 @@ class MonthlySalesTest(unittest.TestCase):
             ["Monthly Sales", "Product Catalog", "Regional Targets"],
         )
         self.assertIn(
-            "for sale in regional_sales", workbook["Monthly Sales"]["A4"].value
+            "for sale in processed.regional_sales",
+            workbook["Monthly Sales"]["A4"].value,
         )
         self.assertIn(
-            "for product in product_catalog", workbook["Product Catalog"]["A4"].value
+            "for product in processed.product_catalog",
+            workbook["Product Catalog"]["A4"].value,
         )
         self.assertIn(
-            "for target in regional_targets", workbook["Regional Targets"]["A4"].value
+            "for target in processed.regional_targets",
+            workbook["Regional Targets"]["A4"].value,
         )
 
     def test_monthly_sales_assets_are_loaded_with_configured_dependencies(self):
@@ -47,20 +50,39 @@ class MonthlySalesTest(unittest.TestCase):
         target_key = dg.AssetKey(["monthly_sales", "targets"])
         fetch_key = dg.AssetKey(["monthly_sales", "sources", "sales_pack"])
 
+        totals_key = dg.AssetKey(["monthly_sales", "totals"])
+        catalog_key = dg.AssetKey(["monthly_sales", "product_catalog"])
+        comparison_key = dg.AssetKey(["monthly_sales", "regional_targets"])
         monthly_keys = {
             key for key in graph.get_all_asset_keys() if key.path[0] == "monthly_sales"
         }
         self.assertEqual(
             monthly_keys,
-            {fetch_key, source_key, product_key, target_key, summary_key, report_key},
+            {
+                fetch_key,
+                source_key,
+                product_key,
+                target_key,
+                summary_key,
+                report_key,
+                catalog_key,
+                comparison_key,
+                totals_key,
+            },
         )
         self.assertEqual(graph.get(fetch_key).parent_keys, set())
         self.assertEqual(graph.get(source_key).parent_keys, {fetch_key})
         self.assertEqual(graph.get(product_key).parent_keys, {fetch_key})
         self.assertEqual(graph.get(target_key).parent_keys, {fetch_key})
         self.assertEqual(graph.get(summary_key).parent_keys, {source_key})
+        self.assertEqual(graph.get(totals_key).parent_keys, {summary_key})
+        self.assertEqual(graph.get(catalog_key).parent_keys, {product_key})
         self.assertEqual(
-            graph.get(report_key).parent_keys, {summary_key, product_key, target_key}
+            graph.get(comparison_key).parent_keys, {target_key, summary_key}
+        )
+        self.assertEqual(
+            graph.get(report_key).parent_keys,
+            {summary_key, catalog_key, comparison_key, totals_key},
         )
 
     def test_complete_report_repeats_safely_and_keeps_partition_history(self):
@@ -85,10 +107,11 @@ class MonthlySalesTest(unittest.TestCase):
                 },
             ):
                 with dg.DagsterInstance.get() as instance:
-                    for key, total in [
-                        ("2026-10-01", 1400),
-                        ("2026-10-01", 1400),
-                        ("2026-11-01", 200),
+                    for key, total, actuals in [
+                        ("2026-10-01", 1400, [400, 350, 200, 450]),
+                        ("2026-10-01", 1400, [400, 350, 200, 450]),
+                        ("2026-11-01", 200, [100, 100, 0, 0]),
+                        ("2026-09-01", 0, [0, 0, 0, 0]),
                     ]:
                         folder = root / "workspaces/monthly_sales" / key[:7]
                         manifests = "dbt/*/*/*/manifest.json"
@@ -105,7 +128,7 @@ class MonthlySalesTest(unittest.TestCase):
                         )
                         self.assertTrue(result.success)
                         self.assertEqual(
-                            len(result.get_asset_materialization_events()), 6
+                            len(result.get_asset_materialization_events()), 9
                         )
                         self.assertEqual(
                             len(set(folder.glob(manifests)) - before), 1, key
@@ -124,7 +147,7 @@ class MonthlySalesTest(unittest.TestCase):
                             self.assertEqual(schema["unit_price"], "DECIMAL(18,2)")
                             self.assertEqual(
                                 connection.execute(
-                                    "SELECT SUM(sales_amount) FROM processed.regional_sales"
+                                    "SELECT total_sales FROM processed.totals"
                                 ).fetchone(),
                                 (total,),
                             )
@@ -163,6 +186,9 @@ class MonthlySalesTest(unittest.TestCase):
                             f"inputs/{month}/products.xlsx",
                             f"inputs/{month}/targets.xlsx",
                             f"processed/{month}/summary.xlsx",
+                            f"processed/{month}/product_catalog.xlsx",
+                            f"processed/{month}/regional_targets.xlsx",
+                            f"processed/{month}/totals.xlsx",
                             f"reports/{month}/monthly_sales.xlsx",
                         ):
                             self.assertTrue((storage / name).is_file(), name)
@@ -189,11 +215,10 @@ class MonthlySalesTest(unittest.TestCase):
                                 ("WGT", "Widget", 100),
                             ],
                         )
-                        actuals = (
-                            [400, 350, 200, 450]
-                            if key == "2026-10-01"
-                            else [100, 100, 0, 0]
-                        )
+                        if not total:
+                            self.assertIsNone(workbook.active["A4"].value)
+                            self.assertEqual(workbook.active["A5"].value, "Total sales")
+                            self.assertEqual(workbook.active["B5"].value, 0)
                         expected_targets = [
                             (region, owner, target, actual, actual - target)
                             for (region, owner, target), actual in zip(
@@ -217,7 +242,7 @@ class MonthlySalesTest(unittest.TestCase):
                         )
                         workbook.close()
                 with dg.DagsterInstance.get() as reopened:
-                    self.assertEqual(reopened.get_runs_count(), 3)
+                    self.assertEqual(reopened.get_runs_count(), 4)
 
 
 if __name__ == "__main__":

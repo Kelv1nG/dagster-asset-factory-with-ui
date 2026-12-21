@@ -23,13 +23,10 @@ attributes:
       depends_on: [raw]
       dbt_model: selected_region
       target_table: processed.selected_region
+      expected_output: single_row
 
     report:
       type: excel_report
       depends_on: [selected_region]
       template_path: template.xlsx
       output_filename: region_snapshot.xlsx
-      table_bindings: {}
-      row_bindings:
-        selected_region: SELECT * FROM processed.selected_region
-      scalar_bindings: {}

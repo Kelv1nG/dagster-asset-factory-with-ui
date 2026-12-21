@@ -1,5 +1,6 @@
 """Build a report's asset graph from named steps sharing one report identity."""
 
+import json
 import os
 from dataclasses import replace
 from functools import lru_cache, partial
@@ -8,6 +9,7 @@ from pathlib import Path
 from typing import Annotated, Any, Self
 
 import dagster as dg
+import duckdb
 from pydantic import BaseModel, Field, StrictStr, create_model, field_validator
 
 from report_workbench.addons import (
@@ -23,8 +25,9 @@ from report_workbench.addons import (
 from report_workbench.components.dbt_table import (
     DbtTableStep,
     assert_target_does_not_replace_dbt,
+    planned_model_relations,
 )
-from report_workbench.components.excel_report import ExcelReportStep
+from report_workbench.components.excel_report import ExcelReportStep, template_table
 from report_workbench.components.excel_table import ExcelTableStep
 from report_workbench.outlook_publication import (
     fetch_attachment,
@@ -307,7 +310,12 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
         return declared
 
     def _artifact(
-        self, workspace: ReportWorkspace, parent: str, types: NodeTypes
+        self,
+        workspace: ReportWorkspace,
+        parent: str,
+        types: NodeTypes,
+        *,
+        report_base: Path | None,
     ) -> Artifact:
         """Resolve one input using the same publication identity as the upstream asset."""
         source = parent.startswith("source:")
@@ -332,7 +340,22 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                     raise FileNotFoundError(f"Fetch source {name!r} first: {path}")
                 return Artifact(path.suffix.lower()[1:], path)
         elif types.output_types == ("duckdb",):
-            return Artifact("duckdb", workspace.database_path)
+            step = self.steps[name]
+            if isinstance(step, ExcelReportStep):
+                raise TypeError(f"Expected a table from {name!r}")
+            table = step.target_table
+            if isinstance(step, DbtTableStep):
+                if table is None and report_base is not None:
+                    # A dbt project can set its own schema and alias.
+                    table = planned_model_relations(
+                        workspace,
+                        report_base,
+                        {name: (step.dbt_model, step.project_dir, None)},
+                    )[name]
+                return Artifact(
+                    "duckdb", workspace.database_path, table, step.expected_output
+                )
+            return Artifact("duckdb", workspace.database_path, table)
 
         report = self.steps.get(name) if not source else None
         stage = (
@@ -374,17 +397,23 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
         run,
         name: str,
         parents: list[str],
+        base_path: Path,
         declarations: dict[str, NodeTypes | None],
     ) -> dict[str, str | int]:
         consumer = declarations[name]
         if consumer is None:
             raise ValueError(unavailable_message(self.steps[name].type))
         inputs = {}
+        report_base = (
+            base_path if isinstance(self.steps[name], ExcelReportStep) else None
+        )
         for parent in parents:
             producer = declarations[parent]
             if producer is None:
                 raise ValueError(unavailable_message(parent))
-            artifact = self._artifact(workspace, parent, producer)
+            artifact = self._artifact(
+                workspace, parent, producer, report_base=report_base
+            )
             if artifact.type not in producer.output_types:
                 raise ValueError(
                     f"{parent!r} produced {artifact.type!r}, expected {producer.output_types}"
@@ -392,6 +421,24 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
             consumer.check_input(parent, (artifact.type,), name, actual=True)
             inputs[parent] = artifact
         metadata = run(replace(workspace, inputs=inputs))
+        if consumer.output_types == ("duckdb",):
+            step = self.steps[name]
+            table = (
+                step.target_table
+                if isinstance(step, AddOnStep)
+                else metadata.get("table")
+            )
+            if isinstance(table, str):
+                with duckdb.connect(
+                    str(workspace.database_path), read_only=True
+                ) as connection:
+                    result = connection.execute(
+                        f"SELECT * FROM {table_identifier(table)} LIMIT 0"
+                    )
+                    metadata["table"] = table
+                    metadata["table_columns"] = json.dumps(
+                        [column[0] for column in result.description]
+                    )
         if consumer.output_types and not isinstance(self.steps[name], AddOnStep):
             metadata["artifact_type"] = consumer.output_types[0]
         return metadata
@@ -440,21 +487,6 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
         declared_tables: dict[str, str] = {}
         for name, step in self.steps.items():
             identifier(name)
-            if (
-                self.variants
-                and isinstance(step, ExcelReportStep)
-                and any(
-                    "run" in bindings
-                    for bindings in (
-                        step.table_bindings,
-                        step.row_bindings,
-                        step.scalar_bindings,
-                    )
-                )
-            ):
-                raise ValueError(
-                    f"Rename the run binding in step {name!r}; variant reports reserve it for run.variant"
-                )
             target_table = (
                 step.target_table
                 if isinstance(step, (ExcelTableStep, DbtTableStep, AddOnStep))
@@ -540,6 +572,13 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 producer = declarations[upstream]
                 if producer is not None:
                     consumer.check_input(upstream, producer.output_types, name)
+                    if isinstance(step, ExcelReportStep):
+                        if upstream in declared_tables:
+                            template_table(declared_tables[upstream])
+                        elif not isinstance(self.steps.get(upstream), DbtTableStep):
+                            raise ValueError(
+                                f"Report input {upstream!r} must declare target_table"
+                            )
             if (
                 isinstance(step, ExcelTableStep)
                 and len(parents[name]) + int(step.source_path is not None) != 1
@@ -650,6 +689,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                         run=run,
                         name=name,
                         parents=parents[name],
+                        base_path=context.path,
                         declarations=declarations,
                     ),
                     storage_path=storage,
@@ -658,7 +698,9 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                     variants=self.variants,
                     use_dbt_preflight=bool(dbt_models)
                     and (
-                        isinstance(step, (ExcelTableStep, DbtTableStep))
+                        isinstance(
+                            step, (ExcelTableStep, DbtTableStep, ExcelReportStep)
+                        )
                         or (
                             isinstance(step, AddOnStep)
                             and step.target_table is not None

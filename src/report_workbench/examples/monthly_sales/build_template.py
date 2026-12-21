@@ -30,12 +30,12 @@ def build_template(path: Path) -> None:
     sheet.title = "Monthly Sales"
     sheet["A1"] = "Monthly sales - {{ partition }}"
     _format_sheet(sheet, ["Region", "Sales amount"], [36, 22], "305496")
-    sheet["A4"] = "{% for sale in regional_sales %}{{ sale.region }}"
+    sheet["A4"] = "{% for sale in processed.regional_sales %}{{ sale.region }}"
     sheet["B4"] = "{{ sale.sales_amount }}{% endfor %}"
     sheet["B4"].number_format = "#,##0.00"
     sheet["A5"] = "Total sales"
     sheet["A5"].font = Font(bold=True)
-    sheet["B5"] = "{{ total_sales }}"
+    sheet["B5"] = "{{ processed.totals.total_sales }}"
     sheet["B5"].font = Font(bold=True)
     sheet["B5"].number_format = "#,##0.00"
 
@@ -44,7 +44,7 @@ def build_template(path: Path) -> None:
     _format_sheet(
         products, ["Product code", "Product name", "List price"], [18, 28, 18], "548235"
     )
-    products["A4"] = "{% for product in product_catalog %}{{ product.sku }}"
+    products["A4"] = "{% for product in processed.product_catalog %}{{ product.sku }}"
     products["B4"] = "{{ product.product_name }}"
     products["C4"] = "{{ product.list_price }}{% endfor %}"
     products["C4"].number_format = "#,##0.00"
@@ -57,7 +57,7 @@ def build_template(path: Path) -> None:
         [18, 20, 20, 20, 20],
         "BF9000",
     )
-    targets["A4"] = "{% for target in regional_targets %}{{ target.region }}"
+    targets["A4"] = "{% for target in processed.regional_targets %}{{ target.region }}"
     targets["B4"] = "{{ target.owner }}"
     targets["C4"] = "{{ target.target_amount }}"
     targets["D4"] = "{{ target.actual_sales }}"

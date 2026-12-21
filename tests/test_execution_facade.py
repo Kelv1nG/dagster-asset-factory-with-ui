@@ -20,7 +20,7 @@ class ExecutionFacadeTest(unittest.TestCase):
                 run = workspace.wait_for_run(rerun["id"])
                 self.assertEqual(run["status"], "SUCCESS", run["console"])
                 self.assertEqual(run["nodes"], {"summary": "SUCCESS"})
-                self.assertEqual(len(workspace.outputs("monthly_sales", "2026-10")), 6)
+                self.assertEqual(len(workspace.outputs("monthly_sales", "2026-10")), 9)
                 self.assertEqual(run["backend"], "dagster-api")
             finally:
                 workspace.close()
