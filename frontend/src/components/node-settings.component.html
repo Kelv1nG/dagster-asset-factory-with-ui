@@ -441,12 +441,23 @@
         }
       }
       @if (node.type === 'excel_report') {
-        <wb-report-bindings
-          [settings]="node.settings"
-          [draft]="bindingDraft"
-          [disabled]="busy"
-          [onchange]="handleReportBindingsChange"
-        ></wb-report-bindings>
+        <label class="field">
+          <span>Missing template values</span>
+          <select data-field="missing_output" [disabled]="busy"
+            [ngModelOptions]="{ standalone: true }" [ngModel]="node.settings.missing_output || 'preserve'"
+            (change)="onfield(node, 'missing_output', $any($event).currentTarget.value)">
+            <option value="preserve">Preserve template text</option>
+            <option value="blank">Leave blank</option>
+            <option value="error">Fail report</option>
+          </select>
+          <small>Applies to missing values and loops. A failed upstream node still blocks this report.</small>
+        </label>
+        <wb-available-tables
+          [inputs]="node.settings.depends_on || []"
+          [steps]="config.steps"
+          [schemas]="tableSchemas"
+          [statuses]="statuses"
+        ></wb-available-tables>
       }
       @if (node.type === 'source' && !outlook && !attachment && !node.settings.addon) {
         <label class="field">
@@ -495,6 +506,18 @@
               ? 'The dbt configuration chooses this destination until you set a schema.table name.'
               : 'Use schema.table.'
           }}</small>
+        </label>
+        <label class="field">
+          <span>Expected output</span>
+          <select data-field="expected_output" [disabled]="busy"
+            [ngModelOptions]="{ standalone: true }" [ngModel]="node.settings.expected_output || 'table'"
+            (change)="onfield(node, 'expected_output', $any($event).currentTarget.value)">
+            <option value="table">Table</option>
+            <option value="single_row">Single row</option>
+          </select>
+          <small>{{ node.settings.expected_output === 'single_row'
+            ? 'Requires exactly one row. Reports can reference its fields directly.'
+            : 'Allows any number of rows. Use a loop in the report template.' }}</small>
         </label>
         <label class="field">
           Model SQL
@@ -566,7 +589,7 @@
           </label>
         }
         <p class="inspector-note"
-          >Connect upstream artifacts. SQL and bindings select the DuckDB tables to read.</p
+          >{{ node.type === 'excel_report' ? 'Only directly connected tables are available in the template.' : 'Connect the upstream inputs this step needs.' }}</p
         >
       }
     </div>

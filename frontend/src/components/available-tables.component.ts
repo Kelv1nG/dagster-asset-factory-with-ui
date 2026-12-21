@@ -1,0 +1,54 @@
+import { Component, Input } from '@angular/core';
+import { excelOutputColumns, excelSelectionMode } from '../lib/settings.js';
+import { StatusBadgeComponent } from './status-badge.component';
+
+type TableSchema = { table: string; columns: string[] };
+
+@Component({
+  selector: 'wb-available-tables',
+  templateUrl: './available-tables.component.html',
+  styleUrl: './available-tables.component.css',
+  imports: [StatusBadgeComponent],
+})
+export class AvailableTablesComponent {
+  @Input() inputs: string[] = [];
+  @Input() steps: Record<string, any> = {};
+  @Input() schemas: Record<string, TableSchema> = {};
+  @Input() statuses: Record<string, string> = {};
+
+  copyStatus = '';
+  private resetCopy?: ReturnType<typeof setTimeout>;
+
+  ngOnDestroy() {
+    clearTimeout(this.resetCopy);
+  }
+
+  describe(id: string) {
+    const step = this.steps[id];
+    const previous = this.schemas[id];
+    const name: string = step?.target_table || previous?.table || '';
+    const single = step?.type === 'dbt_table' && step.expected_output === 'single_row';
+    const mode = step && excelSelectionMode(step);
+    const configured: string[] = step?.type === 'excel_table' ? excelOutputColumns(mode, step[mode]) : [];
+    const dynamic = configured.some(column => column.includes('{{'));
+    const discovered = (!configured.length || dynamic) && previous?.table === name;
+    const columns = discovered ? previous.columns : configured.filter(column => !column.includes('{{'));
+    const fields = columns.map(column => {
+      const key = /^[a-zA-Z][a-zA-Z0-9_]*$/.test(column) ? '.' + column : '[' + JSON.stringify(column) + ']';
+      return { column, expression: column.startsWith('_') ? '' : '{{ ' + (single ? name : 'row') + key + ' }}' };
+    });
+    const loop = '{% for row in ' + name + ' %}';
+    return { name, single, fields, loop, discovered, pending: dynamic && !discovered };
+  }
+
+  async copy(expression: string) {
+    try {
+      await navigator.clipboard.writeText(expression);
+      this.copyStatus = 'Expression copied';
+    } catch {
+      this.copyStatus = 'Select the expression and copy it manually.';
+    }
+    clearTimeout(this.resetCopy);
+    this.resetCopy = setTimeout(() => { this.copyStatus = ''; }, 3000);
+  }
+}

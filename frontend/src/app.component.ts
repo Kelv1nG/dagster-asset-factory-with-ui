@@ -297,7 +297,6 @@ export class AppComponent implements AfterViewInit, DoCheck, OnDestroy {
 
   selectRunForView = this.workbench.selectRun.bind(this.workbench);
 
-  updateBindingsForView = this.workbench.updateBindings.bind(this.workbench);
 
   updateFieldForView = this.workbench.updateField.bind(this.workbench);
 

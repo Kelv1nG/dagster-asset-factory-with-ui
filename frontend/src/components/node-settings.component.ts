@@ -17,7 +17,7 @@ import {
 } from '../lib/settings.js';
 import { IconComponent } from './icon.component';
 import { SettingFieldComponent } from './setting-field.component';
-import { ReportBindingsComponent } from './report-bindings.component';
+import { AvailableTablesComponent } from './available-tables.component';
 import { FormsModule } from '@angular/forms';
 import { BodyDisclosureDirective, RevealInvalidDraftDirective } from '../editor-directives';
 
@@ -32,7 +32,7 @@ type PatternEntry = { type: 'header' | 'capture' | 'skip_blank'; name?: string }
     AddOnFieldsComponent,
     AddOnPanelComponent,
     SettingFieldComponent,
-    ReportBindingsComponent,
+    AvailableTablesComponent,
     FormsModule,
     BodyDisclosureDirective,
     RevealInvalidDraftDirective,
@@ -55,7 +55,7 @@ export class NodeSettingsComponent {
 
   @Input() busy: any;
 
-  @Input() bindingDraft: any;
+  @Input() tableSchemas: any;
 
   @Input() month: any;
 
@@ -65,7 +65,7 @@ export class NodeSettingsComponent {
 
   @Input() location: any;
 
-  @Input() onbindings: any;
+  @Input() statuses: any;
 
   @Input() onfield: any;
 
@@ -330,8 +330,4 @@ export class NodeSettingsComponent {
         ? 'No overrides'
         : overrideCount + ' override' + (overrideCount === 1 ? '' : 's');
   }
-
-  handleReportBindingsChange = (entries: any) => {
-    return this.onbindings(this.node, entries);
-  };
 }
