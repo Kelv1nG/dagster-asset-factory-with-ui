@@ -1,5 +1,5 @@
 # One source table, one filtered row, and three fields in the report.
-type: my_project.components.report.ReportComponent
+type: report_workbench.components.report.ReportComponent
 attributes:
   report_id: single_row_report
   period_type: monthly

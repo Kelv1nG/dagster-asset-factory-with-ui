@@ -38,7 +38,7 @@ class CreateReportTest(unittest.TestCase):
         self.assertEqual({path.name for path in folder.iterdir()}, {"defs.yaml"})
         self.assertEqual(
             yaml.safe_load((folder / "defs.yaml").read_text())["type"],
-            "my_project.components.report.ReportComponent",
+            "report_workbench.components.report.ReportComponent",
         )
         draft = self.workspace.report("new_report")
         config = draft["configuration"]

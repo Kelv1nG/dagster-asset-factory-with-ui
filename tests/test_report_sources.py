@@ -312,7 +312,7 @@ class ReportSourceTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             root = Path(root)
             (root / "defs.yaml").write_text(
-                "type: my_project.components.report.ReportComponent\n"
+                "type: report_workbench.components.report.ReportComponent\n"
                 "attributes:\n"
                 "  report_id: sales\n"
                 "  sources:\n"

@@ -62,7 +62,7 @@ class SourceAddOnTest(unittest.TestCase):
         folder = self.root / "reports/feed"
         folder.mkdir()
         definition = {
-            "type": "my_project.components.report.ReportComponent",
+            "type": "report_workbench.components.report.ReportComponent",
             "attributes": {"report_id": "feed", "sources": {"data": JSON_SOURCE}},
         }
         (folder / "defs.yaml").write_text(yaml.safe_dump(definition), encoding="utf-8")

@@ -38,7 +38,7 @@ checks the published artifact type before opening its file.
 infer every selected column. Supply exactly one of `columns`, `column_pattern`, or `table_name`.
 
 ```yaml
-type: my_project.components.report.ReportComponent
+type: report_workbench.components.report.ReportComponent
 attributes:
   report_id: monthly_sales
   storage_path: null

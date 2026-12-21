@@ -27,7 +27,7 @@ flowchart LR
 | [`ui_static/`](../src/report_workbench/ui_static/), [`tools/`](../tools/), and [`packaging/`](../packaging/) | Built browser assets, release tooling, and the Windows launcher. Browser source lives under `frontend/`. |
 | [`examples/`](../src/report_workbench/examples/), [`tests/`](../tests/), and [`frontend/tests/`](../frontend/tests/) | Runnable report bundles and backend and frontend tests. |
 
-The Python implementation lives under `src/report_workbench/`. The `src/my_project/` package provides compatibility imports for older report definitions. The Excel reader and template writer are separate Python libraries used by the Workbench steps. [Development guide](DEVELOPMENT.md)
+The Python implementation lives under `src/report_workbench/`. The Excel reader and template writer are separate Python libraries used by the Workbench steps. [Development guide](DEVELOPMENT.md)
 
 ## Report model and data flow
 

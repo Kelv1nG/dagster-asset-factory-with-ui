@@ -78,10 +78,10 @@ report's identity.
 
 ## Report configuration
 
-`defs.yaml` declares `type: my_project.components.report.ReportComponent`. Its
+`defs.yaml` declares `type: report_workbench.components.report.ReportComponent`. Its
 attributes contain one stable `report_id`, named `sources`, and a `steps` mapping.
-The old type spelling stays in report files so retained releases can still open
-them after rollback; current application imports use `report_workbench`.
+For existing reports and Windows launchers, follow the
+[migration handoff](docs/WORKBENCH-MIGRATION.md).
 The demo's three inputs use `source: sales_pack` and share one saved workbook.
 `storage_path: null` uses the local default `resources/<report_id>`; an explicit
 path selects a complete report storage folder. Step names become

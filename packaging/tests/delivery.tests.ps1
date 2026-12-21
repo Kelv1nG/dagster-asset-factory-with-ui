@@ -31,17 +31,16 @@ $publisher = Join-Path $testRoot 'p'
 $checks = [ordered]@{
     fresh_install = 'not_run'; duplicate_launch = 'not_run'; independent_sandboxes = 'not_run'
     report_execution = 'not_run'; update_started_during_run = 'not_run'; active_version_reused = 'not_run'
-    reopen_current = 'not_run'; settings_preserved = 'not_run'; saved_report_compatible = 'not_run'
+    reopen_current = 'not_run'; settings_preserved = 'not_run'; saved_report_type = 'not_run'
     offline_cached_launcher = 'not_run'; rollback_after_close = 'not_run'; rollback_report_run = 'not_run'; unc_feed = 'not_run'
 }
 $publisherPython = ''
-$publisherModule = ''
 $movedFeed = ''
 
 function Assert-Delivery($Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
 function Invoke-Maintainer([string[]]$Arguments) {
     Write-Host "Maintainer operation: $($Arguments[0])"
-    $null = & $script:publisherPython -I -B -X utf8 -m $script:publisherModule @Arguments
+    $null = & $script:publisherPython -I -B -X utf8 -m report_workbench.releases @Arguments
     if ($LASTEXITCODE -ne 0) { throw "Maintainer command failed: $Arguments" }
 }
 function Get-Ready([string]$Directory) {
@@ -120,8 +119,6 @@ try {
     $metadata = ConvertFrom-Json ([IO.File]::ReadAllText((Join-Path $publisher 'release.json')))
     $firstId = $metadata.build_id
     $publisherPython = Join-Path $publisher 'python\python.exe'
-    $publisherModule = 'report_workbench.releases'
-    if (@($metadata.wheels | Where-Object { $_.name -ceq 'my-project' }).Count -gt 0) { $publisherModule = 'my_project.releases' }
     Invoke-Maintainer @('init', '--feed', $feed)
     Invoke-Maintainer @('publish', '--archive', $first, '--feed', $feed)
     $initial = Open-TestWorkbench ($sandbox + '\')
@@ -170,8 +167,8 @@ try {
         $updatedDraft = Invoke-LocalApi "$($updated.Url)/api/report?report=monthly_sales&location=local"
         $null = Invoke-LocalApi "$($updated.Url)/api/report?report=monthly_sales&location=local" 'PUT' $updatedDraft
         $definition = [IO.File]::ReadAllText((Join-Path $sandbox 'reports\monthly_sales\defs.yaml'))
-        Assert-Delivery ($definition -match '(?m)^type:\s*my_project\.components\.report\.ReportComponent\s*$') 'Saving with the renamed app changed the rollback-compatible report type.'
-        $checks.saved_report_compatible = 'passed'
+        Assert-Delivery ($definition -match '(?m)^type:\s*report_workbench\.components\.report\.ReportComponent\s*$') 'Saved report does not use the Workbench component type.'
+        $checks.saved_report_type = 'passed'
         Close-TestWorkbench $sandbox
     }
     $movedFeed = "$feed-offline"

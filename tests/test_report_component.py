@@ -35,7 +35,7 @@ def load_report(directory, **attributes):
     (path / "defs.yaml").write_text(
         yaml.safe_dump(
             {
-                "type": "my_project.components.report.ReportComponent",
+                "type": "report_workbench.components.report.ReportComponent",
                 "attributes": attributes,
             },
             sort_keys=False,
@@ -73,11 +73,7 @@ class ReportComponentTest(unittest.TestCase):
             resolved.steps["raw"].source_path, "incoming/sales_" + token + ".xlsx"
         )
 
-    def test_legacy_component_path_loads_renamed_component(self):
-        from my_project.components.report import ReportComponent as LegacyComponent
-        from report_workbench.components.report import ReportComponent
-
-        self.assertIs(LegacyComponent, ReportComponent)
+    def test_workbench_component_loads_from_yaml(self):
         with tempfile.TemporaryDirectory() as root:
             loaded = load_report(
                 root,
@@ -185,7 +181,7 @@ class ReportComponentTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root)
             (path / "defs.yaml").write_text(
-                "type: my_project.components.report.ReportComponent\n"
+                "type: report_workbench.components.report.ReportComponent\n"
                 "attributes:\n"
                 "  report_id: sales\n"
                 "  steps:\n"

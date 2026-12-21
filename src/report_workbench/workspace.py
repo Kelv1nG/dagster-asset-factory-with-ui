@@ -10,7 +10,6 @@ from pathlib import Path
 from uuid import uuid4
 
 import dagster as dg
-import yaml
 
 from report_workbench.addons import load_registry
 from report_workbench.app_runtime import (
@@ -24,7 +23,11 @@ from report_workbench.dagster_backend.execution import ExecutionService
 from report_workbench.output_artifacts import ArtifactStore
 from report_workbench.output_ownership import sandbox_owner
 from report_workbench.periods import PeriodType
-from report_workbench.report_library import ReportLibrary, copy_bundle
+from report_workbench.report_library import (
+    ReportLibrary,
+    configuration_yaml,
+    copy_bundle,
+)
 from report_workbench.report_workspace import identifier
 from report_workbench.ui_worker import write_json
 
@@ -130,13 +133,9 @@ class Workspace:
         return self.execution.busy()
 
     def validate(self, configuration: dict) -> None:
-        document = {
-            "type": "my_project.components.report.ReportComponent",
-            "attributes": configuration,
-        }
         result = subprocess.run(
             worker_command("validate"),
-            input=yaml.safe_dump(document, sort_keys=False),
+            input=configuration_yaml(configuration),
             text=True,
             capture_output=True,
             timeout=60,

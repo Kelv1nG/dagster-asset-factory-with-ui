@@ -1,5 +1,5 @@
 # One report identity, named steps, and one DuckDB database per month.
-type: my_project.components.report.ReportComponent
+type: report_workbench.components.report.ReportComponent
 attributes:
   report_id: monthly_sales
   period_type: monthly

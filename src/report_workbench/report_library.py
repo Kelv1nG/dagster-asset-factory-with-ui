@@ -568,14 +568,21 @@ def revision(folder: Path) -> str:
     return digest.hexdigest()
 
 
+def configuration_yaml(configuration: dict) -> str:
+    """Serialize the same Dagster definition for validation, creation and saving."""
+    return yaml.safe_dump(
+        {
+            "type": "report_workbench.components.report.ReportComponent",
+            "attributes": configuration,
+        },
+        sort_keys=False,
+    )
+
+
 def write_configuration(folder: Path, configuration: dict) -> None:
-    document = {
-        "type": "my_project.components.report.ReportComponent",
-        "attributes": configuration,
-    }
     atomic_text(
         folder / "defs.yaml",
-        yaml.safe_dump(document, sort_keys=False),
+        configuration_yaml(configuration),
         create_parent=False,
     )
 
@@ -965,16 +972,7 @@ class ReportLibrary:
                         *targets,
                         *models,
                         (folder / ".ui-layout.json", layout),
-                        (
-                            folder / "defs.yaml",
-                            yaml.safe_dump(
-                                {
-                                    "type": "my_project.components.report.ReportComponent",
-                                    "attributes": configuration,
-                                },
-                                sort_keys=False,
-                            ),
-                        ),
+                        (folder / "defs.yaml", configuration_yaml(configuration)),
                     ]
                 )
             except Exception:

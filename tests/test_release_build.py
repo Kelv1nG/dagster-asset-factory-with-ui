@@ -55,9 +55,12 @@ class ReleaseBuildTest(unittest.TestCase):
             self.assertIn("report_workbench/bootstrap/launcher.ps1", names)
             self.assertIn("report_workbench/bootstrap/Workbench.psm1", names)
             self.assertIn("report_workbench/bootstrap/Open Workbench.cmd", names)
-            self.assertIn("my_project/components/report.py", names)
-            self.assertIn("my_project/ui.py", names)
-            self.assertIn("my_project/packaging_smoke.py", names)
+            self.assertIn("report_workbench/components/report.py", names)
+            self.assertIn("report_workbench/ui.py", names)
+            self.assertFalse(any(name.startswith("my_project/") for name in names))
+            launcher = archive.read("report_workbench/bootstrap/Workbench.psm1")
+            self.assertIn(b"report_workbench.ui", launcher)
+            self.assertIn(b"report_workbench.packaging_smoke", launcher)
             self.assertFalse(any("__pycache__" in name for name in names))
 
     def test_missing_compiled_asset_is_rejected_even_when_index_exists(self):
@@ -72,6 +75,7 @@ class ReleaseBuildTest(unittest.TestCase):
 
     def test_missing_api_module_or_offline_docs_asset_is_rejected(self):
         for omitted in (
+            "report_workbench/components/report.py",
             "report_workbench/api/dependencies.py",
             "report_workbench/dagster_backend/runtime.py",
             "report_workbench/dagster_backend/process_host.py",
@@ -121,7 +125,7 @@ class ReleaseBuildTest(unittest.TestCase):
                 "from excel_data_reader import BodyPolicy; "
                 "assert BodyPolicy.stop_at('END', header='column1').marker_header == 'column1'; "
                 "assert BodyPolicy.stop_before('END', header='column1').marker_header == 'column1'; "
-                "names=['report_workbench.api.app','report_workbench.components.report','my_project.components.report','my_project.ui','my_project.packaging_smoke','excel_data_reader','excel_template_writer']; "
+                "names=['report_workbench.api.app','report_workbench.components.report','report_workbench.ui','report_workbench.packaging_smoke','excel_data_reader','excel_template_writer']; "
                 "print(json.dumps({name:pathlib.Path(importlib.import_module(name).__file__).is_relative_to(root) "
                 "for name in names}))"
             )
@@ -137,9 +141,8 @@ class ReleaseBuildTest(unittest.TestCase):
                 {
                     "report_workbench.api.app": True,
                     "report_workbench.components.report": True,
-                    "my_project.components.report": True,
-                    "my_project.ui": True,
-                    "my_project.packaging_smoke": True,
+                    "report_workbench.ui": True,
+                    "report_workbench.packaging_smoke": True,
                     "excel_data_reader": True,
                     "excel_template_writer": True,
                 },

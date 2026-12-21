@@ -32,7 +32,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/report_workbench", "src/my_project"]
+packages = ["src/report_workbench"]
 force-include = { "pyproject.toml" = "pyproject.toml", "packaging/launcher" = "report_workbench/bootstrap" }
 
 [tool.dg]
