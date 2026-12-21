@@ -37,20 +37,27 @@ class SharedReportTest(unittest.TestCase):
         }
         self.workspace.configure_reports(self.settings)
 
-    def test_saved_report_keeps_component_type_for_older_releases(self):
+    def test_saved_report_uses_workbench_component_type(self):
         draft = self.workspace.report("monthly_sales", "shared")
         draft["sql"]["summary"] = "select 'East' as region, 10 as sales_amount"
         self.workspace.save("monthly_sales", draft, "shared")
         saved = yaml.safe_load(
             (self.shared / "monthly_sales/defs.yaml").read_text(encoding="utf-8")
         )
-        self.assertEqual(saved["type"], "my_project.components.report.ReportComponent")
+        self.assertEqual(
+            saved["type"], "report_workbench.components.report.ReportComponent"
+        )
 
     def test_renamed_sql_asset_saves_and_reloads_with_its_model_file(self):
         draft = self.workspace.report("monthly_sales", "shared")
         config = draft["configuration"]
         config["steps"]["regional_summary"] = config["steps"].pop("summary")
-        config["steps"]["report"]["depends_on"] = ["regional_summary"]
+        for step in config["steps"].values():
+            if "depends_on" in step:
+                step["depends_on"] = [
+                    "regional_summary" if parent == "summary" else parent
+                    for parent in step["depends_on"]
+                ]
         draft["sql"]["regional_summary"] = draft["sql"].pop("summary")
         draft["layout"] = {"regional_summary": {"x": 400, "y": 100}}
 
@@ -58,7 +65,7 @@ class SharedReportTest(unittest.TestCase):
         self.assertNotIn("summary", saved["configuration"]["steps"])
         self.assertEqual(
             saved["configuration"]["steps"]["report"]["depends_on"],
-            ["regional_summary"],
+            ["regional_summary", "product_catalog", "regional_targets", "totals"],
         )
         self.assertEqual(
             saved["sql"]["regional_summary"], draft["sql"]["regional_summary"]
@@ -349,7 +356,7 @@ class SharedReportTest(unittest.TestCase):
         )
         self.assertFalse((folder / "workspaces").exists())
         self.assertEqual(
-            len(self.workspace.outputs("monthly_sales", "2026-10", "shared")), 6
+            len(self.workspace.outputs("monthly_sales", "2026-10", "shared")), 9
         )
         self.assertEqual(
             self.workspace.outputs("monthly_sales", "2026-10", "local"), []

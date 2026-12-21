@@ -2,8 +2,6 @@ import os
 from datetime import UTC, datetime
 from pathlib import Path
 
-import yaml
-
 from report_workbench.report_workspace import PROJECT_ROOT, ReportWorkspace
 from report_workbench.workspace import Workspace
 
@@ -73,25 +71,3 @@ def dbt_component(**overrides):
     }
     fields.update(overrides)
     return DbtTableStep.model_validate(fields)
-
-
-def render_component(**overrides):
-    from report_workbench.components.excel_report import ExcelReportStep
-
-    configuration = yaml.safe_load((BUNDLE / "defs.yaml").read_text())
-    fields = dict(configuration["attributes"]["steps"]["report"])
-    fields["template_path"] = str(BUNDLE / "template.xlsx")
-    fields.update(overrides)
-    return ExcelReportStep.model_validate(fields)
-
-
-def ingest_reference_tables(target):
-    """Load the example's catalog and targets for direct renderer tests."""
-    from report_workbench.components.excel_table import ExcelTableStep
-
-    configuration = yaml.safe_load((BUNDLE / "defs.yaml").read_text())
-    for name in ("products", "targets"):
-        fields = dict(configuration["attributes"]["steps"][name])
-        fields.pop("source")
-        fields["source_path"] = str(SOURCE)
-        ExcelTableStep.model_validate(fields).run(target, name)

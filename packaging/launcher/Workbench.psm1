@@ -253,7 +253,7 @@ function Install-WorkbenchRelease([string]$FeedRoot, [string]$CacheRoot, $Manife
         $metadata = Read-WorkbenchJson (Join-Path $payload 'release.json')
         if ($metadata.schema -ne 1 -or $metadata.platform -cne 'win-x64' -or $metadata.build_id -cne $Manifest.build_id) { throw "Downloaded release identity does not match the manifest." }
         $worker = Start-WorkbenchWorker (Join-Path $payload 'python\python.exe') @(
-            '-I', '-B', '-X', 'utf8', '-m', 'my_project.packaging_smoke', '--imports-only',
+            '-I', '-B', '-X', 'utf8', '-m', 'report_workbench.packaging_smoke', '--imports-only',
             '--release', $payload, '--workspace', (Join-Path $staging 'verification-sandbox'), '--receipt', (Join-Path $staging 'verification.json')
         )
         # First-use imports can be slow in a freshly extracted Windows runtime.
@@ -309,7 +309,7 @@ function Start-WorkbenchApplication([string]$Directory, [string]$Workspace, [str
     [void][IO.Directory]::CreateDirectory((Join-Path $CacheRoot 'Logs'))
     $log = Join-Path $CacheRoot ("Logs\startup-" + [Guid]::NewGuid().ToString('N') + '.log')
     $arguments = @(
-        '-I', '-B', '-X', 'utf8', '-m', 'my_project.ui', '--workspace', $Workspace,
+        '-I', '-B', '-X', 'utf8', '-m', 'report_workbench.ui', '--workspace', $Workspace,
         '--port', '0', '--no-browser', '--startup-log', $log
     )
     $deployment = Join-Path $CacheRoot 'deployment.json'

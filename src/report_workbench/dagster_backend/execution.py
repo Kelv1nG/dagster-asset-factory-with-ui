@@ -507,6 +507,10 @@ class ExecutionService:
                     name = key.removeprefix(entry["report_id"] + "__").replace(
                         "sources__", "source:", 1
                     )
+                    if event.get("table_schema"):
+                        entry.setdefault("table_schemas", {})[name] = event[
+                            "table_schema"
+                        ]
                     if (
                         event.get("mail_outcome")
                         and name.startswith("source:")

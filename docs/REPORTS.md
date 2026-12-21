@@ -3,14 +3,16 @@
 Each report folder contains one `defs.yaml` using `ReportComponent`. The report
 owns its stable identity; its steps contain processing settings and local
 dependencies. The same shape lets a future UI supply report identity once.
-The `my_project` type path is kept for compatibility with existing report files
-and older releases. New application code imports `report_workbench`.
+Use the Workbench component path below for new and existing reports.
+See the [migration handoff](WORKBENCH-MIGRATION.md) for older definitions.
 
 ```yaml
-type: my_project.components.report.ReportComponent
+# One report identity, named steps, and one DuckDB database per month.
+type: report_workbench.components.report.ReportComponent
 attributes:
   report_id: monthly_sales
   period_type: monthly
+  # Local default: resources/<report_id>. Set a complete report folder to override.
   storage_path: null
   sources:
     sales_pack:
@@ -22,32 +24,11 @@ attributes:
       sheet: Sales
       columns: [transaction_id, transaction_date, region, product, quantity, unit_price, status]
       target_table: inputs.sales
+      # Optional overrides: Polars infers every other column across the complete table.
+      # Omit column_types entirely to infer all columns, including unit_price.
       column_types:
         unit_price: DECIMAL(18,2)
 
-    summary:
-      type: dbt_table
-      depends_on: [raw]
-      dbt_model: summary
-
-    report:
-      type: excel_report
-      depends_on: [summary, products, targets]
-      template_path: template.xlsx
-      output_filename: monthly_sales.xlsx
-      table_bindings:
-        regional_sales: SELECT region, sales_amount FROM processed.regional_sales ORDER BY region
-        product_catalog: SELECT sku, product_name, list_price FROM inputs.products ORDER BY product_name
-        regional_targets: |
-          SELECT targets.sales_region AS region, targets.owner,
-                 targets.monthly_target AS target_amount,
-                 COALESCE(sales.sales_amount, 0) AS actual_sales,
-                 COALESCE(sales.sales_amount, 0) - targets.monthly_target AS variance
-          FROM inputs.targets AS targets
-          LEFT JOIN processed.regional_sales AS sales ON sales.region = targets.sales_region
-          ORDER BY targets.sales_region
-      scalar_bindings:
-        total_sales: SELECT COALESCE(SUM(sales_amount), 0) FROM processed.regional_sales
     products:
       type: excel_table
       source: sales_pack
@@ -56,6 +37,7 @@ attributes:
       target_table: inputs.products
       column_types:
         list_price: DECIMAL(18,2)
+
     targets:
       type: excel_table
       source: sales_pack
@@ -64,6 +46,37 @@ attributes:
       target_table: inputs.targets
       column_types:
         monthly_target: DECIMAL(18,2)
+
+    summary:
+      type: dbt_table
+      depends_on: [raw]
+      dbt_model: summary
+      target_table: processed.regional_sales
+
+    product_catalog:
+      type: dbt_table
+      depends_on: [products]
+      dbt_model: product_catalog
+      target_table: processed.product_catalog
+
+    regional_targets:
+      type: dbt_table
+      depends_on: [targets, summary]
+      dbt_model: regional_targets
+      target_table: processed.regional_targets
+
+    totals:
+      type: dbt_table
+      depends_on: [summary]
+      dbt_model: totals
+      target_table: processed.totals
+      expected_output: single_row
+
+    report:
+      type: excel_report
+      depends_on: [summary, product_catalog, regional_targets, totals]
+      template_path: template.xlsx
+      output_filename: monthly_sales.xlsx
 ```
 
 ## Reporting periods
@@ -109,9 +122,8 @@ Run history retains the original key and file paths when the list changes.
 
 Use `{{ run.variant }}` in workbook source paths, Excel sheet or table
 selectors and headers, Outlook subjects and attachment filenames or fallback
-paths, generated report filenames, and workbook template cells. Report-node
-SQL bindings use `$variant`, and dbt models use `var('variant')`. The variant
-value is available when the report runs with a configured key. Keys can use
+paths, generated report filenames, and workbook template cells. In dbt models,
+use `var('variant')`. The variant value is available when the report runs with a configured key. Keys can use
 up to 64 ASCII letters, digits, hyphens, and underscores. Start each key with
 a letter or digit, avoid Windows device names, and use each key only once
 regardless of case.
@@ -119,9 +131,8 @@ regardless of case.
 ## Identity and execution context
 
 `report_id` is an identifier for asset keys, asset grouping, and workspace paths.
-Step keys (`raw`, `summary`, and `report` here) provide the asset names. The
-resulting asset keys remain `monthly_sales/raw`, `monthly_sales/summary`, and
-`monthly_sales/report`. All steps use the report's partition definition and
+Step keys provide asset names. For example, `raw` becomes `monthly_sales/raw`
+and `summary` becomes `monthly_sales/summary`. All steps use the report's partition definition and
 the same DuckDB database for the chosen period and variant. A period-only
 report uses `workspaces/<report_id>/<period>/data.duckdb`. Named sources add fetch
 assets such as `monthly_sales/sources/sales_pack` in the same group and partitions.
@@ -195,8 +206,8 @@ copy stored separately from extracted inputs. Exactly one of source/source_path
 must be configured; its generated snapshot name must not collide with a named source.
 
 The template's built-in `report_name` receives the report ID, preserving the
-existing template API. The built-in `partition` and SQL `$partition_start` /
-`$partition_end` parameters retain their existing meanings.
+existing template API. The built-in `partition` holds the selected period key.
+SQL models can use `var('partition_start')` and `var('partition_end')`.
 
 ### Typed sources and processing nodes
 
@@ -529,7 +540,7 @@ period when the destination file still matches the previous copy.
   start with `processed.<asset_name>`; existing steps without the setting keep
   their dbt-defined relation. `project_dir` defaults to `dbt`. See
   [dbt integration](DBT.md).
-- `excel_report` binds read-only SELECT queries to an authored workbook.
+- `excel_report` renders directly connected DuckDB tables into an authored workbook.
 
 This header selection ends before the row containing `END` in the `transaction_id`
 column. The reader searches that column below the header to the worksheet's apparent
@@ -554,40 +565,45 @@ Step settings retain Dagster's template resolution, including `env()` values and
 expressions returning complete lists or dictionaries. The step `type` is a required
 literal tag. Use a built-in or registered processor ID.
 
-Dependencies control execution order. SQL and query bindings still explicitly
-name the database tables they read; dependencies do not infer those table names.
+SQL models name the tables they read. Declare a dependency on each producer to
+ensure that it runs first.
 
-## Excel report bindings
+## Excel report inputs
 
-An `excel_report` step maps binding names to read-only SELECT queries. Supply
-`table_bindings` and `scalar_bindings` as empty maps when unused.
-`row_bindings` is optional.
+A direct connection to an `excel_report` does two things. It orders execution
+and exposes the producer's DuckDB destination as `schema.table`. Connect each
+table you need, including raw tables used alongside derived ones. An indirect
+ancestor remains outside the template context. Renaming a step keeps the same
+template expressions as long as its destination stays the same.
 
-| Binding | YAML field | Query result in the template |
+| Producer | Template value | Example |
 | --- | --- | --- |
-| Table | `table_bindings` | A list of rows for iteration. |
-| Row | `row_bindings` | Exactly one row with one or more uniquely named columns. Use `{{ name.column }}` to render a field. |
-| Scalar | `scalar_bindings` | Exactly one row and one column. Use `{{ name }}` to render the value. |
+| Excel import, DuckDB table add-on or SQL with `expected_output: table` (default) | Collection of records | `{% for row in inputs.sales %}` then `{{ row.region }}` then `{% endfor %}` |
+| SQL with `expected_output: single_row` | One record | `{{ processed.totals.total_sales }}` |
 
-Binding names must match `[A-Za-z_][A-Za-z0-9_]*` and be unique across all three
-maps. The built-in names `report_name` and `partition` are reserved. Variant
-reports also reserve `run` for `{{ run.variant }}`. Use SQL
-aliases to give Row columns simple identifiers for dot access, or use key access
-such as `{{ name["Sales Target"] }}`. Template expressions forbid column names
-that start with an underscore in both dot and bracket access. Alias those
-columns in SQL to names such as `sales_target`. A Row query that returns zero
-or multiple rows fails with an error naming the binding. A query or template
-failure leaves the previous published workbook intact.
+Use SQL nodes for filtering, ordering, joining, renaming columns and aggregation.
+A table remains a collection even when it has one record. An empty collection
+produces zero iterations. A single-row SQL transform fails if the result has
+zero or multiple rows. The report checks this constraint again on a standalone
+render. See [dbt integration](DBT.md) for publication behavior.
 
-Set `depends_on` to include the SQL transform that produces the relation used
-by the query. The bundled [single-row report example](../src/report_workbench/examples/single_row_report/README.md)
-declares `depends_on: [selected_region]` and uses this binding to render fields
-such as `{{ selected_region.actual_sales }}`.
+Use simple identifiers for both parts of each destination. Names beginning with
+`_` are private. Avoid schemas named `report_name`, `partition`, `run`, `true`,
+`false`, `none`, `null`, `and`, `or` or `not`. Use bracket access such as
+`{{ row["Sales amount"] }}` for column names with spaces. Alias private columns
+in SQL. The built-in values `report_name` and `partition`, plus `run.variant`
+when configured, are available even without any connected tables.
 
-```yaml
-row_bindings:
-  selected_region: SELECT * FROM processed.selected_region
-```
+`missing_output` defaults to `preserve`. Missing output expressions and unresolved
+repeat blocks keep their template text. Use `blank` to clear them or `error`
+to reject the render. Invalid expressions and missing conditions can still fail.
+A missing connected table is an execution error. A failed upstream asset blocks
+its descendants in a full run. Running only the report reads the selected
+period's existing tables and does not check freshness. A failed render leaves
+the last published workbook intact.
+
+See [migrating SQL bindings](TABLE-BINDING-MIGRATION.md) and the
+[partial publication plan](todo/02-partial-publication.md).
 
 ## Migrating standalone component configuration
 
@@ -596,7 +612,7 @@ Replace the old multi-document YAML with one report component. Move the shared
 key under `attributes.steps`, and replace the fully qualified component type with
 the short step `type`. Change `upstream_asset_keys: [monthly_sales/raw]` to
 `depends_on: [raw]`, then remove all per-step identity fields. Keep processing
-settings such as workbook paths, queries, table names, and dbt model names.
+settings such as workbook paths, table names, and dbt model names.
 
 Standalone `ExcelTableComponent`, `DbtTableComponent`, and `ExcelReportComponent`
 YAML declarations are replaced by this format. Python processing models are now

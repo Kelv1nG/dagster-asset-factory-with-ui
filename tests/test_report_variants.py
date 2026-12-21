@@ -77,7 +77,9 @@ class ReportVariantsTest(unittest.TestCase):
             for variant, quantity in (("A", 10), ("B", 20)):
                 write_source(variant, quantity)
             template = Workbook()
-            template.active.append(["{{ run.variant }}", "{{ quantity }}"])
+            template.active.append(
+                ["{{ run.variant }}", "{{ inputs.sales[0].quantity }}"]
+            )
             template.save(root / "template.xlsx")
             template.close()
             defs = load_report(
@@ -98,10 +100,6 @@ class ReportVariantsTest(unittest.TestCase):
                         "depends_on": ["raw"],
                         "template_path": "template.xlsx",
                         "output_filename": "sales.xlsx",
-                        "table_bindings": {},
-                        "scalar_bindings": {
-                            "quantity": "select quantity from inputs.sales where $variant in ('A', 'B')"
-                        },
                     },
                 },
             )

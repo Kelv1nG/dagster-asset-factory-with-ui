@@ -27,7 +27,7 @@ flowchart LR
 | [`ui_static/`](../src/report_workbench/ui_static/), [`tools/`](../tools/), and [`packaging/`](../packaging/) | Built browser assets, release tooling, and the Windows launcher. Browser source lives under `frontend/`. |
 | [`examples/`](../src/report_workbench/examples/), [`tests/`](../tests/), and [`frontend/tests/`](../frontend/tests/) | Runnable report bundles and backend and frontend tests. |
 
-The Python implementation lives under `src/report_workbench/`. The `src/my_project/` package provides compatibility imports for older report definitions. The Excel reader and template writer are separate Python libraries used by the Workbench steps. [Development guide](DEVELOPMENT.md)
+The Python implementation lives under `src/report_workbench/`. The Excel reader and template writer are separate Python libraries used by the Workbench steps. [Development guide](DEVELOPMENT.md)
 
 ## Report model and data flow
 
@@ -36,7 +36,7 @@ A report folder contains `defs.yaml`, with a stable `report_id`, named sources, 
 1. A source asset copies an Excel workbook into the selected period's published source folder.
 2. An Excel ingestion step reads a table or worksheet range, writes a DuckDB table, and exports an inspection workbook.
 3. A dbt step selects a model from the configured dbt project and runs its SQL against the period's DuckDB database. A workplace step can also process data at this stage.
-4. A render step evaluates table and scalar bindings against DuckDB and fills an Excel template. Workbench publishes the resulting workbook and can deliver it to a configured folder.
+4. A render step reads directly connected tables from DuckDB and fills an Excel template. Workbench publishes the resulting workbook and can deliver it to a configured folder.
 
 DuckDB carries data between steps. The inspection workbooks show intermediate results in Assets. [Excel ingestion](INGESTION.md) · [dbt integration](DBT.md)
 

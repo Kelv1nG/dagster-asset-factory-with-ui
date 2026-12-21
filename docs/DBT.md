@@ -1,15 +1,13 @@
 # Minimal dbt report integration
 
-The active monthly-sales example keeps one dbt SQL model beside its report YAML
-and Excel files. It replaces the former inline transformation SQL while preserving
-raw → summary → report and read-only renderer query bindings.
+The monthly-sales example keeps four SQL models beside its report YAML and
+Excel files. Each transform publishes one table for downstream nodes.
 
 ## One report, one folder
 
 The full example is under [`src/report_workbench/examples/monthly_sales/`](../src/report_workbench/examples/monthly_sales/).
-Its `dbt/` subfolder contains `dbt_project.yml`, `profiles.yml`, and `models/summary.sql`.
-There is no schema.yml, source metadata, additional staging/totals model, or dbt
-model-test directory. The two small setup files are required dbt scaffolding.
+Its `dbt/` subfolder contains `dbt_project.yml`, `profiles.yml` and models for
+the regional summary, product catalog, target comparisons and totals.
 When the first SQL transform is saved in a new report, the app creates a minimal
 `dbt/dbt_project.yml` and `dbt/profiles.yml` beside `defs.yaml`. Existing project
 files are preserved.
@@ -21,6 +19,7 @@ summary:
   type: dbt_table
   depends_on: [raw]
   dbt_model: summary
+  target_table: processed.regional_sales
 ```
 
 The containing report declares `report_id` once; `depends_on` refers to local step
@@ -50,18 +49,24 @@ the same schema and alias in that project. If its manifest reports a different
 relation from the requested destination, the transform fails with both names.
 Destination names use two simple identifiers and must not duplicate another
 Excel or SQL output in the report, ignoring case.
-Later report bindings can query an explicitly named SQL output directly, for
-example `SELECT * FROM somePreheader.table_name`; keep the report step dependent
-on that SQL step so the table is ready before rendering.
-After changing a destination, update queries that use its previous name.
-Previously materialized monthly databases may still contain the old table.
 
-Business filtering, multiplication, and aggregation live in the model. The renderer
-keeps read-only SELECT bindings for `regional_sales`, `product_catalog`,
-`regional_targets`, and `total_sales`; it does not introduce extra dbt models for
-those bindings. The example target query compares the regional summary with
-`inputs.targets`, and the catalog query lists `inputs.products`. Model names are
-local to this report's project.
+## Output shape and publication
+
+Set **Expected output** on the SQL transform. The default `table` accepts any
+number of records. A `single_row` result must contain exactly one record, with
+one or more fields. For example, the `totals` model uses `coalesce(sum(...), 0)`
+so even a period with no sales yields one record. A filtered lookup should
+return all matches so duplicate records trigger validation.
+
+Single-row models run against a temporary copy of the period database. Allow
+disk space for the copy and use the supplied `duckdb_path` variable in the
+profile. The transform validates the row count before publishing the database
+and preview. A failed validation preserves both previous outputs.
+
+Connect the SQL step directly to each report that needs it. The template uses
+the destination, for example `{{ processed.totals.total_sales }}`. After changing
+a destination, update downstream SQL and workbook expressions. Previously
+materialized databases may still contain the old table.
 
 ## Runtime contract
 
@@ -92,20 +97,17 @@ Manifests, run results, and logs go to a unique
 not author-maintained configuration. No manifest generation is needed to load the
 report's Dagster asset graph.
 
-Each dbt step selects one model. This example intentionally has no multi-model
-selection, source discovery, or native per-model Dagster assets. Those features
-can be introduced when there is a concrete need; analysts do not maintain their
-metadata for this demo.
+Each dbt step selects one model. The Workbench graph controls dependencies
+between these steps. Declare the inputs explicitly in `depends_on`.
 
 ## Failures and verification
 
-Missing partition databases fail before dbt runs; dbt reports missing input relations.
-Empty or non-materialized models fail even when dbt exits successfully: the
-integration requires a successful model execution in this invocation's run results
-before exporting. Invalid SQL fails the summary asset, preserving
-its previous materialized table/export; downstream rendering does not run.
-Inspection-export failure after successful materialization fails the asset and
-requires a rerun. Rendering still publishes atomically and preserves the template.
+Missing period databases fail before dbt runs. A skipped model or an empty
+SQL file fails the step even if dbt exits successfully. A materialized table
+with zero rows is valid in `table` mode. Invalid SQL fails the asset and
+blocks its descendants. If a preview export fails, rerun the SQL step.
+In `table` mode dbt may have already committed its table. In `single_row` mode
+Workbench discards the staged database and keeps the prior preview.
 
 `tests/test_dbt_table.py` runs real dbt against October/November databases, checks
 reruns and SQL failure preservation, and inspects exports. The complete graph tests

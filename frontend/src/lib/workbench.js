@@ -2,7 +2,7 @@ import { addonDefaults, addonFor, nodeType, parseAddonField, validateAddonSettin
 import { api, outputsUrl, reportUrl } from './api.js';
 import { connect, disconnect, nodesFor, edgesFor, removeNode, renameNode, OUTLOOK_CHOICE, ATTACHMENT_CHOICE, isWorkbookSource, validateConnections } from './graph.mjs';
 import { currentMonth, periodFor, PERIOD_TYPES } from './periods.mjs';
-import { FIELD_LABELS, bindingEntries, bindingNameError, bindingsFromYaml, bindingTypes, columnPatternError, excelOutputColumns, excelSelectionMode, normalizeExcelHeader, parseSetting, stopBodyMode } from './settings.js';
+import { FIELD_LABELS, columnPatternError, excelOutputColumns, excelSelectionMode, normalizeExcelHeader, parseSetting, stopBodyMode } from './settings.js';
 
 export function createWorkbench() {
   const model = {
@@ -41,7 +41,6 @@ export function createWorkbench() {
   let toastTimer;
   let refreshVersion = 0;
   let pendingVariantBatch;
-  const bindingDrafts = new Map();
   const extractionDrafts = new WeakMap();
 
   const currentRun = () => model.runs.find(
@@ -116,7 +115,6 @@ export function createWorkbench() {
     model.revision = report.revision;
     model.conflict = false;
     model.workspace = workspace;
-    bindingDrafts.clear();
     model.config = report.configuration;
     model.variantScope = null;
     model.browseVariant = model.config.variants?.[0] || null;
@@ -221,13 +219,8 @@ export function createWorkbench() {
     for (const [name, settings] of Object.entries(model.config.steps)) {
       const addon = addonFor(model.workspace?.addons, settings.type);
       if (addon) validateAddonSettings(addon, settings);
-      if (settings.type === 'excel_report' && !bindingsFromYaml(settings)) {
-        const entries = bindingDrafts.get(settings) ?? bindingEntries(settings);
-        for (const entry of entries) {
-          const error = bindingNameError(entry, entries);
-          if (error) throw new Error(`${name}: ${error}`);
-          if (!entry.sql?.trim()) throw new Error(`${name}: Enter SQL for ${entry.name}.`);
-        }
+      if (settings.type === 'excel_report' && ['table_bindings', 'row_bindings', 'scalar_bindings'].some(key => Object.hasOwn(settings, key))) {
+        throw new Error(`${name}: Move legacy SQL bindings to transformation nodes and remove the binding maps in defs.yaml before saving.`);
       }
       if (settings.type === 'excel_table' || settings.type === 'dbt_table' || addon) {
         if (settings.target_table != null || settings.type === 'excel_table') {
@@ -481,7 +474,6 @@ export function createWorkbench() {
         dbt_table: { depends_on: firstInput ? [firstInput[0]] : [], dbt_model: name, target_table: `processed.${name}` },
         excel_report: {
           depends_on: [], template_path: 'template.xlsx', output_filename: `${name}.xlsx`,
-          table_bindings: {}, row_bindings: {}, scalar_bindings: {},
         },
       }[type];
       config.steps[name] = { type, ...(addon ? addonDefaults(addon) : settings) };
@@ -559,23 +551,22 @@ export function createWorkbench() {
     toast,
     changed,
     updateField,
-    bindingDrafts,
-    updateBindings(node, entries) {
-      bindingDrafts.set(node.settings, entries);
-      if (entries.every((entry) => !bindingNameError(entry, entries) && entry.sql?.trim())) {
-        for (const type of bindingTypes) {
-          node.settings[`${type}_bindings`] = Object.fromEntries(
-            entries.filter((entry) => entry.type === type).map(({ name, sql }) => [name, sql]),
-          );
-        }
-      }
-      notify();
-      changed();
-    },
     changeConnection,
     get nodes() { return model.config ? nodesFor(model.config) : []; },
     get edges() { return model.config ? edgesFor(model.config) : []; },
     get currentRun() { return currentRun(); },
+    get tableSchemas() {
+      const schemas = Object.create(null);
+      for (const run of model.runs) {
+        if (run.report_id !== model.reportId || run.month !== model.month
+          || (run.report_location || 'local') !== model.reportLocation
+          || (run.variant || null) !== model.browseVariant) continue;
+        for (const [name, schema] of Object.entries(run.table_schemas || {})) {
+          if (run.nodes?.[name] === 'SUCCESS') schemas[name] ??= schema;
+        }
+      }
+      return schemas;
+    },
     get activeRun() { return activeRun(); },
     get busy() { return model.working || Boolean(activeRun()); },
     get displayRun() {
@@ -779,7 +770,7 @@ export function createWorkbench() {
         await loadReport(name, location);
         if (action === 'create') {
           model.view = 'workflow';
-          notify('Starter workflow created. Set your workbook path, worksheet and column headers, then the template and bindings before running.', 'info');
+          notify('Starter workflow created. Set your workbook path, worksheet and column headers, then the template and its connected tables before running.', 'info');
           toast('Report created. Configure its starter nodes to get started.');
         } else {
           toast('Created an independent report copy.');
@@ -788,7 +779,6 @@ export function createWorkbench() {
     },
     remove(node) {
       if (!confirm(`Remove ${node.name} and its connections?`)) return;
-      bindingDrafts.delete(node.settings);
       removeNode(model.config, node.id);
       delete model.sql[node.id];
       delete model.layout[node.id];

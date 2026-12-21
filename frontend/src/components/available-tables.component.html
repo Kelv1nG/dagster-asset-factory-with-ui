@@ -1,0 +1,49 @@
+<section aria-label="Available tables">
+  <p class="section-label">AVAILABLE TABLES</p>
+  @for (id of inputs; track id) {
+    @let table = describe(id);
+    <details [attr.data-table]="table.name">
+      <summary>
+        <strong>{{ table.name || id }}</strong>
+        <span class="meta">
+          <span>{{ table.single ? 'Single row' : 'Table' }} · {{ id }}</span>
+          <wb-status-badge [status]="statuses[id]"></wb-status-badge>
+        </span>
+      </summary>
+      @if (!table.name) {
+        <p>Set a destination table or run the upstream node to discover its dbt name.</p>
+      } @else {
+        @if (!table.single) {
+          <button type="button" data-copy-expression (click)="copy(table.loop)">
+            <code>{{ table.loop }}</code><span>Copy</span>
+          </button>
+        }
+        @if (table.discovered) {
+          <p>Columns from the last successful run for this selection</p>
+        }
+        @for (field of table.fields; track field.column) {
+          @if (field.expression) {
+            <button type="button" data-copy-expression (click)="copy(field.expression)">
+              <code>{{ field.expression }}</code><span>Copy</span>
+            </button>
+          } @else {
+            <p>Rename {{ field.column }} in SQL to expose this private field.</p>
+          }
+        }
+        @if (table.pending || !table.fields.length) {
+          <p>Run the upstream node to discover {{ table.pending ? 'period or variant headers' : 'columns' }}.</p>
+        }
+        @if (!table.single) {
+          <button type="button" data-copy-expression (click)="copy('{% endfor %}')">
+            <code>{{ '{% endfor %}' }}</code><span>Copy</span>
+          </button>
+        }
+      }
+    </details>
+  } @empty {
+    <p>Connect a table under Inputs or draw a connection on the canvas.</p>
+  }
+  <div aria-live="polite">
+    @if (copyStatus) { <p>{{ copyStatus }}</p> }
+  </div>
+</section>

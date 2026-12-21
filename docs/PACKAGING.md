@@ -104,7 +104,7 @@ do not execute package build hooks or download parser binaries.
 
 The runtime is moved to a different folder containing spaces before its own
 interpreter runs the acceptance check. That check imports the native dependencies,
-starts the private Dagster service, executes real dbt through GraphQL, verifies six
+starts the private Dagster service, executes real dbt through GraphQL, verifies nine
 workbook outputs under `output/monthly_sales/2026-10/<stage>` and the October total
 of 1400, reruns only the SQL summary asset,
 cancels a running dbt query, and reruns after cancellation. It also checks that the
@@ -166,12 +166,10 @@ Initialization is idempotent when files/defaults match. It refuses to replace an
 existing different bootstrap or deployment default. Application publication does
 not change these bootstrap files. Initial shared-folder defaults are applied to a
 new sandbox; an analyst's existing `settings.json` wins.
-The bootstrap retains its original `my_project` entry points; new releases include
-small wrappers for them, so an existing launcher can install the renamed package
-and older releases remain available for rollback.
-This native-backend branch changes launcher wait limits. Its local acceptance uses
-a fresh deployment and cache. Existing deployment bootstraps need an explicit
-refresh before rollout; publishing an application ZIP does not update them.
+The bootstrap runs `report_workbench.packaging_smoke` and `report_workbench.ui`.
+Refresh older launchers before rollout. Publishing an application ZIP leaves
+the bootstrap in place. Follow the [migration handoff](WORKBENCH-MIGRATION.md)
+when updating an existing feed or planning a rollback.
 The defaults schema is illustrated in
 [`packaging/deployment.example.json`](../packaging/deployment.example.json).
 

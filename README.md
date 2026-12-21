@@ -31,15 +31,17 @@ Use **Report folders** in the sidebar to select a shared network folder for
 configurations and templates. Local copies remain available, and each analyst's
 run data stays in their own sandbox.
 
-One report folder contains its Dagster configuration, SQL model, source workbook,
-and Excel template. A single report component fetches one shared workbook copy,
-then owns three input steps plus transformation and rendering:
+Each report folder holds the configuration, SQL models, source workbook and
+Excel template. A single source feeds three imports. The report reads four
+directly connected SQL outputs.
 
-```text
-monthly_sales/sources/sales_pack
-  ├── monthly_sales/raw → monthly_sales/summary → monthly_sales/report
-  ├── monthly_sales/products ───────────────────→ monthly_sales/report
-  └── monthly_sales/targets ────────────────────→ monthly_sales/report
+```mermaid
+flowchart LR
+    sales_pack --> raw --> summary --> report
+    sales_pack --> products --> product_catalog --> report
+    sales_pack --> targets --> regional_targets --> report
+    summary --> regional_targets
+    summary --> totals --> report
 ```
 
 ## The complete report folder
@@ -56,14 +58,18 @@ src/report_workbench/examples/monthly_sales/
     ├── dbt_project.yml         # Minimal dbt setup
     ├── profiles.yml           # Runtime DuckDB path and schema
     └── models/
-        └── summary.sql        # The report's transformation
+        ├── summary.sql
+        ├── product_catalog.sql
+        ├── regional_targets.sql
+        └── totals.sql
 ```
 
 Start with the [report guide](src/report_workbench/examples/monthly_sales/README.md),
 [configuration](src/report_workbench/examples/monthly_sales/defs.yaml), or
 [SQL model](src/report_workbench/examples/monthly_sales/dbt/models/summary.sql).
-There is no schema.yml, dbt source declaration, extra model, or dbt data-test file
-in this minimal example.
+See the [binding migration](docs/TABLE-BINDING-MIGRATION.md) for older
+report definitions and the [reporting roadmap](docs/todo/README.md) for planned
+partial publication, retries and scheduling.
 
 For a smaller workflow with one native Excel Table, a SQL step that keeps one
 row, and three report values, see the
@@ -78,10 +84,10 @@ report's identity.
 
 ## Report configuration
 
-`defs.yaml` declares `type: my_project.components.report.ReportComponent`. Its
+`defs.yaml` declares `type: report_workbench.components.report.ReportComponent`. Its
 attributes contain one stable `report_id`, named `sources`, and a `steps` mapping.
-The old type spelling stays in report files so retained releases can still open
-them after rollback; current application imports use `report_workbench`.
+For existing reports and Windows launchers, follow the
+[migration handoff](docs/WORKBENCH-MIGRATION.md).
 The demo's three inputs use `source: sales_pack` and share one saved workbook.
 `storage_path: null` uses the local default `resources/<report_id>`; an explicit
 path selects a complete report storage folder. Step names become
@@ -108,7 +114,7 @@ automatic capture, manual overrides and historical reruns.
 
 Copy the entire [monthly sales example](src/report_workbench/examples/monthly_sales) into your workspace’s reports folder. Open it in Workbench and run it for October 2026 to see a total of **1400**, or November 2026 for **200**.
 
-Change `dbt/models/summary.sql` inside the report folder and rerun summary/report.
+Change `dbt/models/summary.sql` inside the report folder and rerun the complete report.
 For example, removing the completed-status filter increases October's total to
 1500. The YAML references `dbt_model: summary`; the transformation SQL stays in its
 own file. Reload Dagster definitions after changing YAML configuration.
@@ -122,12 +128,12 @@ own file. Reload Dagster definitions after changing YAML configuration.
   and regional targets C21:E25. Each ingestion step uses different headers and
   writes its own DuckDB table and inspection workbook. `column_types` optionally
   constrains money values; other selected columns are inferred.
-- **Transformation:** `dbt_model: summary` selects `dbt/models/summary.sql` inside the
-  report folder. The minimal dbt setup materializes it as `processed.regional_sales`.
-- **Rendering:** `regional_sales`, `product_catalog`, and `regional_targets`
-  supply three worksheets in `template.xlsx`, with `total_sales` as the sales
-  total. Targets are compared with actual sales, including regions with none.
-  `report_name` and `partition` are built-in template values.
+- **Transformation** runs four SQL models to aggregate completed sales, list
+  products, compare targets with actual sales and calculate a single-row total.
+- **Rendering** reads those four destinations through the report connections.
+  The template loops over `processed.regional_sales`, `processed.product_catalog`
+  and `processed.regional_targets`. It prints `{{ processed.totals.total_sales }}`
+  directly. `report_name` and `partition` are built in.
 
 One source add-on can fetch both `.xls` and `.xlsx` files. See the
 [typed node contract](docs/REPORTS.md#typed-sources-and-processing-nodes) and
@@ -147,7 +153,11 @@ resources/monthly_sales/
 │   ├── raw.xlsx
 │   ├── products.xlsx
 │   └── targets.xlsx
-├── processed/2026-10/summary.xlsx
+├── processed/2026-10/
+│   ├── summary.xlsx
+│   ├── product_catalog.xlsx
+│   ├── regional_targets.xlsx
+│   └── totals.xlsx
 └── reports/2026-10/monthly_sales.xlsx
 
 workspaces/monthly_sales/2026-10/
@@ -155,8 +165,8 @@ workspaces/monthly_sales/2026-10/
 └── dbt/<invocation>/           # dbt manifest, run results, and logs
 ```
 
-DuckDB stores `inputs.sales`, `inputs.products`, `inputs.targets`, and
-`processed.regional_sales`. The summary uses transaction prices; the report also
+DuckDB stores `inputs.sales`, `inputs.products`, `inputs.targets` and the four
+`processed` tables above. The summary uses transaction prices; the report also
 lists the product catalog and compares sales against all regional targets. Excel copies allow
 inspection; downstream processing reads the database. `REPORT_STORAGE_ROOT`
 optionally changes the default `resources` root; a configured `storage_path`

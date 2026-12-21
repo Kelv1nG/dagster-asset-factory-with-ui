@@ -117,9 +117,9 @@ class OutputNativeTest(unittest.TestCase):
                     app.root / "output/monthly_sales/2026-10/reports/monthly_sales.xlsx"
                 )
                 self.assertTrue(original_report.is_file())
-                self.assertEqual(len(app.outputs("monthly_sales", "2026-10")), 6)
+                self.assertEqual(len(app.outputs("monthly_sales", "2026-10")), 9)
                 self.assertEqual(
-                    len(app.outputs("monthly_sales", "2026-10", run_id=seed["id"])), 6
+                    len(app.outputs("monthly_sales", "2026-10", run_id=seed["id"])), 9
                 )
                 database = app.root / "workspaces/monthly_sales/2026-10/data.duckdb"
                 self.assertTrue(database.is_file())
@@ -198,7 +198,7 @@ class OutputNativeTest(unittest.TestCase):
                 reopened = Workspace(app.root)
                 try:
                     files = reopened.outputs("monthly_sales", "2026-10")
-                    self.assertEqual(len(files), 6)
+                    self.assertEqual(len(files), 9)
                     self.assertEqual(
                         next(
                             file["path"] for file in files if file["stage"] == "reports"

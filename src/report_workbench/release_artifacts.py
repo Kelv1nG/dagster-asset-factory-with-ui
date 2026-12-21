@@ -83,6 +83,9 @@ def validate_app_wheel(wheel: Path) -> None:
         "report_workbench/examples/monthly_sales/dbt/dbt_project.yml",
         "report_workbench/examples/monthly_sales/dbt/profiles.yml",
         "report_workbench/examples/monthly_sales/dbt/models/summary.sql",
+        "report_workbench/examples/monthly_sales/dbt/models/product_catalog.sql",
+        "report_workbench/examples/monthly_sales/dbt/models/regional_targets.sql",
+        "report_workbench/examples/monthly_sales/dbt/models/totals.sql",
         "report_workbench/examples/single_row_report/defs.yaml",
         "report_workbench/examples/single_row_report/source.xlsx",
         "report_workbench/examples/single_row_report/template.xlsx",
@@ -93,11 +96,7 @@ def validate_app_wheel(wheel: Path) -> None:
         "report_workbench/ui_static/docs-assets/swagger-ui-bundle.js",
         "report_workbench/ui_static/docs-assets/swagger-ui.css",
         "report_workbench/ui_static/docs-assets/favicon-32x32.png",
-        "my_project/__init__.py",
-        "my_project/components/__init__.py",
-        "my_project/components/report.py",
-        "my_project/ui.py",
-        "my_project/packaging_smoke.py",
+        "report_workbench/components/report.py",
     }
     required |= {
         f"report_workbench/dagster_backend/{name}.py"

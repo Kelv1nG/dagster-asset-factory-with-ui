@@ -1,7 +1,10 @@
 """Run a report-local dbt model against the selected month's database."""
 
 import re
+import shutil
+from contextlib import contextmanager
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Literal
 from uuid import uuid4
 
@@ -11,6 +14,7 @@ from pydantic import Field
 
 from report_workbench.dbt_cli import parse_project, run_model
 from report_workbench.inspection_exports import export_table
+from report_workbench.publication import protect_output, publication_transaction
 from report_workbench.report_library import WORKBENCH_SCHEMA_MACRO, bundle_files
 from report_workbench.report_workspace import (
     PROJECT_ROOT,
@@ -18,6 +22,7 @@ from report_workbench.report_workspace import (
     identifier,
     project_path,
     table_identifier,
+    validate_single_row,
 )
 
 
@@ -117,13 +122,24 @@ def dbt_preflight_resource() -> DbtPreflight:
     return DbtPreflight()
 
 
+def _artifact_directory(workspace: ReportWorkspace) -> Path:
+    """Isolate each dbt invocation within the selected report workspace."""
+    directory = workspace.directory / "dbt" / uuid4().hex
+    if not directory.resolve().is_relative_to(workspace.directory.resolve()):
+        raise ValueError("dbt artifact directory escapes the report workspace")
+    directory.mkdir(parents=True)
+    return directory
+
+
 def planned_model_relations(
     workspace: ReportWorkspace,
     base_path: Path,
     models: dict[str, tuple[str, str, str | None]],
-    artifacts: Path,
+    artifacts: Path | None = None,
 ) -> dict[str, str]:
     """Resolve report relations from the worker's preflight cache."""
+    if artifacts is None:
+        artifacts = _artifact_directory(workspace) / "preflight"
     parse = (
         workspace.dbt_preflight.manifest if workspace.dbt_preflight else parse_project
     )
@@ -166,7 +182,7 @@ def assert_target_does_not_replace_dbt(
         workspace,
         base_path,
         models,
-        workspace.directory / "dbt" / uuid4().hex / "destination_preflight",
+        _artifact_directory(workspace) / "destination_preflight",
     )
     for sql_name, relation in relations.items():
         if relation.casefold() == target_table.casefold():
@@ -174,6 +190,29 @@ def assert_target_does_not_replace_dbt(
                 f"{destination_label} destination {target_table!r} would "
                 f"replace SQL step {sql_name!r} output"
             )
+
+
+@contextmanager
+def _model_database(database: Path, single_row: bool):
+    """Keep invalid single-row results out of the live partition database."""
+    if not single_row:
+        yield database
+        return
+    # dbt commits in another process. Stage a closed database with the same
+    # filename so dbt resolves the same catalog. Only validated runs can publish.
+    with TemporaryDirectory(dir=database.parent, prefix=".row-") as folder:
+        staged = Path(folder) / database.name
+        if database.with_suffix(".duckdb.wal").exists():
+            raise ValueError(
+                "Recover the DuckDB write-ahead log before staging a single-row model"
+            )
+        shutil.copyfile(database, staged)
+        yield staged
+        if staged.with_suffix(".duckdb.wal").exists():
+            raise ValueError(
+                "Cannot publish a single-row model with a pending DuckDB write-ahead log"
+            )
+        protect_output(database, staged=staged)
 
 
 class DbtTableStep(dg.Model, dg.Resolvable):
@@ -185,6 +224,7 @@ class DbtTableStep(dg.Model, dg.Resolvable):
         dbt_model: Name of the single dbt model to select and verify.
         project_dir: dbt project/profile folder, relative to the configuration folder
             or absolute; defaults to dbt.
+        expected_output: Require exactly one row or allow a table of any size.
         target_table: Expected output in schema.table form. Legacy steps may omit
             it and continue using dbt's configured schema and alias.
     """
@@ -194,6 +234,7 @@ class DbtTableStep(dg.Model, dg.Resolvable):
     dbt_model: str
     project_dir: str = "dbt"
     target_table: str | None = None
+    expected_output: Literal["table", "single_row"] = "table"
 
     def run(
         self,
@@ -224,11 +265,7 @@ class DbtTableStep(dg.Model, dg.Resolvable):
         project = project_path(self.project_dir, base_path)
         if not workspace.database_path.is_file():
             raise FileNotFoundError(f"Run ingestion first: {workspace.database_path}")
-        # Isolate each invocation so verification cannot read a previous run's artifacts.
-        artifacts = workspace.directory / "dbt" / uuid4().hex
-        if not artifacts.resolve().is_relative_to(workspace.directory.resolve()):
-            raise ValueError("dbt artifact directory escapes the report workspace")
-        artifacts.mkdir(parents=True)
+        artifacts = _artifact_directory(workspace)
         # The profile uses this database, and SQL receives [start, end) period bounds.
         variables = dbt_variables(workspace)
         models = {
@@ -279,23 +316,40 @@ class DbtTableStep(dg.Model, dg.Resolvable):
                         f"dbt model {model!r} would replace destination "
                         f"{relation!r} declared by step {other_name!r}"
                     )
-        manifest, run_results = run_model(project, artifacts, self.dbt_model, variables)
-        node, table = _selected_model(manifest, self.dbt_model)
-        # A successful CLI exit can still skip a model or leave it unmaterialized.
-        results = run_results["results"]
-        if not any(
-            result["unique_id"] == node["unique_id"] and result["status"] == "success"
-            for result in results
+        single_row = self.expected_output == "single_row"
+        with (
+            publication_transaction(),
+            _model_database(workspace.database_path, single_row) as database,
         ):
-            raise ValueError(f"dbt did not successfully materialize {self.dbt_model!r}")
-        if table.casefold() != planned_table.casefold():
-            raise ValueError(
-                f"dbt model {self.dbt_model!r} changed output from {planned_table!r} "
-                f"to {table!r} after preflight"
+            variables["duckdb_path"] = str(database)
+            manifest, run_results = run_model(
+                project, artifacts, self.dbt_model, variables
             )
-        preview = workspace.processed_dir / f"{asset_name}.xlsx"
-        with duckdb.connect(str(workspace.database_path), read_only=True) as connection:
-            count = export_table(connection, table, preview)
+            node, table = _selected_model(manifest, self.dbt_model)
+            # A successful CLI exit can still skip a model or leave it unmaterialized.
+            results = run_results["results"]
+            if not any(
+                result["unique_id"] == node["unique_id"]
+                and result["status"] == "success"
+                for result in results
+            ):
+                raise ValueError(
+                    f"dbt did not successfully materialize {self.dbt_model!r}"
+                )
+            if table.casefold() != planned_table.casefold():
+                raise ValueError(
+                    f"dbt model {self.dbt_model!r} changed output from {planned_table!r} "
+                    f"to {table!r} after preflight"
+                )
+            preview = workspace.processed_dir / f"{asset_name}.xlsx"
+            with duckdb.connect(str(database), read_only=True) as connection:
+                if single_row:
+                    row = connection.execute(
+                        f"SELECT count(*) FROM {table_identifier(table)}"
+                    ).fetchone()
+                    assert row is not None
+                    validate_single_row(table, row[0])
+                count = export_table(connection, table, preview)
         return {
             "database_path": str(workspace.database_path),
             "table": table,

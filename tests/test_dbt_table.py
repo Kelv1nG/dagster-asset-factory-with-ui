@@ -16,6 +16,36 @@ from tests.report_helpers import BUNDLE, dbt_component, raw_component, workspace
 
 
 class DbtTableTest(unittest.TestCase):
+    def test_single_row_rejects_invalid_results_before_replacing_the_table_or_preview(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = workspace(root)
+            raw_component().run(target, "raw")
+            project = root / "row_project"
+            shutil.copytree(BUNDLE / "dbt", project)
+            step = dbt_component(project_dir=str(project), expected_output="single_row")
+            sql = project / "models/summary.sql"
+            sql.write_text("select 42 as total")
+            result = step.run(target, "summary")
+            preview = Path(result["preview_path"])
+            previous = preview.read_bytes()
+            for count in (0, 2):
+                sql.write_text(f"select i as total from range({count}) t(i)")
+                with self.assertRaisesRegex(
+                    ValueError, f"processed.regional_sales.*exactly one row.*{count}"
+                ):
+                    step.run(target, "summary")
+                self.assertEqual(preview.read_bytes(), previous)
+                with duckdb.connect(str(target.database_path), read_only=True) as db:
+                    self.assertEqual(
+                        db.execute(
+                            "select total from processed.regional_sales"
+                        ).fetchall(),
+                        [(42,)],
+                    )
+
     def test_variant_is_available_to_the_model_in_its_own_database(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

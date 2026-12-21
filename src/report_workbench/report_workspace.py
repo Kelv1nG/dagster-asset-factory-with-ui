@@ -7,7 +7,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import dagster as dg
 
@@ -99,6 +99,15 @@ class Artifact:
 
     type: str
     path: Path
+    table: str | None = None
+    expected_output: Literal["table", "single_row"] = "table"
+
+
+def validate_single_row(table: str, count: int) -> None:
+    if count != 1:
+        raise ValueError(
+            f"Table {table!r} must return exactly one row, received {count}"
+        )
 
 
 @dataclass(frozen=True)

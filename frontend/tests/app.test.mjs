@@ -22,7 +22,7 @@ function fixture() {
         products: { type: 'excel_table', source: 'sales_pack', sheet: 'Sales', columns: ['sku'], target_table: 'inputs.products' },
         targets: { type: 'excel_table', source: 'sales_pack', sheet: 'Sales', columns: ['target'], target_table: 'inputs.targets' },
         summary: { type: 'dbt_table', depends_on: ['raw'], dbt_model: 'summary' },
-        report: { type: 'excel_report', depends_on: ['summary'], template_path: 'template.xlsx', output_filename: 'monthly_sales.xlsx', table_bindings: {}, scalar_bindings: {} },
+        report: { type: 'excel_report', depends_on: ['summary'], template_path: 'template.xlsx', output_filename: 'monthly_sales.xlsx' },
       },
     },
     sql: { summary: 'select * from inputs.sales' },
@@ -107,6 +107,7 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
     delete report.configuration.steps.raw.source;
   }
   if (options.templatedColumnTypes) report.configuration.steps.raw.column_types = options.templatedColumnTypes;
+  if (options.importColumns) report.configuration.steps.raw.columns = options.importColumns;
   if (options.unavailableAddon) {
     report.configuration.steps.summary = {
       type: 'workplace_transform', depends_on: ['raw'], operation: 'saved operation',
@@ -200,7 +201,7 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
           sources: { workbook: { path: 'source.xlsx' } },
           steps: {
             raw: { type: 'excel_table', source: 'workbook', sheet: 'Sheet1', columns: ['Column1'], target_table: 'inputs.data' },
-            report: { type: 'excel_report', depends_on: ['raw'], template_path: 'template.xlsx', output_filename: `${created.report_id}.xlsx`, table_bindings: {}, scalar_bindings: {} },
+            report: { type: 'excel_report', depends_on: ['raw'], template_path: 'template.xlsx', output_filename: `${created.report_id}.xlsx` },
           },
         },
         sql: {}, layout: {}, location, revision: 'created-1', path: `/${location}/${created.report_id}`,
@@ -2750,75 +2751,78 @@ test('conflicting shared edits keep the draft and can be saved to a local copy',
   } finally { app.close(); }
 });
 
-async function openBindings(app, bindings) {
-  Object.assign(app.report.configuration.steps.report, bindings);
-  await app.click('[data-report="monthly_sales"]');
-  await app.click('[aria-label="Configure report"]');
-}
-
-function bindingEntries(app) {
-  return [...app.document.querySelectorAll('[data-binding]')];
-}
-
-async function editBinding(app, entry, field, value) {
-  const control = entry.querySelector(`[data-binding-field="${field}"]`);
-  control.value = value;
-  control.dispatchEvent(new app.window.Event(field === 'type' ? 'change' : 'input', { bubbles: true }));
-  await tick();
-}
-
-test('Report bindings load older maps, preserve queries on type changes and save named rows', async () => {
+test('Connected tables follow report edges, expose copyable expressions and persist no SQL maps', async () => {
   const app = await openApp();
   try {
-    await openBindings(app, { table_bindings: { sales: 'SELECT * FROM sales' }, scalar_bindings: { total: 'SELECT 1' } });
-    const [table, scalar] = bindingEntries(app);
-    assert.equal(bindingEntries(app).length, 2);
-    await editBinding(app, table, 'type', 'row');
-    assert.equal(table.querySelector('textarea').value, 'SELECT * FROM sales');
-    await app.click('#add-binding');
-    const added = bindingEntries(app).find((entry) => entry.querySelector('textarea').value === '');
-    assert.equal(added.querySelector('select').value, 'row');
+    await app.click('[aria-label="Configure summary"]');
+    await editSetting(app, 'target_table', 'processed.summary', 'input');
+    assert.equal(app.document.querySelector('[data-field="expected_output"]').value, 'table');
+    await editSetting(app, 'expected_output', 'single_row');
+    await app.click('[aria-label="Configure report"]');
+    const tables = () => app.document.querySelector('[aria-label="Available tables"]');
+    assert.match(tables().textContent, /processed.summary/);
+    assert.match(tables().textContent, /Single row/);
+    assert.doesNotMatch(tables().textContent, /inputs.sales/);
+    assert.equal(app.byId('add-binding'), null);
+    assert.equal(app.document.querySelector('[data-field="missing_output"]').value, 'preserve');
+    await editSetting(app, 'missing_output', 'error');
+    await app.click('[data-dependency="raw"]');
+    assert.match(tables().textContent, /for row in inputs.sales/);
+    assert.match(tables().textContent, /{{ row.region }}/);
+    let copied;
+    Object.defineProperty(app.window.navigator, 'clipboard', {value: {writeText: async text => { copied = text; }}});
+    await app.click('[data-table="inputs.sales"] [data-copy-expression]');
+    assert.match(copied, /for row in inputs.sales/);
+    await app.click('[data-dependency="raw"]');
+    assert.doesNotMatch(tables().textContent, /inputs.sales/);
     await app.click('#save');
-    assert.equal(app.calls.filter(({ options }) => options.method === 'PUT').length, 0);
-    await editBinding(app, added, 'sql', 'SELECT 2');
-    for (const invalid of ['', 'bad-name', 'sales', 'total', 'partition', 'report_name', '_row', 'true', 'false', 'none', 'null', 'and', 'or', 'not']) {
-      await editBinding(app, added, 'name', invalid);
-      await app.click('#save');
-      assert.equal(added.querySelector('input').value, invalid);
-      assert.equal(added.querySelector('input').getAttribute('aria-invalid'), 'true');
-      assert.equal(app.calls.filter(({ options }) => options.method === 'PUT').length, 0);
-    }
-    for (const type of ['table', 'scalar']) {
-      await editBinding(app, added, 'type', type);
-      assert.equal(added.querySelector('input').getAttribute('aria-invalid'), 'false');
-    }
-    await editBinding(app, added, 'type', 'row');
-    await editBinding(app, added, 'name', 'selected_region');
-    scalar.querySelector('button').click();
-    await tick();
-    await app.click('#save');
-    const saved = app.report.configuration.steps.report;
-    assert.deepEqual(saved.table_bindings, {});
-    assert.deepEqual(saved.row_bindings, { sales: 'SELECT * FROM sales', selected_region: 'SELECT 2' });
-    assert.deepEqual(saved.scalar_bindings, {});
+    assert.equal(app.report.configuration.steps.summary.expected_output, 'single_row');
+    assert.equal(app.report.configuration.steps.report.missing_output, 'error');
+    assert.deepEqual(app.report.configuration.steps.report.depends_on, ['summary']);
+    assert.ok(!Object.keys(app.report.configuration.steps.report).some(key => key.endsWith('_bindings')));
+    assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });
 
-test('YAML-controlled binding maps keep every binding read-only during unrelated edits', async () => {
+test('Connected tables use resolved period headers only from successful runs for the current selection', async () => {
+  const app = await openApp(undefined, undefined, undefined, {
+    importColumns: ['region', 'Sales {{ reporting_period.calendar_end:MMDD }}'],
+  });
+  try {
+    await app.click('[aria-label="Configure report"]');
+    await app.click('[data-dependency="raw"]');
+    const table = () => app.document.querySelector('[data-table="inputs.sales"]').textContent;
+    assert.doesNotMatch(table(), /reporting_period/);
+    const run = (id, month, status, column) => ({
+      id, report_id: 'monthly_sales', month, status, nodes: { raw: status },
+      table_schemas: {raw: {table: 'inputs.sales', columns: ['region', column]}},
+    });
+    app.runs.unshift(
+      run('failed', '2026-10', 'FAILURE', 'Failed column'),
+      run('other', '2026-09', 'SUCCESS', 'Sales 0930'),
+      run('ok', '2026-10', 'SUCCESS', 'Sales 1031'),
+    );
+    await app.poll();
+    assert.ok(table().includes('row["Sales 1031"]'));
+    assert.doesNotMatch(table(), /0930|Failed column/);
+  } finally { app.close(); }
+});
+
+test('Connected tables use discovered columns for the selected run and hide disconnected inputs', async () => {
   const app = await openApp();
   try {
-    const bindings = { table_bindings: { sales: 'SELECT * FROM sales' }, row_bindings: '{{ rows }}', scalar_bindings: { total: 'SELECT 1' } };
-    await openBindings(app, bindings);
-    assert.match(app.byId('inspector').textContent, /edit.*in YAML/i);
-    assert.ok(app.byId('add-binding')?.disabled || !app.byId('add-binding'));
-    for (const control of app.document.querySelectorAll('[data-binding] input, [data-binding] select, [data-binding] textarea, [data-binding] button')) {
-      assert.ok(control.disabled);
-    }
-    await editSetting(app, 'output_filename', 'edited.xlsx', 'input');
-    await app.click('#save');
-    const saved = app.report.configuration.steps.report;
-    assert.equal(saved.output_filename, 'edited.xlsx');
-    for (const [key, value] of Object.entries(bindings)) assert.deepEqual(saved[key], value);
+    await app.click('[aria-label="Configure summary"]');
+    await editSetting(app, 'expected_output', 'single_row');
+    await app.click('[aria-label="Configure report"]');
+    app.runs.unshift({ id:'schema', report_id:'monthly_sales', month:app.byId('month').value, status:'SUCCESS',
+      nodes:{summary:'SUCCESS'}, table_schemas:{summary:{table:'processed.metrics',columns:['amount','total sales']}}});
+    await app.poll();
+    const tables = app.document.querySelector('[aria-label="Available tables"]');
+    assert.match(tables.textContent, /processed.metrics.amount/);
+    assert.ok(tables.textContent.includes('processed.metrics["total sales"]'));
+    await app.click('[data-dependency="summary"]');
+    assert.match(tables.textContent, /Connect/);
+    assert.doesNotMatch(tables.textContent, /processed.metrics/);
   } finally { app.close(); }
 });
 

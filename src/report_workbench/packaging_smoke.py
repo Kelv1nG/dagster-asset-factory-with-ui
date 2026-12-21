@@ -132,9 +132,9 @@ def run_smoke(root: Path, workspace: Path, imports_only: bool = False) -> dict:
             finally:
                 book.close()
             outputs = app.outputs("monthly_sales", "2026-10")
-            if len(outputs) != 6:
-                raise ValueError("Expected six source/table/report workbook outputs")
-            result.update(report="passed", report_total=1400, output_workbooks=6)
+            if len(outputs) != 9:
+                raise ValueError("Expected nine source/table/report workbook outputs")
+            result.update(report="passed", report_total=1400, output_workbooks=9)
             started = time.monotonic()
             rerun = app.launch("monthly_sales", "2026-10", asset_id="summary")
             selected = app.wait_for_run(rerun["id"], timeout=120)

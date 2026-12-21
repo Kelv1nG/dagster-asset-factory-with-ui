@@ -38,7 +38,7 @@ class CreateReportTest(unittest.TestCase):
         self.assertEqual({path.name for path in folder.iterdir()}, {"defs.yaml"})
         self.assertEqual(
             yaml.safe_load((folder / "defs.yaml").read_text())["type"],
-            "my_project.components.report.ReportComponent",
+            "report_workbench.components.report.ReportComponent",
         )
         draft = self.workspace.report("new_report")
         config = draft["configuration"]
@@ -65,9 +65,6 @@ class CreateReportTest(unittest.TestCase):
                 "depends_on": ["raw"],
                 "template_path": "template.xlsx",
                 "output_filename": "new_report.xlsx",
-                "table_bindings": {},
-                "row_bindings": {},
-                "scalar_bindings": {},
             },
         )
         self.assertEqual(draft["sql"], {})

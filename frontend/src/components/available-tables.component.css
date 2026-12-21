@@ -1,0 +1,41 @@
+section {
+  margin-block: 16px;
+  overflow-wrap: anywhere;
+}
+details {
+  border-bottom: 1px solid var(--border);
+  padding-block: 8px;
+}
+summary {
+  cursor: pointer;
+}
+.meta, button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+.meta, p {
+  color: var(--muted);
+  margin: 6px 0;
+}
+button {
+  width: 100%;
+  padding: 8px 4px;
+  text-align: left;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+button:hover, button:focus-visible {
+  background: var(--border);
+}
+code {
+  white-space: normal;
+  user-select: text;
+}
+button span {
+  color: var(--muted);
+}

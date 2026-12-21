@@ -13,7 +13,7 @@ wb-name-dialog,
 wb-report-folders,
 wb-report-output-settings,
 wb-resize-handle,
-wb-report-bindings,
+wb-available-tables,
 wb-setting-field,
 wb-status-badge {
   display: contents;
@@ -540,7 +540,7 @@ tbody tr.selected {
   wb-report-folders,
   wb-report-output-settings,
   wb-resize-handle,
-  wb-report-bindings,
+  wb-available-tables,
   wb-setting-field,
   wb-status-badge {
     display: contents;

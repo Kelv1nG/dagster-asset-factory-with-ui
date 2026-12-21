@@ -44,6 +44,9 @@ class ReportBundleTest(unittest.TestCase):
                     dg.AssetKey(["copied_sales", "products"]),
                     dg.AssetKey(["copied_sales", "targets"]),
                     dg.AssetKey(["copied_sales", "summary"]),
+                    dg.AssetKey(["copied_sales", "product_catalog"]),
+                    dg.AssetKey(["copied_sales", "regional_targets"]),
+                    dg.AssetKey(["copied_sales", "totals"]),
                     dg.AssetKey(["copied_sales", "report"]),
                 },
             )
@@ -61,7 +64,7 @@ class ReportBundleTest(unittest.TestCase):
             ):
                 result = dg.materialize(assets, partition_key="2026-10-01")
             self.assertTrue(result.success)
-            self.assertEqual(len(result.get_asset_materialization_events()), 6)
+            self.assertEqual(len(result.get_asset_materialization_events()), 9)
             output = load_workbook(
                 root / "resources/copied_sales/reports/2026-10/monthly_sales.xlsx",
                 data_only=True,

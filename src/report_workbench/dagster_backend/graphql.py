@@ -244,12 +244,22 @@ class DagsterApi:
             if event.get("assetKey"):
                 item["asset_key"] = tuple(event["assetKey"]["path"])
                 item["partition"] = event.get("partition")
-                for metadata in event.get("metadataEntries", []):
-                    if metadata["label"] == "mail_outcome" and metadata.get("text") in {
-                        "matched",
-                        "no_match",
-                    }:
-                        item["mail_outcome"] = metadata["text"]
+                entries = event.get("metadataEntries", [])
+                fields = {meta["label"]: meta.get("text") for meta in entries}
+                if fields.get("table") and fields.get("table_columns"):
+                    try:
+                        columns = json.loads(fields["table_columns"])
+                    except (TypeError, ValueError):
+                        columns = None
+                    if isinstance(columns, list) and all(
+                        isinstance(c, str) for c in columns
+                    ):
+                        item["table_schema"] = {
+                            "table": fields["table"],
+                            "columns": columns,
+                        }
+                if fields.get("mail_outcome") in {"matched", "no_match"}:
+                    item["mail_outcome"] = fields["mail_outcome"]
             if event.get("fileKey"):
                 item["log_key"] = (run_id, "compute_logs", event["fileKey"])
             events.append(item)
