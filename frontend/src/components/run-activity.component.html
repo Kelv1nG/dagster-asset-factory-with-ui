@@ -16,7 +16,7 @@
         </button>
       }
     </div>
-    <wb-status-badge [status]="run?.status" [ready]="true"></wb-status-badge>
+    <wb-status-badge [status]="run?.status" [run]="run" [ready]="true"></wb-status-badge>
     @if (canCancel) {
       <button
         id="cancel-run"
@@ -77,6 +77,10 @@
             <span>{{ run.duration }}s</span>
           }
         </header>
+        @for (source of missedMail; track source) {
+          <p class="file-note"><wb-status-badge status="NO_MATCH"></wb-status-badge>
+            {{ source }} found no email. Each selected attachment checks its own fallback.</p>
+        }
         @if (run.error) {
           <p class="run-error">{{ run.error }}</p>
         }

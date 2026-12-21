@@ -2478,6 +2478,78 @@ test('Assets distinguishes a failed refresh from the previous publication', asyn
   } finally { app.close(); }
 });
 
+test('Outlook pairs source with folder and keeps the date range together', async () => {
+  const app = await openApp(undefined, { settingsWidth: 240 }, undefined, {
+    mailSources: { close_mail: { outlook: { folder: 'Inbox', subject: ['Sales'] } } },
+  });
+  try {
+    await app.click('[aria-label="Configure close_mail"]');
+    const field = key => app.document.querySelector('[data-field="' + key + '"]');
+    for (const [first, second] of [['mail-mode', 'folder'], ['date_from', 'date_to']]) {
+      const row = field(first).closest('.mail-row');
+      assert.ok(row?.contains(field(second)));
+      assert.equal(row.querySelectorAll('.field').length, 2);
+      assert.equal(app.window.getComputedStyle(row).display, 'grid');
+    }
+    await editSetting(app, 'mail-mode', 'manual');
+    assert.equal(field('folder'), null);
+    assert.equal(field('require_match'), null);
+    assert.ok(field('manual-msg'));
+  } finally { app.close(); }
+});
+
+test('When no email is found defaults to attachment fallbacks and saves both choices as booleans', async () => {
+  const app = await openApp(undefined, undefined, undefined, {
+    mailSources: { close_mail: { outlook: { folder: 'Inbox', subject: ['Sales'] } } },
+  });
+  try {
+    await app.click('[aria-label="Configure close_mail"]');
+    const select = app.document.querySelector('[data-field="require_match"]');
+    assert.equal(select.tagName, 'SELECT');
+    assert.match(select.labels[0].textContent, /When no email is found/);
+    assert.deepEqual([...select.options].map(option => option.text), [
+      'Continue with attachment fallbacks', 'Fail the mail node',
+    ]);
+    assert.equal(select.value, 'continue');
+    await editSetting(app, 'require_match', 'fail');
+    await app.click('#save');
+    await waitFor(() => app.report.configuration.sources.close_mail.outlook.require_match === true);
+    await editSetting(app, 'require_match', 'continue');
+    await app.click('#save');
+    await waitFor(() => app.report.configuration.sources.close_mail.outlook.require_match === false);
+  } finally { app.close(); }
+});
+
+test('A saved required match still selects Fail the mail node', async () => {
+  const app = await openApp(undefined, undefined, undefined, {
+    mailSources: { close_mail: { outlook: { folder: 'Inbox', subject: ['Sales'], require_match: true } } },
+  });
+  try {
+    await app.click('[aria-label="Configure close_mail"]');
+    assert.equal(app.document.querySelector('[data-field="require_match"]').value, 'fail');
+  } finally { app.close(); }
+});
+
+test('An optional mail miss shows No match on the workflow, Assets and Run Activity', async () => {
+  const app = await openApp(undefined, undefined, undefined, {
+    mailSources: { close_mail: { outlook: { folder: 'Inbox', subject: ['Sales'] } } },
+  });
+  try {
+    const id = 'c'.repeat(32);
+    app.runs.push({ id, backend: 'dagster-api', report_id: 'monthly_sales', report_location: 'local',
+      month: '2026-10', status: 'SUCCESS', created_at: '2026-12-01T00:00:00Z', asset_id: 'source:close_mail',
+      nodes: { 'source:close_mail': 'SUCCESS' }, asset_nodes: { 'source:close_mail': 'NO_MATCH' },
+      mail_outcomes: { 'source:close_mail': 'no_match' }, logs: [] });
+    await app.poll();
+    assert.match(app.document.querySelector('[data-node="source:close_mail"] .node-state').textContent, /No match/);
+    await app.click('#tab-assets');
+    assert.match(assetRow(app, 'close_mail').textContent, /No match/);
+    await app.click('#tab-runs');
+    await app.click('[data-run="' + id + '"]');
+    await waitFor(() => app.byId('run-detail')?.textContent.includes('No match'));
+  } finally { app.close(); }
+});
+
 test('Manual-only mail can be saved without a placeholder subject', async () => {
   const app = await openApp(undefined, undefined, undefined, {
     mailSources: { close_mail: { outlook: { folder: 'Inbox', subject: [''] } } },

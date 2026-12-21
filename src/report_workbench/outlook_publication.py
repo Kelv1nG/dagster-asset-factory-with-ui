@@ -102,7 +102,8 @@ def _identity(
     workspace: ReportWorkspace, source: str, settings: OutlookMailSettings
 ) -> dict:
     manual = settings.manual_filename(workspace.period, workspace.variant)
-    fingerprint = settings.model_dump(exclude={"manual_overrides"})
+    # The requirement only changes how a miss is handled. Existing matches stay valid.
+    fingerprint = settings.model_dump(exclude={"manual_overrides", "require_match"})
     if manual:
         path = exact_path(workspace.sources_dir / manual)
         try:
@@ -243,6 +244,14 @@ def _metadata(data: dict) -> dict:
         raise ValueError("The selected email has invalid metadata") from None
 
 
+def _check_required_match(settings: OutlookMailSettings) -> None:
+    if settings.require_match:
+        raise NoMatchingOutlookEmail(
+            f"{NO_MATCH_MESSAGE} The selected action is 'Fail the mail node'. "
+            "Select Manual MSG for this period or adjust the search and run Outlook Mail again."
+        )
+
+
 def _capture(workspace, source, settings, requested, identity) -> dict:
     manual = settings.manual_filename(workspace.period, workspace.variant)
     message = None
@@ -253,6 +262,7 @@ def _capture(workspace, source, settings, requested, identity) -> dict:
         )
         messages = _search_messages(mailbox, **filters)
         if not messages:
+            _check_required_match(settings)
             return {"mail_outcome": "no_match", "revision": uuid4().hex}
         message = _select(messages)
     revision = uuid4().hex
@@ -697,6 +707,8 @@ def _configured_mail(
     mail_settings: OutlookMailSettings | None,
 ) -> dict:
     result = _mail_for_run(workspace, source_name)
+    if mail_settings and result["mail_outcome"] == "no_match":
+        _check_required_match(mail_settings)
     if (
         mail_settings
         and result.get("settings_hash")

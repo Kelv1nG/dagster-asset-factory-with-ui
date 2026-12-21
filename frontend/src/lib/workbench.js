@@ -351,7 +351,7 @@ export function createWorkbench() {
     const [group, field] = key.split('.');
     if (['outlook', 'attachment'].includes(group) && node.settings[group] && field) {
       const settings = node.settings[group];
-      const value = ['subject', 'exact_match', 'manual_overrides'].includes(field) ? text : String(text);
+      const value = ['subject', 'exact_match', 'require_match', 'manual_overrides'].includes(field) ? text : String(text);
       if (['sender', 'date_from', 'date_to', 'fallback_path', 'mail'].includes(field) && !value.trim()) delete settings[field];
       else if (field === 'manual_overrides' && !value.length) delete settings[field];
       else settings[field] = value;

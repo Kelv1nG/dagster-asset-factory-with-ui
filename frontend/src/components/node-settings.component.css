@@ -104,6 +104,34 @@ header small {
   user-select: all;
 }
 
+.mail-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 10px;
+  container-type: inline-size;
+}
+
+.mail-row .field {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  margin-bottom: 12px;
+}
+
+.mail-row input,
+.mail-row select {
+  min-width: 0;
+  height: 40px;
+}
+
+@container (max-width: 235px) {
+  .mail-row input,
+  .mail-row select {
+    padding-inline: 4px;
+    font-size: 12px;
+  }
+}
+
 .mail-subject {
   display: flex;
   align-items: baseline;
@@ -116,6 +144,15 @@ header small {
 
 .mail-subjects > button {
   margin-top: 8px;
+}
+
+.mail-miss-action {
+  margin-top: 16px;
+}
+
+.mail-miss-action select {
+  padding-inline: 6px;
+  font-size: 13px;
 }
 
 .mail-date-help {

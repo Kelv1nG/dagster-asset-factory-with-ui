@@ -10,7 +10,13 @@ export class StatusBadgeComponent {
 
   @Input() ready: any = false;
 
+  @Input() run: any;
+
   get code(): string {
+    if (this.status === 'SUCCESS' && this.run?.mail_outcomes) {
+      const nodes = Object.keys(this.run.nodes || {});
+      if (nodes.length && nodes.every(id => this.run.mail_outcomes[id] === 'no_match')) return 'NO_MATCH';
+    }
     return this.status || 'NOT_RUN';
   }
 

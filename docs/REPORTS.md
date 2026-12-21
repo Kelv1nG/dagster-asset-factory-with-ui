@@ -385,6 +385,7 @@ sources:
         - 'Sales close {{ reporting_period.calendar_end:YYYY-MM-DD }}'
         - 'Sales revised {{ reporting_period.calendar_end:YYYY-MM-DD }}'
       exact_match: true
+      require_match: false
       date_from: '{{ (reporting_period + 1M).calendar_start:YYYY-MM-DD }}'
       date_to: '{{ (reporting_period + 1M).calendar_end:YYYY-MM-DD }}'
   sales:
@@ -452,10 +453,18 @@ The API equivalent is a one-time `POST /api/runs` for the selected source.
 {"report_id":"sales","month":"2026-07","asset_id":"source:close_mail","refresh_mail":true}
 ```
 
-An optional `fallback_path` accepts a plain filename in the selected Sources
-folder or a full UNC file path. Only a successful automatic search with zero
-matches enables fallback. A missing attachment in a matched email, a manual
-MSG problem and a failed search all leave fallback disabled.
+The default **Continue with attachment fallbacks** sets `outlook.require_match: false`.
+An automatic search with zero matches produces **No match** in Workbench. Dagster records
+the Mail step as successful so each attachment can try its own `fallback_path`.
+Use a plain filename in the selected Sources folder or a full UNC file path.
+An attachment without a usable fallback fails independently.
+
+Choose **Fail the mail node** (`outlook.require_match: true`) to fail Mail on
+a miss and skip downstream attachments. This also prevents an attachment-only run from using a miss
+recorded before the requirement was enabled. A verified cached match or a
+valid manual override still satisfies the requirement. A missing attachment
+in a matched email, an invalid manual MSG and an Outlook error never enable
+fallback.
 
 For a subfolder such as **ORT** under **Inbox**, enter `Inbox\ORT` in the Folder
 field or use `folder: 'Inbox\ORT'` in YAML. Classic Outlook searches only the

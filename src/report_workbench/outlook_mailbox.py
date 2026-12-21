@@ -18,7 +18,7 @@ NO_MATCH_MESSAGE = (
 
 
 class NoMatchingOutlookEmail(FileNotFoundError):
-    """An attachment needs a matching email and has no network fallback."""
+    """A completed search found no message for a node that needs one."""
 
 
 class OutlookSearchError(RuntimeError):

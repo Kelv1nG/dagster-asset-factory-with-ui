@@ -266,8 +266,11 @@ nodes to populate the new cache.
 
 Each requested filename must match exactly once, ignoring case. One failed
 attachment leaves its previous publication intact and allows siblings to run.
-Only a completed automatic search with no matches enables a fallback file in
-Sources or at a full UNC path. See the [configuration example](REPORTS.md#outlook-mail-and-outlook-attachment-sources).
+If an automatic search finishes with zero matches, **Continue with attachment
+fallbacks** lets each attachment check for a file in Sources or at a full UNC
+path. **Fail the mail node** skips all dependent attachments. Search errors
+never trigger attachment fallbacks.
+See the [configuration example](REPORTS.md#outlook-mail-and-outlook-attachment-sources).
 
 ## Inference and empty data
 

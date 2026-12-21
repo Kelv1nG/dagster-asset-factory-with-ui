@@ -507,6 +507,17 @@ class ExecutionService:
                     name = key.removeprefix(entry["report_id"] + "__").replace(
                         "sources__", "source:", 1
                     )
+                    if (
+                        event.get("mail_outcome")
+                        and name.startswith("source:")
+                        and entry["configuration"]
+                        .get("sources", {})
+                        .get(name.removeprefix("source:"), {})
+                        .get("outlook")
+                    ):
+                        entry.setdefault("mail_outcomes", {})[name] = event[
+                            "mail_outcome"
+                        ]
                     status = {
                         "STEP_START": "RUNNING",
                         "STEP_SUCCESS": "SUCCESS",
