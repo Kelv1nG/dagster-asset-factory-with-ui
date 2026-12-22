@@ -1791,6 +1791,7 @@ name = "report-workbench"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "beautifulsoup4" },
     { name = "dagster" },
     { name = "dagster-dbt" },
     { name = "dagster-graphql" },
@@ -1817,6 +1818,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "beautifulsoup4", specifier = ">=4.13,<5" },
     { name = "dagster", specifier = "==1.13.30" },
     { name = "dagster-dbt", specifier = "==0.29.30" },
     { name = "dagster-graphql", specifier = "==1.13.30" },

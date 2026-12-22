@@ -29,7 +29,9 @@ export class AvailableTablesComponent {
     const name: string = step?.target_table || previous?.table || '';
     const single = step?.type === 'dbt_table' && step.expected_output === 'single_row';
     const mode = step && excelSelectionMode(step);
-    const configured: string[] = step?.type === 'excel_table' ? excelOutputColumns(mode, step[mode]) : [];
+    const configured: string[] = step?.type === 'email_table'
+      ? (step.mappings?.map(column => column.output || column.source) ?? step.required_headers)
+      : step?.type === 'excel_table' ? excelOutputColumns(mode, step[mode]) : [];
     const dynamic = configured.some(column => column.includes('{{'));
     const discovered = (!configured.length || dynamic) && previous?.table === name;
     const columns = discovered ? previous.columns : configured.filter(column => !column.includes('{{'));

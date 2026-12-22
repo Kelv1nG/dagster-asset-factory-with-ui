@@ -1,6 +1,7 @@
 export const TYPES = {
   source: { label: 'Workbook source', category: 'Sources', color: 'blue', symbol: 'file' },
   excel_table: { label: 'Import workbook data', category: 'Processing', color: 'teal', symbol: 'table' },
+  email_table: { label: 'Import email table', category: 'Processing', color: 'teal', symbol: 'table' },
   dbt_table: { label: 'Transform with SQL', category: 'Processing', color: 'purple', symbol: 'code' },
   excel_report: { label: 'Build Excel report', category: 'Reports', color: 'orange', symbol: 'report' },
 };
@@ -104,6 +105,10 @@ export function connect(config, source, target, registry) {
   checkTypes(upstream, downstream, registry);
   if (downstream.type === 'source') {
     downstream.settings.attachment.mail = upstream.name;
+    return;
+  }
+  if (downstream.type === 'email_table') {
+    downstream.settings.depends_on = [source];
     return;
   }
   if (downstream.type === 'excel_table') {

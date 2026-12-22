@@ -24,6 +24,7 @@ test('workflow node types keep distinct actions under shared processing categori
   assert.deepEqual(Object.fromEntries(Object.entries(graph.TYPES).map(([key, value]) => [key, [value.label, value.category]])), {
     source: ['Workbook source', 'Sources'],
     excel_table: ['Import workbook data', 'Processing'],
+    email_table: ['Import email table', 'Processing'],
     dbt_table: ['Transform with SQL', 'Processing'],
     excel_report: ['Build Excel report', 'Reports'],
   });
@@ -35,6 +36,19 @@ test('workflow node types keep distinct actions under shared processing categori
   assert.equal(graph.isNetworkSource({ type: 'source', settings: { path: 'Z:\\book.xlsx' } }), false);
   assert.equal(graph.isNetworkSource({ type: 'source', settings: { path: 'source.xlsx' } }), false);
   assert.equal(graph.isNetworkSource({ type: 'excel_table', settings: { source_path: String.raw`\\server\share\book.xlsx` } }), false);
+});
+
+test('email import switches a single mail parent and feeds SQL', () => {
+  const config = sample();
+  config.sources.first = { outlook: {} };
+  config.sources.second = { outlook: {} };
+  config.steps.body = { type: 'email_table' };
+  connect(config, 'source:first', 'body');
+  connect(config, 'source:second', 'body');
+  assert.deepEqual(config.steps.body.depends_on, ['source:second']);
+  assert.throws(() => connect(config, 'source:workbook', 'body'), /mail/);
+  connect(config, 'body', 'summary');
+  assert.deepEqual(config.steps.summary.depends_on, ['raw', 'body']);
 });
 test('source connections use the consumer formats and preserve incompatible graphs', () => {
   const config = sample();

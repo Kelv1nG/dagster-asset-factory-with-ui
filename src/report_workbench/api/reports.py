@@ -1,5 +1,6 @@
 """Create, load, validate/save, and copy report definitions."""
 
+from datetime import datetime, time
 from typing import Any
 
 from fastapi import APIRouter
@@ -8,11 +9,39 @@ from report_workbench.api.dependencies import WorkspaceDependency
 from report_workbench.api.schemas import (
     CopyReportRequest,
     CreateReportRequest,
+    EmailTablesRequest,
     Location,
     ReportDraft,
 )
+from report_workbench.components.email_table import preview_tables
+from report_workbench.outlook_publication import saved_mail_body
+from report_workbench.periods import ReportPeriod
+from report_workbench.report_workspace import ReportWorkspace
 
 router = APIRouter(prefix="/api", tags=["Reports"])
+
+
+@router.post(
+    "/email-tables", summary="Preview tables in the last saved Outlook Mail body"
+)
+def email_tables(
+    request: EmailTablesRequest, workspace: WorkspaceDependency
+) -> list[dict]:
+    period = ReportPeriod.parse(request.month)
+    root = workspace.root / "workspaces"
+    if request.location == "shared":
+        root = root / "shared"
+    scope = ReportWorkspace(
+        root,
+        request.report_id,
+        datetime.combine(period.start, time.min),
+        datetime.combine(period.end, time.min),
+        period_type=period.period_type,
+        report_location=request.location,
+        variant=request.variant,
+    )
+    body = saved_mail_body(scope, request.source)
+    return preview_tables(body.read_bytes(), request.header_row, request.header_row_end)
 
 
 @router.get("/report", summary="Load a report's configuration, SQL, and layout")

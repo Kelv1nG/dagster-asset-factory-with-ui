@@ -3,6 +3,7 @@ name = "report-workbench"
 requires-python = ">=3.12,<3.13"
 version = "0.1.0"
 dependencies = [
+    "beautifulsoup4>=4.13,<5",
     "dagster==1.13.30",
     "dagster-dbt==0.29.30",
     "dagster-graphql==1.13.30",

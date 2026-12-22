@@ -756,7 +756,7 @@ class ArtifactStore:
                 outputs.append(("sources", filename))
             elif asset in config.get("steps", {}):
                 step = config["steps"][asset]
-                if step["type"] == "excel_table":
+                if step["type"] in {"excel_table", "email_table"}:
                     outputs.append(("inputs", asset + ".xlsx"))
                     if step.get("source_path"):
                         outputs.append(

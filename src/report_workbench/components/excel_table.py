@@ -5,7 +5,6 @@ from pathlib import Path
 from typing import Annotated, Literal, Self
 
 import dagster as dg
-import duckdb
 from excel_data_reader import (
     BodyPolicy,
     Capture,
@@ -20,7 +19,7 @@ from pydantic import Field, model_validator
 
 from report_workbench.components.dbt_table import assert_target_does_not_replace_dbt
 from report_workbench.header_diagnostics import header_failure_details
-from report_workbench.inspection_exports import export_table
+from report_workbench.input_tables import publish_input
 from report_workbench.period_headers import (
     resolve_header_reference_template,
     resolve_header_templates,
@@ -36,7 +35,7 @@ from report_workbench.report_workspace import (
     project_path,
     table_identifier,
 )
-from report_workbench.table_frames import ArrowFrame, table_frame
+from report_workbench.table_frames import table_frame
 
 
 class ColumnPatternEntry(dg.Model, dg.Resolvable):
@@ -256,7 +255,7 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
         """
         workspace.create()
         identifier(asset_name)
-        destination = table_identifier(self.target_table)
+        table_identifier(self.target_table)
         if workspace.inputs:
             (artifact,) = workspace.inputs.values()
             source = staged = artifact.path
@@ -397,25 +396,9 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
                 self.target_table,
                 destination_label="Excel",
             )
-            with duckdb.connect(str(workspace.database_path)) as connection:
-                # Use the generic Arrow stream interface without requiring PyArrow.
-                connection.register("_excel_source", ArrowFrame(frame))
-                # Validate the frame before replacing the table; roll back SQL failures.
-                connection.execute("BEGIN TRANSACTION")
-                try:
-                    connection.execute(
-                        f'CREATE SCHEMA IF NOT EXISTS "{identifier(self.target_table.split(".")[0])}"'
-                    )
-                    connection.execute(
-                        f"CREATE OR REPLACE TABLE {destination} AS SELECT * FROM _excel_source"
-                    )
-                    connection.execute("COMMIT")
-                except Exception:
-                    connection.execute("ROLLBACK")
-                    raise
-                # Export after commit; an export failure requires a rerun of this asset.
-                preview = workspace.inputs_dir / f"{asset_name}.xlsx"
-                count = export_table(connection, self.target_table, preview)
+            preview, count = publish_input(
+                workspace, asset_name, self.target_table, frame
+            )
         except Exception as error:
             if self.table_name is not None:
                 selection = f"table {self.table_name}"

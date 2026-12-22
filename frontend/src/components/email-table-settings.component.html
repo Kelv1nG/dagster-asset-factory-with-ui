@@ -1,0 +1,153 @@
+<label class="field">
+  <span>Outlook Mail source</span>
+  <select data-field="mail" [disabled]="busy" required [ngModelOptions]="{ standalone: true }"
+    [ngModel]="source" (change)="update('source', $any($event.target).value)">
+    <option value="">Choose an Outlook Mail node</option>
+    @for (name of sources; track name) { <option [value]="name">{{ name }}</option> }
+  </select>
+  @if (!sources.length) { <small>Add Outlook Mail to capture the email first.</small> }
+</label>
+<div class="bar">
+  <strong>Header rows</strong>
+  <button class="button small secondary" data-auto-headers
+    [attr.aria-pressed]="settings.header_row == null && settings.header_row_end == null"
+    [disabled]="busy" (click)="setRange()">Automatic</button>
+</div>
+<div class="row range">
+  <label class="field">
+    <span>From</span>
+    <input data-field="header_row" type="number" min="1" placeholder="Auto" [disabled]="busy"
+      #start [value]="settings.header_row ?? ''" [attr.aria-invalid]="!!rangeError"
+      (input)="setRange(start.value ? start.valueAsNumber : undefined, settings.header_row_end)" />
+  </label>
+  <label class="field">
+    <span>To</span>
+    <input data-field="header_row_end" type="number" [min]="settings.header_row || 1"
+      [placeholder]="settings.header_row?.toString() || 'Auto'" [disabled]="busy"
+      #end [value]="settings.header_row_end ?? ''" [attr.aria-invalid]="!!rangeError"
+      (input)="setRange(settings.header_row, end.value ? end.valueAsNumber : undefined)" />
+  </label>
+</div>
+@if (rangeError) {
+  <p role="alert">{{ rangeError }}</p>
+} @else {
+  <p>Rows start at 1. Multiple rows join with an underscore, like Header A_col1.</p>
+}
+<div class="row">
+  <button class="button small secondary" data-preview-tables [disabled]="busy || loading || !source || needsVariant || (!!rangeError && !tables)"
+    (click)="tables ? closePreview() : preview()">
+    {{ loading ? 'Reading…' : tables ? 'Hide tables' : 'Preview tables' }}
+  </button>
+</div>
+@if (needsVariant) { <p>Choose a variant to preview saved mail.</p> }
+@if (error) { <p role="alert">{{ error }}</p> }
+@if (tables) {
+  <div class="picker">
+    <p>Saved email · {{ month }} {{ variant }} · First 3 rows</p>
+    @if (settings.mappings) { <p>Selecting a table resets your column mappings.</p> }
+    @for (table of tables; track table.position) {
+      <article>
+        <div class="bar">
+          <strong>Table {{ table.position }} · {{ table.row_count }} {{ table.row_count === 1 ? 'row' : 'rows' }}</strong>
+          <button class="button small secondary" data-select-table
+            [disabled]="busy || loading || !!error || !!rangeError || !!anchor || !table.headers.length || !!table.duplicates?.length"
+            (click)="choose(table)">Select</button>
+        </div>
+        <details data-header-picker (toggle)="!$any($event.target).open && anchor?.position === table.position && (anchor = null)">
+          <summary>Choose header rows</summary>
+          <p aria-live="polite">{{ anchor?.position === table.position ? 'Choose the last row. Pick the same row again for a single header.' : 'Choose the first and last header rows below.' }}</p>
+          <div class="sample" tabindex="0">
+            <table>
+              <tbody>
+                @for (row of table.source_rows; track $index; let i = $index) {
+                  <tr [class.picked]="selected(table.position, i+1)">
+                    <th scope="row">
+                      <button class="row-pick" [disabled]="busy || loading" [attr.data-header-row]="i+1"
+                        [attr.aria-label]="'Header row ' + (i+1)" [attr.aria-pressed]="selected(table.position, i+1)"
+                        (click)="pickRow(table.position, i+1)">{{ i+1 }}</button>
+                    </th>
+                    @for (value of row; track $index) { <td>{{ value || '—' }}</td> }
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </details>
+        <div class="sample" tabindex="0">
+          <table>
+            <thead><tr>@for (name of table.columns || table.headers; track $index) { <th>{{ name || '—' }}</th> }</tr></thead>
+            <tbody>
+              @for (row of table.sample; track $index) {
+                <tr>@for (value of row; track $index) { <td>{{ value }}</td> }</tr>
+              }
+            </tbody>
+          </table>
+        </div>
+        @if (table.duplicates?.length) {
+          <p role="alert">Duplicate names after joining rows: {{ table.duplicates.join(', ') }}. Choose a different range.</p>
+        } @else if (table.columns?.length > table.headers.length) {
+          <p>Blank and repeated headers are excluded.</p>
+        }
+      </article>
+    } @empty { <p>No tables found. Check the header row or try automatic detection.</p> }
+  </div>
+}
+<label class="field">
+  <span>Required headers</span>
+  <textarea data-field="required_headers" rows="3" required spellcheck="false" [disabled]="busy"
+    placeholder="Region&#10;Sales" [value]="settings.required_headers.join('\n')"
+    (input)="editHeaders($any($event.target).value)"></textarea>
+  <small>One per line. Case and extra spaces are ignored. Period expressions are supported.</small>
+</label>
+<label class="field">
+  <span>Matching occurrence</span>
+  <input type="number" data-field="occurrence" min="1" placeholder="Require a unique match"
+    [disabled]="busy" [value]="settings.occurrence ?? ''"
+    (input)="update('occurrence', $any($event.target).value ? $any($event.target).valueAsNumber : null)" />
+  <small>Enter 1 for the first matching table, 2 for the second, and so on.</small>
+</label>
+<div class="bar">
+  <strong>Output columns</strong>
+  @if (settings.mappings) {
+    <button class="button small secondary" [disabled]="busy" (click)="update('mappings', null)">Reset</button>
+  }
+</div>
+<p>{{ settings.mappings ? 'Edit columns independently of the required headers.' : 'Uses the required headers in order. Edit a column to customize.' }}</p>
+<datalist id="email-types">
+  @for (type of ['VARCHAR','INTEGER','BIGINT','DOUBLE','DECIMAL(18,2)','BOOLEAN','DATE']; track type) {
+    <option [value]="type"></option>
+  }
+</datalist>
+@for (column of columns; track $index; let i = $index) {
+  <article>
+    <div class="bar">
+      <strong>Column {{ i + 1 }}</strong>
+      <div>
+        @if (i) {
+          <button class="button small secondary" [disabled]="busy" [attr.aria-label]="'Move column ' + (i+1) + ' up'"
+            (click)="moveUp(i)">Move up</button>
+        }
+        <button class="text-danger" [disabled]="busy" [attr.aria-label]="'Remove column ' + (i+1)"
+          (click)="remove(i)">Remove</button>
+      </div>
+    </div>
+    <label class="field">
+      <span>Source header</span>
+      <input required [disabled]="busy" [value]="column.source" [attr.data-field]="'source-' + i"
+        (input)="edit(i, 'source', $any($event.target).value)" />
+    </label>
+    <div class="row">
+      <label class="field">
+        <span>Output name</span>
+        <input [disabled]="busy" [value]="column.output || ''" [placeholder]="column.source" [attr.data-field]="'output-' + i"
+          (input)="edit(i, 'output', $any($event.target).value)" />
+      </label>
+      <label class="field">
+        <span>Type</span>
+        <input [disabled]="busy" list="email-types" placeholder="VARCHAR" [value]="column.data_type || ''"
+          [attr.data-field]="'type-' + i" (input)="edit(i, 'data_type', $any($event.target).value)" />
+      </label>
+    </div>
+  </article>
+}
+<button class="button small secondary" [disabled]="busy" (click)="add()">+ Add column</button>

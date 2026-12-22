@@ -10,7 +10,7 @@ import polars as pl
 from excel_data_reader.model import TableData
 
 
-def _override_type(declaration: str) -> pl.DataType | type[pl.DataType]:
+def override_type(declaration: str) -> pl.DataType | type[pl.DataType]:
     """Resolve a supported DuckDB type declaration to its Polars equivalent.
 
     Args:
@@ -107,6 +107,21 @@ def _override_value(value: Any, kind: str, row: int, column: str, location: str)
         ) from error
 
 
+def text_column(
+    name: str, values: list[str | None], kind: str, location: str
+) -> pl.Series:
+    """Apply the workbook conversion rules to a column of HTML cell text."""
+    dtype = override_type(kind)
+    return pl.Series(
+        name,
+        [
+            _override_value(value, kind, row, name, location)
+            for row, value in enumerate(values, start=1)
+        ],
+        dtype=dtype,
+    )
+
+
 def table_frame(table: TableData, column_types: dict[str, str]) -> pl.DataFrame:
     """Infer every extracted column while enforcing optional type overrides.
 
@@ -118,7 +133,7 @@ def table_frame(table: TableData, column_types: dict[str, str]) -> pl.DataFrame:
     missing = column_types.keys() - set(names)
     if missing:
         raise ValueError(f"Missing configured columns: {', '.join(sorted(missing))}")
-    overrides = {name: _override_type(kind) for name, kind in column_types.items()}
+    overrides = {name: override_type(kind) for name, kind in column_types.items()}
     records = [dict(record) for record in table.records()]
     indices = {name: index for index, name in enumerate(names)}
     for row_number, (record, source) in enumerate(
