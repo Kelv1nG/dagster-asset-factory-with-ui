@@ -12,6 +12,7 @@ from uuid import uuid4
 
 import yaml
 
+from report_workbench.configuration import path_configuration
 from report_workbench.output_artifacts import ArtifactStore
 from report_workbench.output_layout import (
     STAGES,
@@ -30,7 +31,6 @@ from report_workbench.periods import ReportPeriod
 from report_workbench.report_library import (
     ReportLibrary,
     atomic_text,
-    read_configuration,
     reference_path,
 )
 from report_workbench.report_sources import source_original_path_templates
@@ -440,7 +440,7 @@ class DeliveryStore:
         delivery_period = ReportPeriod.parse(period)
         for location, root in roots:
             for definition in root.glob("*/defs.yaml"):
-                config = read_configuration(definition.parent)
+                config, _ = path_configuration(definition.parent)
                 reporting_period = ReportPeriod.containing(
                     delivery_period.start, config.get("period_type", "monthly")
                 )

@@ -24,6 +24,16 @@ def read_report(
     return workspace.report(report, location)
 
 
+@router.get(
+    "/report/definition",
+    summary="Inspect a report definition without opening the editor",
+)
+def inspect_report(
+    workspace: WorkspaceDependency, report: str, location: Location = "local"
+) -> dict[str, Any]:
+    return workspace.library.inspect(report, location)
+
+
 @router.put("/report", summary="Validate and save an edited report")
 def save_report(
     draft: ReportDraft,

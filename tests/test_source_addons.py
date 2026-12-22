@@ -63,7 +63,11 @@ class SourceAddOnTest(unittest.TestCase):
         folder.mkdir()
         definition = {
             "type": "report_workbench.components.report.ReportComponent",
-            "attributes": {"report_id": "feed", "sources": {"data": JSON_SOURCE}},
+            "attributes": {
+                "schema_version": "0.1",
+                "report_id": "feed",
+                "sources": {"data": JSON_SOURCE},
+            },
         }
         (folder / "defs.yaml").write_text(yaml.safe_dump(definition), encoding="utf-8")
         self.assertEqual(

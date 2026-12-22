@@ -415,7 +415,9 @@ class ReportDeliveryTest(unittest.TestCase):
             policy = OutputPolicy(root / "output")
             definition = root / "reports/sales"
             definition.mkdir(parents=True)
-            write_configuration(definition, {"report_id": "sales", "steps": {}})
+            write_configuration(
+                definition, {"schema_version": "0.1", "report_id": "sales", "steps": {}}
+            )
             workbook = policy.file_path("sales", "2026-12", "reports", "sales.xlsx")
             workbook.parent.mkdir(parents=True)
             workbook.write_bytes(b"completed workbook")

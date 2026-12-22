@@ -1,6 +1,7 @@
 # One source table, one filtered row, and three fields in the report.
 type: report_workbench.components.report.ReportComponent
 attributes:
+  schema_version: "0.1"
   report_id: single_row_report
   period_type: monthly
   storage_path: null

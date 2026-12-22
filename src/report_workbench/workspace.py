@@ -19,6 +19,7 @@ from report_workbench.app_runtime import (
     worker_command,
 )
 from report_workbench.batch_runs import BatchRuns
+from report_workbench.configuration import compatibility, read_configuration
 from report_workbench.dagster_backend.execution import ExecutionService
 from report_workbench.output_artifacts import ArtifactStore
 from report_workbench.output_ownership import sandbox_owner
@@ -193,6 +194,9 @@ class Workspace:
                 raise ValueError(
                     "A report with that ID already exists in the destination folder"
                 )
+            if draft is not None:
+                read_configuration(source)
+                compatibility(draft["configuration"]).require_current()
             data = draft or self.report(copy_from, copy_from_location)
             # Copy dictionaries without mutating the caller's unsaved draft.
             data = json.loads(json.dumps(data))

@@ -5,10 +5,10 @@ import json
 from collections import defaultdict
 from pathlib import Path
 
+from report_workbench.configuration import read_configuration
 from report_workbench.publication import checksum
 from report_workbench.report_library import (
     bundle_files,
-    read_configuration,
     reference_path,
 )
 
@@ -27,7 +27,12 @@ def node_revisions(
     folder = Path(report["path"])
     # Use the same immutable model sources as the worker, including projects
     # outside the report folder that cannot be opened by the SQL editor.
-    files = read_configuration(snapshot) if snapshot is not None else config
+    # The snapshot lives in a generated directory, independent of its report ID.
+    files = (
+        read_configuration(snapshot, report_id=config["report_id"])
+        if snapshot is not None
+        else config
+    )
     projects = defaultdict(dict)
     for name, step in files["steps"].items():
         if step["type"] == "dbt_table":

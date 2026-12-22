@@ -1,6 +1,7 @@
 # One report identity, named steps, and one DuckDB database per month.
 type: report_workbench.components.report.ReportComponent
 attributes:
+  schema_version: "0.1"
   report_id: monthly_sales
   period_type: monthly
   # Local default: resources/<report_id>. Set a complete report folder to override.

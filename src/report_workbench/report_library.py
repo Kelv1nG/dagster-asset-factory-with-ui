@@ -15,6 +15,14 @@ from uuid import uuid4
 import yaml
 
 from report_workbench.addons import AddOnRegistry, load_registry
+from report_workbench.configuration import (
+    COMPONENT,
+    SCHEMA_VERSION,
+    Compatibility,
+    compatibility,
+    inspect_definition,
+    read_configuration,
+)
 from report_workbench.output_layout import DEFAULT_TEMPLATE
 from report_workbench.periods import PeriodType, ReportPeriod
 from report_workbench.report_workspace import identifier, table_identifier
@@ -137,15 +145,6 @@ def bundle_files(folder: Path) -> Iterator[Path]:
 def reference_path(folder: Path, value: str) -> Path:
     """Resolve authored paths using the same home expansion as execution."""
     return (folder / Path(value).expanduser()).resolve()
-
-
-def read_configuration(folder: Path) -> dict:
-    config = yaml.safe_load((folder / "defs.yaml").read_text(encoding="utf-8"))[
-        "attributes"
-    ]
-    # Match ReportComponent's default for source-only definitions.
-    config.setdefault("steps", {})
-    return config
 
 
 def model_path(folder: Path, step: dict) -> Path:
@@ -570,9 +569,10 @@ def revision(folder: Path) -> str:
 
 def configuration_yaml(configuration: dict) -> str:
     """Serialize the same Dagster definition for validation, creation and saving."""
+    compatibility(configuration).require_current()
     return yaml.safe_dump(
         {
-            "type": "report_workbench.components.report.ReportComponent",
+            "type": COMPONENT,
             "attributes": configuration,
         },
         sort_keys=False,
@@ -765,10 +765,21 @@ class ReportLibrary:
 
     def folder(self, report_id: str, location: str) -> Path:
         identifier(report_id)
+        return self._definition_folder(report_id, location)
+
+    def _definition_folder(self, report_id: str, location: str) -> Path:
+        if (
+            not report_id
+            or Path(report_id).name != report_id
+            or report_id in (".", "..")
+            or ":" in report_id
+        ):
+            raise ValueError("Invalid report folder")
         root = self.root(location)
         path = root / report_id
         if (
-            not path.resolve().is_relative_to(root.resolve())
+            path.resolve().parent != root.resolve()
+            or (path / "defs.yaml").resolve().parent != path.resolve()
             or not (path / "defs.yaml").is_file()
         ):
             raise ValueError("Report does not exist in the selected location")
@@ -786,12 +797,22 @@ class ReportLibrary:
             try:
                 root = self.root(location)
                 for path in sorted(root.glob("*/defs.yaml")):
-                    configuration = read_configuration(path.parent)
+                    try:
+                        folder = self.folder(path.parent.name, location)
+                        status, configuration = inspect_definition(folder)
+                    except (ValueError, OSError) as error:
+                        status, configuration = (
+                            Compatibility("invalid", None, str(error)),
+                            {},
+                        )
+                    if status.status != "current":
+                        configuration = {}
                     reports.append(
                         {
                             "id": path.parent.name,
                             "location": location,
-                            "steps": len(configuration["steps"]),
+                            "compatibility": status.public(),
+                            "steps": len(configuration.get("steps", {})),
                             "period_type": configuration.get("period_type", "monthly"),
                             **(
                                 {"variants": configuration["variants"]}
@@ -803,6 +824,24 @@ class ReportLibrary:
             except (OSError, ValueError, KeyError, yaml.YAMLError) as error:
                 warnings.append(str(error))
         return reports, warnings
+
+    def inspect(self, report_id: str, location: str) -> dict:
+        folder = self._definition_folder(report_id, location)
+        with report_read_lock(folder):
+            status, _ = inspect_definition(folder)
+            try:
+                identifier(report_id)
+            except ValueError as error:
+                status = Compatibility("invalid", status.stored, str(error))
+            path = folder / "defs.yaml"
+            with path.open("rb") as stream:
+                text = stream.read(256_001)
+            return {
+                "path": str(path),
+                "compatibility": status.public(),
+                "text": text[:256_000].decode("utf-8", errors="replace"),
+                "truncated": len(text) > 256_000,
+            }
 
     def read(self, report_id: str, location: str) -> dict:
         with report_read_lock(self.folder(report_id, location)):
@@ -853,6 +892,7 @@ class ReportLibrary:
         identifier(report_id)
         destination = self.root(location) / report_id
         configuration = {
+            "schema_version": SCHEMA_VERSION,
             "report_id": report_id,
             "period_type": period_type,
             "storage_path": None,
@@ -910,6 +950,7 @@ class ReportLibrary:
 
             check_revision()
             configuration = data["configuration"]
+            compatibility(configuration).require_current()
             configuration.setdefault("steps", {})
             if configuration["report_id"] != report_id:
                 raise ValueError("Save a copy to use a different report ID")

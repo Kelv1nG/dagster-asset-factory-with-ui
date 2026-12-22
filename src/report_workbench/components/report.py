@@ -11,7 +11,14 @@ from typing import Annotated, Any, Self
 
 import dagster as dg
 import duckdb
-from pydantic import BaseModel, Field, StrictStr, create_model, field_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    StrictStr,
+    ValidationError,
+    create_model,
+    field_validator,
+)
 
 from report_workbench.addons import (
     ALLOW_UNAVAILABLE,
@@ -30,6 +37,7 @@ from report_workbench.components.dbt_table import (
 )
 from report_workbench.components.excel_report import ExcelReportStep, template_table
 from report_workbench.components.excel_table import ExcelTableStep
+from report_workbench.configuration import SCHEMA_VERSION, compatibility
 from report_workbench.outlook_publication import (
     fetch_attachment,
     fetch_outlook_mail,
@@ -185,6 +193,15 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
     """
 
     report_id: str
+    # Dagster's template evaluation would coerce the version "0.1" to a float.
+    schema_version: Annotated[
+        str,
+        dg.Resolver(
+            lambda _context, value: value,
+            model_field_type=str,
+            inject_before_resolve=False,
+        ),
+    ] = SCHEMA_VERSION
     period_type: PeriodType = "monthly"
     variants: list[StrictStr] = Field(default_factory=list)
     storage_path: Annotated[str, Field(min_length=1)] | None = None
@@ -199,6 +216,12 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
             inject_before_resolve=False,
         ),
     ] = Field(default_factory=dict)
+
+    @field_validator("schema_version")
+    @classmethod
+    def supported_schema(cls, value: str) -> str:
+        compatibility({"schema_version": value}).require_current()
+        return value
 
     @field_validator("variants")
     @classmethod
@@ -759,3 +782,20 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 )
             )
         return dg.Definitions.merge(*definitions)
+
+
+def validate_report_settings(config: dict) -> None:
+    """Validate input models without resolving Dagster templates or loading plug-ins."""
+    ReportComponent.model().model_validate(config)
+    for name, values in config.get("steps", {}).items():
+        kind = values["type"]
+        identifier(kind)
+        if kind in _STEP_TYPES:
+            try:
+                _step_input_model(_STEP_TYPES[kind]).model_validate(values)
+            except ValidationError as error:
+                issue = error.errors(include_input=False)[0]
+                field = ".".join(map(str, issue["loc"]))
+                raise ValueError(
+                    f"Invalid settings at steps.{name}.{field}. {issue['msg']}"
+                ) from error
