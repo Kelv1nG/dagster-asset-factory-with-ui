@@ -40,6 +40,7 @@ infer every selected column. Supply exactly one of `columns`, `column_pattern`, 
 ```yaml
 type: report_workbench.components.report.ReportComponent
 attributes:
+  schema_version: "0.1"
   report_id: monthly_sales
   storage_path: null
   sources:

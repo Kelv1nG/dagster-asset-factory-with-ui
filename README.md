@@ -27,6 +27,11 @@ The Angular UI includes dark and light
 themes; its built assets are included, so analysts do not need npm. See the
 [UI guide](docs/UI.md) for launch and frontend development instructions.
 
+Workbench now expects `attributes.schema_version: "0.1"` in each report's
+`defs.yaml`. Older and unversioned definitions open for inspection only.
+See [manual configuration updates](docs/REPORTS.md#configuration-versions)
+and the [five-state demo](docs/UI.md#configuration-compatibility-demo).
+
 Use **Report folders** in the sidebar to select a shared network folder for
 configurations and templates. Local copies remain available, and each analyst's
 run data stays in their own sandbox.
@@ -74,7 +79,7 @@ to require all tables or change the missing-value and delivery policies.
 
 See [publication and freshness](docs/REPORTS.md#publication-and-freshness),
 [the binding migration](docs/TABLE-BINDING-MIGRATION.md) and the
-[roadmap for retries and scheduling](docs/todo/README.md).
+[roadmap for configuration versioning, retries, scheduling and schema v1.0](docs/todo/README.md).
 
 For a smaller workflow with one native Excel Table, a SQL step that keeps one
 row, and three report values, see the

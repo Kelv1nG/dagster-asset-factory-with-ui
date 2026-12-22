@@ -36,6 +36,37 @@ documentation assets are bundled locally. Requests use typed models in
 `api/reports.py`, and `api/runs.py`. These call the service in `workspace.py`.
 `ui.py` owns the sandbox and serves the application through Uvicorn.
 
+## Configuration compatibility demo
+
+From the repository root, create a disposable sandbox in a **new directory**.
+The first command refuses to overwrite an existing folder. Choose another
+directory to repeat the demo.
+
+```powershell
+uv run --locked python tools/demo_configuration.py .cache/compatibility-demo
+uv run --locked python -m report_workbench.ui --workspace .cache/compatibility-demo
+```
+
+Open **Reports** to compare the five states.
+
+| Demo report | Status | What you can do |
+| --- | --- | --- |
+| `monthly_sales` | Ready | Run October 2026 and verify the total of 1,400. |
+| `archived_sales` | Upgrade required | Inspect the older schema and read the manual update guide. |
+| `future_sales` | Newer Workbench required | Open the definition with a release supporting its schema. |
+| `legacy_sales` | Unsupported configuration | Review the unversioned definition before assigning a version. |
+| `invalid_sales` | Invalid configuration | Inspect the YAML error and its location. |
+
+The four blocked entries are diagnostic fixtures. **Select visible** includes
+only compatible reports. Choose **Inspect** to read the definition, its path
+and the reason it is blocked. The preview shows at most the first 256 KB.
+After fixing a file externally, select **Refresh reports**. See the
+[manual update guide](REPORTS.md#configuration-versions).
+
+When no report is compatible, Workbench opens the library. **Create report**,
+**Report folders** and **Run history** remain available. Open a previous run
+to access its registered outputs even when its current definition is blocked.
+
 ## Workspace ownership
 
 New workspaces start without reports. To try an example, copy the entire

@@ -7,6 +7,9 @@ cycle. Allow a manual cycle before adding a scheduler.
 
 ## Work
 
+- [ ] Apply the [Phase 2.1 compatibility check](02.1-configuration-versioning.md)
+  before starting or resuming a cycle. Surface incompatible configurations for
+  manual correction and exclude them from automatic retries.
 - [ ] Persist the cycle ID, report revision, location, period, variant, window,
   policy snapshot, attempts, eligible input versions and publications. Reconcile
   interrupted or ambiguous attempts before resubmitting. Never retry a cancelled
