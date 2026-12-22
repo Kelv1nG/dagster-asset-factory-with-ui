@@ -10,6 +10,7 @@ See the [migration handoff](WORKBENCH-MIGRATION.md) for older definitions.
 # One report identity, named steps, and one DuckDB database per month.
 type: report_workbench.components.report.ReportComponent
 attributes:
+  schema_version: "0.1"
   report_id: monthly_sales
   period_type: monthly
   # Local default: resources/<report_id>. Set a complete report folder to override.
@@ -78,6 +79,39 @@ attributes:
       template_path: template.xlsx
       output_filename: monthly_sales.xlsx
 ```
+
+## Configuration versions
+
+Workbench supports the experimental report schema **0.1**. The quoted string
+`attributes.schema_version` covers the entire report, including built-in nodes.
+A YAML number such as `0.1` loses version information. For example, `"0.10"` is
+newer than `"0.1"`. Workbench compares the two components numerically.
+The application build and the Dagster snapshot format are versioned separately.
+
+Workbench checks each local or shared report independently. **Ready** means
+its version and basic settings passed the compatibility check. Execution still
+requires a valid graph, installed dependencies and accessible inputs. A blocked
+definition cannot be saved, copied through the editor, run or included in a new
+batch. Partial publication only applies after a compatible report starts.
+Viewing a report leaves the definition unchanged.
+
+### Updating a report manually
+
+1. Back up the entire report folder and any external SQL or templates.
+   Coordinate changes with other users of a shared folder. For a newer schema,
+   use a Workbench release that supports it. Never lower the version to bypass
+   the check.
+2. For older or unversioned reports, compare the file with the current example
+   above. Check the [component path](WORKBENCH-MIGRATION.md) and
+   [replace legacy SQL binding maps](TABLE-BINDING-MIGRATION.md), including
+   empty maps. Review template expressions and publication settings.
+3. Once the report conforms, set `schema_version: "0.1"` under `attributes`.
+   Save the YAML externally and choose **Reports → Refresh reports**. Run a
+   known period in an isolated workspace and check the resulting workbook
+   before using it with live delivery settings.
+
+Breaking changes during development may require further manual edits.
+[Schema v1.0](todo/stable-configuration-baseline.md) is planned after Phase 4.
 
 ## Reporting periods
 

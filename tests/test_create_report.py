@@ -74,6 +74,12 @@ class CreateReportTest(unittest.TestCase):
                 "id": "new_report",
                 "location": "local",
                 "steps": 2,
+                "compatibility": {
+                    "status": "current",
+                    "supported": "0.1",
+                    "stored": "0.1",
+                    "message": "",
+                },
                 "period_type": "monthly",
             },
             self.workspace.overview()["reports"],

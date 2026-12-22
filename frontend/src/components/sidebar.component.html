@@ -43,7 +43,7 @@
       >
         <wb-icon name="workflow" [size]="16"></wb-icon
         ><span
-          >{{ title(report.id) }}<small>{{ title(report.location || 'local') }}</small></span
+          >{{ title(report.id) }}<small>{{ title(report.location || 'local') }}@if (!canOpenReport(report)) { · {{ compatibilityLabel(report.compatibility.status) }} }</small></span
         >
       </button>
     }
@@ -59,7 +59,7 @@
     <button
       class="theme-toggle"
       id="report-folders"
-      [disabled]="busy"
+      [disabled]="createBusy"
       (click)="onfolders($event)"
       title="Report folders"
     >

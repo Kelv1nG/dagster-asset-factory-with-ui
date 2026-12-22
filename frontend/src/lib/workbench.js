@@ -4,9 +4,24 @@ import { connect, disconnect, nodesFor, edgesFor, removeNode, renameNode, OUTLOO
 import { currentMonth, periodFor, PERIOD_TYPES } from './periods.mjs';
 import { FIELD_LABELS, columnPatternError, excelOutputColumns, excelSelectionMode, normalizeExcelHeader, parseSetting, stopBodyMode } from './settings.js';
 
+export function canOpenReport(report) {
+  return !report.compatibility || report.compatibility.status === 'current';
+}
+
+export function compatibilityLabel(status) {
+  return ({
+    current: 'Ready',
+    older: 'Upgrade required',
+    newer: 'Newer Workbench required',
+    unversioned: 'Unsupported configuration',
+    invalid: 'Invalid configuration',
+  })[status] || 'Invalid configuration';
+}
+
 export function createWorkbench() {
   const model = {
     workspace: null,
+    inspection: null,
     reportId: 'monthly_sales',
     reportLocation: 'local',
     reportPath: '',
@@ -90,7 +105,7 @@ export function createWorkbench() {
     const selectedId = model.selectedRun;
     const [runs, outputs] = await Promise.all([
       api('/api/runs'),
-      api(outputsUrl(reportId, month, reportLocation, undefined, browseVariant)),
+      model.config ? api(outputsUrl(reportId, month, reportLocation, undefined, browseVariant)) : [],
     ]);
     const selected = selectedId && runs.find((run) => run.id === selectedId);
     const history = selected ? await api(outputsUrl(selected.report_id, selected.month,
@@ -108,6 +123,7 @@ export function createWorkbench() {
       api(reportUrl(reportId, location)),
       api('/api/workspace'),
     ]);
+    model.inspection = null;
     model.reportId = reportId;
     model.reportLocation = report.location || location;
     model.reportPath = report.path || '';
@@ -139,6 +155,19 @@ export function createWorkbench() {
     model.selectedRun = null;
     model.invalidValues = {};
     model.dirty = false;
+    await refreshRuns();
+    if (workspace.warnings?.length) notify(workspace.warnings.join('\n'));
+  }
+
+  async function showWorkspace(workspace, preferred) {
+    model.workspace = workspace;
+    model.inspection = null;
+    const target = preferred && canOpenReport(preferred) ? preferred : workspace.reports.find(canOpenReport);
+    if (target) return loadReport(target.id, target.location || 'local');
+    model.config = null;
+    model.dirty = false;
+    model.selectedRun = null;
+    if (workspace.reports.length) model.view = 'catalog';
     await refreshRuns();
     if (workspace.warnings?.length) notify(workspace.warnings.join('\n'));
   }
@@ -582,15 +611,21 @@ export function createWorkbench() {
     },
     async init() {
       await perform(async () => {
-        const workspace = await api('/api/workspace');
-        model.workspace = workspace;
-        const first = workspace.reports[0];
-        if (first) await loadReport(first.id, first.location || 'local');
-        else if (workspace.warnings?.length) notify(workspace.warnings.join('\n'));
+        await showWorkspace(await api('/api/workspace'));
       });
     },
     async selectReport(reportId, location = 'local') {
       if (model.working) return;
+      const entry = model.workspace?.reports.find((item) => item.id === reportId && (item.location || 'local') === location);
+      if (entry && !canOpenReport(entry)) {
+        model.view = 'catalog';
+        model.inspection = null;
+        return perform(async () => {
+          const query = new URLSearchParams({ report: reportId, location });
+          const definition = await api('/api/report/definition?' + query);
+          model.inspection = { ...definition, id: reportId, location };
+        });
+      }
       const fromWorkspace = ['catalog', 'run-history'].includes(model.view);
       if (fromWorkspace && model.config && model.reportId === reportId && model.reportLocation === location) {
         model.view = 'workflow';
@@ -602,6 +637,13 @@ export function createWorkbench() {
         if (fromWorkspace) model.view = 'workflow';
       });
     },
+    refreshCatalog() {
+      return perform(async () => {
+        model.workspace = await api('/api/workspace');
+        model.inspection = null;
+        if (!model.config) await refreshRuns();
+      });
+    },
     reload() {
       if (model.dirty && !confirm('Discard your unsaved changes and reload this report?')) return;
       return perform(() => loadReport(model.reportId, model.reportLocation));
@@ -611,10 +653,8 @@ export function createWorkbench() {
       return perform(async () => {
         await api('/api/settings', 'PUT', settings);
         const workspace = await api('/api/workspace');
-        const first = workspace.reports[0];
         const current = workspace.reports.find((report) => report.id === model.reportId && (report.location || 'local') === model.reportLocation);
-        const destination = settings.default_location === model.reportLocation ? current || first : first;
-        await loadReport(destination?.id || 'monthly_sales', destination?.location || 'local');
+        await showWorkspace(workspace, settings.default_location === model.reportLocation ? current : null);
         model.foldersOpen = false;
         toast('Folder settings saved. New runs use the selected output layout.');
       });
@@ -789,7 +829,7 @@ export function createWorkbench() {
       changed();
     },
     async poll() {
-      if (!model.config || model.polling || model.working) return;
+      if (!model.workspace || model.polling || model.working) return;
       model.polling = true;
       try { await refreshRuns(); }
       catch (error) { notify(`Connection to the local app was lost: ${error.message}`); }

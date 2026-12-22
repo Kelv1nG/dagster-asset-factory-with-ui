@@ -8,6 +8,9 @@ deliveries across analysts.
 
 ## Work
 
+- [ ] Check the target report's schema before each scheduled occurrence. If
+  incompatible, record the reason and skip that occurrence without modifying
+  the definition or interrupting unrelated schedules.
 - [ ] Add **Schedules** beside **Reports** and **Run history**. Show enabled state,
   owner, report, next start, deadline, cutoff and last outcome. Support creating,
   editing, pausing, running now and previewing upcoming periods.
@@ -33,3 +36,8 @@ deliveries across analysts.
   Replaying the same trigger must not create another cycle or delivery.
 - [ ] Exercise unattended launch with a closed editor, disconnected share and
   unavailable Outlook session. Verify the same publication rules as manual cycles.
+
+## Next milestone
+
+After scheduling is complete, review the [stable configuration baseline](stable-configuration-baseline.md)
+before declaring report schema v1.0.

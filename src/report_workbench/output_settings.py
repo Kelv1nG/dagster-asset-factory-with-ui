@@ -7,6 +7,7 @@ from itertools import combinations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from report_workbench.configuration import path_configuration, read_configuration
 from report_workbench.output_layout import (
     STAGES,
     OutputPolicy,
@@ -43,7 +44,7 @@ def validate_policy(
     variant: str | None = None,
 ) -> OutputPolicy:
     from report_workbench.output_artifacts import ArtifactStore
-    from report_workbench.report_library import read_configuration, reference_path
+    from report_workbench.report_library import reference_path
 
     selected = effective_output_policy(
         library.workspace,
@@ -67,17 +68,18 @@ def validate_policy(
     for location, root in roots:
         for definition in sorted(root.glob("*/defs.yaml")):
             identity = (definition.parent.name, location)
-            config = (
-                draft
-                if identity == focus and draft is not None
-                else read_configuration(definition.parent)
-            )
+            if identity == focus and draft is not None:
+                config, compatible = draft, True
+            else:
+                config, compatible = path_configuration(definition.parent)
+                if identity == focus and not compatible:
+                    raise ValueError("Cannot run an incompatible report.")
             storage = config.get("output_storage")
             policy = effective_output_policy(
                 library.workspace, settings, storage, check_filesystem=False
             )
             active = identity == focus
-            if focus is None:
+            if focus is None and compatible:
                 previous = effective_output_policy(
                     library.workspace, library.settings, storage, check_filesystem=False
                 )
@@ -97,7 +99,7 @@ def validate_policy(
                 policy = OutputPolicy.from_dict(policy.as_dict())
             if identity == focus:
                 selected = policy
-            reports.append((*identity, config, policy, active))
+            reports.append((*identity, config, policy, active, compatible))
             period_type = config.get("period_type", "monthly")
             run_variants = config.get("variants") or [None]
             originals.extend(
@@ -132,7 +134,7 @@ def validate_policy(
     destinations = {}
     for policy in {
         selected,
-        *(policy for _, _, _, policy, active in reports if active),
+        *(policy for _, _, _, policy, active, _ in reports if active),
     }:
         if any(policy.root.is_relative_to(path) for path in protected):
             raise ValueError(
@@ -153,7 +155,7 @@ def validate_policy(
             ReportPeriod.containing(
                 date(2026, 12, 1), config.get("period_type", "monthly")
             ).key
-            for _, _, config, _, _ in reports
+            for _, _, config, _, _, _ in reports
         )
     for journal in (library.workspace / "runs").glob("*.json"):
         data = json.loads(journal.read_text(encoding="utf-8"))
@@ -187,7 +189,7 @@ def validate_policy(
             )
             for value, kind, key in attachment_originals
         )
-        for report, location, config, policy, active in reports:
+        for report, location, config, policy, active, compatible in reports:
             if config.get("period_type", "monthly") != reporting_period.period_type:
                 continue
             keys_for_report = (
@@ -204,14 +206,21 @@ def validate_policy(
                     else set()
                 )
                 for stage in STAGES:
-                    path = policy.directory(
-                        report,
-                        period,
-                        stage,
-                        location,
-                        check_filesystem=active,
-                        variant=key_variant,
-                    )
+                    try:
+                        path = policy.directory(
+                            report,
+                            period,
+                            stage,
+                            location,
+                            check_filesystem=active,
+                            variant=key_variant,
+                        )
+                    except ValueError:
+                        if compatible:
+                            raise
+                        # A blocked destination can be unrenderable. Its originals
+                        # and published files are still reserved independently.
+                        continue
                     if active and any(
                         path.is_relative_to(item) or item.is_relative_to(path)
                         for item in protected
@@ -364,8 +373,6 @@ def preview(
             return _preview_paths(
                 default_policy, {}, report, period, location, filename, variant=variant
             )
-    from report_workbench.report_library import read_configuration
-
     shared = merged.get("shared_reports_path")
     base = library.local if location == "local" else Path(shared) if shared else None
     config = None

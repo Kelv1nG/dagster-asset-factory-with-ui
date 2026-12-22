@@ -1,5 +1,6 @@
 type: report_workbench.components.report.ReportComponent
 attributes:
+  schema_version: "0.1"
   report_id: source_demo
   period_type: monthly
   sources:

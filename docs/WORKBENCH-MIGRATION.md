@@ -6,7 +6,7 @@ release, and Dagster cannot import the former component path.
 
 This guide covers the Python package rename. For reports with manual SQL
 bindings, also follow the [table binding migration](TABLE-BINDING-MIGRATION.md)
-before opening the updated application.
+before running a report in the updated application.
 
 ## Report owners
 
@@ -25,7 +25,9 @@ before opening the updated application.
    Workbench starts without loading the previous report. On the next run it
    builds a new snapshot for the current component format. Use the original
    release if you need to load an old snapshot directly.
-4. Reopen the migrated report, save it, and verify its top-level type. Run a
+4. Review the [configuration version](REPORTS.md#configuration-versions).
+   After updating the settings, add `schema_version: "0.1"` under `attributes`
+   in `defs.yaml`. Refresh the library and verify the report is ready. Run a
    known test period in a separate sandbox and check the generated workbook.
 
 ## Windows deployment and scripts

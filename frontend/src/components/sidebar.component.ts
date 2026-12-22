@@ -1,4 +1,5 @@
 import { Component, Input } from '@angular/core';
+import { canOpenReport, compatibilityLabel } from '../lib/workbench.js';
 import { title } from '../lib/api.js';
 import { IconComponent } from './icon.component';
 
@@ -42,4 +43,6 @@ export class SidebarComponent {
   }
 
   readonly title = title;
+  readonly canOpenReport = canOpenReport;
+  readonly compatibilityLabel = compatibilityLabel;
 }

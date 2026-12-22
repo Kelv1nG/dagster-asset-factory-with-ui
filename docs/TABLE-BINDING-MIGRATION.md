@@ -18,6 +18,10 @@ is a separate change.
    intact. Workbench loads a report only when you run it. Migrate the saved
    definition and workbook before running that report.
 
+After converting the queries and templates, check the [current report
+format](REPORTS.md#configuration-versions) and set `attributes.schema_version`
+to `"0.1"`. Workbench keeps unversioned reports read-only.
+
 ## Replace each query
 
 | Old binding | Action | New workbook expression |
