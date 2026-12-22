@@ -13,11 +13,13 @@ from report_workbench.report_workspace import table_identifier
 
 
 @contextmanager
-def atomic_output(path: Path):
+def atomic_output(path: Path, *, staging_dir: Path | None = None):
     """Replace the destination only after its temporary file is complete."""
     path.parent.mkdir(parents=True, exist_ok=True)
     descriptor, filename = tempfile.mkstemp(
-        prefix=f".{path.stem}-", suffix=path.suffix, dir=path.parent
+        prefix="." if staging_dir else f".{path.stem}-",
+        suffix=path.suffix,
+        dir=staging_dir or path.parent,
     )
     os.close(descriptor)
     temporary = Path(filename)

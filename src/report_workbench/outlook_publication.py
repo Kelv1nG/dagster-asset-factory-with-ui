@@ -28,9 +28,9 @@ from report_workbench.outlook_mailbox import (
 )
 from report_workbench.output_artifacts import ArtifactStore
 from report_workbench.output_layout import (
+    attachment_path,
     exact_path,
     message_filename,
-    validate_attachment_filename,
 )
 from report_workbench.period_headers import resolve_period_path
 from report_workbench.publication import checksum, publication_transaction
@@ -670,25 +670,7 @@ def _validate_attachment(path: Path, filename: str) -> None:
 
 
 def _attachment_path(workspace, name, revision, filename) -> Path:
-    if workspace.output_policy:
-        return workspace.output_policy.attachment_file_path(
-            workspace.report_name,
-            workspace.period.key,
-            workspace.report_location,
-            name,
-            revision,
-            filename,
-            variant=workspace.variant,
-        )
-    if not re.fullmatch(r"[0-9a-f]{32}", revision):
-        raise ValueError("Invalid attachment revision")
-    return exact_path(
-        workspace.sources_dir
-        / "_attachments"
-        / identifier(name)
-        / revision
-        / validate_attachment_filename(filename)
-    )
+    return attachment_path(workspace.sources_dir, identifier(name), revision, filename)
 
 
 def _attachment_receipt(workspace, name) -> Path:
@@ -733,7 +715,9 @@ def fetch_attachment(
     revision = uuid4().hex
     destination = _attachment_path(workspace, source_name, revision, saved)
     metadata: dict[str, str | int]
-    with atomic_output(destination) as staged:
+    # A temporary name inside the revision folder can exceed the Windows limit
+    # even when the final name fits. Stage on the same volume, directly in Sources.
+    with atomic_output(destination, staging_dir=workspace.sources_dir) as staged:
         if result["mail_outcome"] == "matched":
             names = [name.casefold() for name in result["metadata"]["attachments"]]
             matches = names.count(filename.casefold())

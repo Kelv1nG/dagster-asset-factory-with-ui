@@ -1,5 +1,6 @@
 """Resolve published workbook paths without depending on directory ordering."""
 
+import hashlib
 import os
 import re
 from dataclasses import InitVar, dataclass
@@ -29,6 +30,11 @@ def validate_segment(value: str, *, template: bool = False) -> None:
         raise ValueError(f"Invalid Windows output folder or filename: {value!r}")
 
 
+def _windows_length(path: Path) -> int:
+    """Windows counts UTF-16 code units, including both halves of surrogate pairs."""
+    return len(str(path).encode("utf-16-le")) // 2
+
+
 def message_filename(
     subject: str, directory: Path, number: int = 1, *, extension: str = ".msg"
 ) -> str:
@@ -39,10 +45,7 @@ def message_filename(
     if _DEVICES.match(stem) or stem.startswith("~$"):
         stem = "_" + stem
     suffix = extension if number == 1 else f" ({number}){extension}"
-    # Windows measures paths in UTF-16 code units, including surrogate pairs.
-    budget = min(255, 259 - len(str(directory).encode("utf-16-le")) // 2 - 1) - len(
-        suffix
-    )
+    budget = min(255, 259 - _windows_length(directory) - 1) - len(suffix)
     if budget < 2:
         raise ValueError("Output folder is too long for an Outlook message filename")
     stem = (
@@ -109,6 +112,29 @@ def exact_path(path: Path) -> Path:
     if path.resolve() != path:
         raise ValueError("Output directory redirect escapes its expected path")
     return path
+
+
+def attachment_path(directory: Path, source: str, batch: str, filename: str) -> Path:
+    """Keep the saved filename and isolate each revision within Sources."""
+    validate_segment(source)
+    validate_attachment_filename(filename)
+    if not re.fullmatch(r"[0-9a-f]{32}", batch):
+        raise ValueError("Invalid attachment revision")
+
+    def fits(path: Path) -> bool:
+        return _windows_length(path.parent) < 248 and _windows_length(path) < 260
+
+    path = directory / "_attachments" / source / batch / filename
+    if not fits(path):
+        # The key must be reproducible for preflight, publication and downloads.
+        key = hashlib.blake2s(f"{source}/{batch}".encode(), digest_size=12)
+        path = directory / f"_a{key.hexdigest()}" / filename
+        if not fits(path):
+            raise ValueError(
+                "Attachment path is too long even with a compact folder. "
+                "Shorten the saved filename or the output root or layout."
+            )
+    return exact_path(path)
 
 
 @dataclass(frozen=True)
@@ -231,23 +257,8 @@ class OutputPolicy:
         *,
         variant: str | None = None,
     ) -> Path:
-        validate_identity(report, period, location)
-        validate_segment(source)
-        validate_attachment_filename(filename)
-        if not re.fullmatch(r"[0-9a-f]{32}", batch):
-            raise ValueError("Invalid attachment revision")
-        path = (
-            self.directory(report, period, "sources", location, variant=variant)
-            / "_attachments"
-            / source
-            / batch
-            / filename
-        )
-        if len(str(path)) >= 260:
-            raise ValueError(
-                "Attachment path is too long; choose a shorter output layout"
-            )
-        return exact_path(path)
+        directory = self.directory(report, period, "sources", location, variant=variant)
+        return attachment_path(directory, source, batch, filename)
 
 
 def effective_output_policy(

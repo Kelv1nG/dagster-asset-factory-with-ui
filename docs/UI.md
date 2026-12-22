@@ -168,6 +168,10 @@ attachment filename. Leave **Saved filename** blank to keep that name, or enter
 a new name with the same extension. Both fields support reporting-period dates
 and `{{ run.variant }}`. For example, saving `Sales.xlsx` as
 `{{ run.variant }} - Sales.xlsx` produces `UK - Sales.xlsx` for variant `UK`.
+When the usual revision path exceeds Windows limits, Workbench uses a shorter
+folder under Sources and keeps the saved filename. If the path still exceeds
+the limit, enter a shorter **Saved filename** or choose a shorter output root.
+
 The Mail node captures the files
 requested by its connected nodes, including when you run Mail by itself.
 The Attachment nodes validate and publish their own files independently.

@@ -14,6 +14,43 @@ class OutputLayoutTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
 
+    def test_long_attachment_paths_keep_filename_and_revision_isolation(self):
+        policy = OutputPolicy.from_settings(self.root, {})
+        directory = policy.directory("sales", "2026-12", "sources")
+        filename = "sales.xlsx"
+        source = "s" * (220 - len(str(directory)))
+
+        def resolve(name, batch):
+            return policy.attachment_file_path(
+                "sales", "2026-12", "local", name, batch, filename
+            )
+
+        path = resolve(source, "a" * 32)
+        self.assertLess(len(str(path)), 260)
+        self.assertEqual(path.name, filename)
+        self.assertTrue(path.is_relative_to(directory))
+        self.assertEqual(path, resolve(source, "a" * 32))
+        self.assertNotEqual(path, resolve(source, "b" * 32))
+        self.assertNotEqual(path, resolve(source + "x", "a" * 32))
+
+    def test_attachment_limits_account_for_utf16_and_reject_impossible_names(self):
+        policy = OutputPolicy.from_settings(self.root, {})
+        directory = policy.directory("sales", "2026-12", "sources")
+        revision = "a" * 32
+        legacy = directory / "_attachments" / "sales" / revision / "x.xlsx"
+        padding = 259 - len(str(legacy).encode("utf-16-le")) // 2
+        filename = "x" * padding + "📊.xlsx"
+        path = policy.attachment_file_path(
+            "sales", "2026-12", "local", "sales", revision, filename
+        )
+        self.assertEqual(path.parent.parent, directory)
+        self.assertEqual(path.name, filename)
+        with self.assertRaisesRegex(ValueError, "saved filename"):
+            policy.attachment_file_path(
+                "sales", "2026-12", "local", "sales", revision, "x" * 250 + ".xlsx"
+            )
+        self.assertFalse(directory.exists())
+
     def test_default_and_reordered_layouts_keep_explicit_stage_and_shared_scope(self):
         policy = OutputPolicy.from_settings(self.root, {})
         self.assertEqual(

@@ -200,6 +200,31 @@ class OutlookSourceTest(unittest.TestCase):
                     (expected,),
                 )
 
+    def test_attachment_publication_and_download_at_windows_path_limit(self):
+        self.acquire()
+        directory = self.workspace.sources_dir
+        legacy = directory / "_attachments" / "sales" / ("0" * 32) / "sales.xlsx"
+        padding = 259 - len(str(legacy).encode("utf-16-le")) // 2
+        for extra in (0, 1):
+            with self.subTest(extra=extra):
+                saved = "s" * (padding + extra) + "sales.xlsx"
+                settings = self.sales.model_copy(update={"output_filename": saved})
+                result = fetch_attachment(self.workspace, "sales", settings)
+                path = Path(str(result["attachment_path"]))
+                self.assertEqual(path.name, saved)
+                self.assertLess(len(str(path).encode("utf-16-le")) // 2, 260)
+                if extra:
+                    self.assertEqual(path.parent.parent, directory)
+                else:
+                    self.assertEqual(
+                        path.parent.parent, directory / "_attachments/sales"
+                    )
+                self.assertEqual(
+                    self.workspace.fetched_attachment_path("sales", saved), path
+                )
+                self.assertTrue(path.is_file())
+        self.assertFalse(list(directory.glob(".*.xlsx")))
+
     def test_output_checks_preserve_scoped_outlook_attachment_names(self):
         config = {
             "attachment": {
