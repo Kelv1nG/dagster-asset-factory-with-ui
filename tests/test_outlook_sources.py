@@ -128,6 +128,127 @@ class OutlookSourceTest(unittest.TestCase):
             **kwargs,
         )
 
+    def test_preview_uses_saved_html_and_identifies_repeated_matches(self):
+        from fastapi.testclient import TestClient
+
+        from report_workbench.api.app import create_app
+
+        self.workspace = replace(self.workspace, root=self.root / "workspaces")
+        self.body = b"""<table><tr><td>Banner</td></tr></table>
+            <table><tr><th>Region</th><th>Sales</th></tr>
+            <tr><td><script>bad()</script>East</td><td>42</td></tr></table>
+            <table><tr><th>REGION</th><th>Sales</th></tr>
+            <tr><td>West</td><td>1</td></tr></table>"""
+        self.acquire()
+        client = TestClient(create_app(Mock(root=self.root)))
+        request = {"report_id": "report", "month": "2026-10", "source": "close_mail"}
+        response = client.post("/api/email-tables", json=request)
+        self.assertEqual(response.status_code, 200, response.text)
+        tables = response.json()
+        self.assertEqual(tables[1]["sample"], [["East", "42"]])
+        self.assertEqual(tables[1]["row_count"], 1)
+        self.assertEqual(tables[2]["headers"], ["REGION", "Sales"])
+        self.assertEqual(tables[2]["occurrence"], 2)
+        ranged = client.post(
+            "/api/email-tables", json={**request, "header_row": 1, "header_row_end": 2}
+        )
+        self.assertEqual(ranged.json()[0]["headers"], ["Region_East", "Sales_42"])
+        self.assertEqual(
+            client.post(
+                "/api/email-tables",
+                json={**request, "header_row": 2, "header_row_end": 1},
+            ).status_code,
+            422,
+        )
+        self.assertNotIn("bad()", response.text)
+        self.assertFalse(self.workspace.database_path.exists())
+        self.assertEqual(
+            client.post(
+                "/api/email-tables", json={**request, "variant": "UK"}
+            ).status_code,
+            400,
+        )
+        self.adapter.find_messages.assert_called_once()
+
+    def test_table_import_pins_html_and_preserves_output_on_failure(self):
+        from report_workbench.components.email_table import EmailTableStep
+        from report_workbench.outlook_publication import saved_mail_body
+        from report_workbench.report_workspace import Artifact
+
+        self.body = b"""<table><tr><td colspan="2">Heading</td></tr>
+            <tr><td>Region</td><td>Sales  1031</td></tr>
+            <tr><td>East</td><td>42</td></tr></table>"""
+        self.acquire()
+        later = replace(self.workspace, run_id="new", launch_id="second")
+        self.body = self.body.replace(b"42", b"oops")
+        self.acquire(later, refresh=True)
+
+        def run(workspace):
+            body = saved_mail_body(workspace, "close_mail", self.mail)
+            step = EmailTableStep(
+                depends_on=["source:close_mail"],
+                header_row=1,
+                header_row_end=2,
+                required_headers=[
+                    "Heading_region",
+                    "Heading_Sales {{ reporting_period.calendar_end:MMDD }}",
+                ],
+                mappings=[
+                    {
+                        "source": "Heading_sales 1031",
+                        "output": "amount",
+                        "data_type": "INTEGER",
+                    }
+                ],
+                target_table="inputs.sales",
+            )
+            return step.run(
+                replace(
+                    workspace, inputs={"source:close_mail": Artifact("mail", body)}
+                ),
+                "sales",
+            )
+
+        result = run(self.workspace)
+        preview = Path(result["preview_path"])
+        original = preview.read_bytes()
+        with self.assertRaisesRegex(ValueError, "INTEGER"):
+            run(later)
+        self.assertEqual(preview.read_bytes(), original)
+        with duckdb.connect(str(self.workspace.database_path)) as db:
+            self.assertEqual(
+                db.execute("select * from inputs.sales").fetchall(), [(42,)]
+            )
+            self.assertEqual(db.description[0][0], "amount")
+        self.body = None
+        empty = replace(later, run_id="empty", launch_id="empty")
+        self.acquire(empty, refresh=True)
+        with self.assertRaisesRegex(ValueError, "HTML"):
+            run(empty)
+
+    def test_email_headers_from_preview_are_never_interpreted_as_dagster_templates(
+        self,
+    ):
+        from report_workbench.components.email_table import EmailTableStep
+        from report_workbench.components.report import _resolve_steps
+
+        header = "Value {{ 2 + 3 }}"
+        step = _resolve_steps(
+            dg.ResolutionContext.default(),
+            {
+                "sales": {
+                    "type": "email_table",
+                    "depends_on": ["source:mail"],
+                    "target_table": "inputs.sales",
+                    "required_headers": [header],
+                    "mappings": [{"source": header}],
+                }
+            },
+        )["sales"]
+        assert isinstance(step, EmailTableStep) and step.mappings
+        self.assertEqual(step.required_headers, [header])
+        self.assertEqual(step.mappings[0].source, header)
+
     def test_matched_publishes_only_metadata_and_html_and_reuses_requested_files(self):
         self.adapter.find_messages.return_value = [
             self.message(11, 9),
@@ -658,7 +779,22 @@ class OutlookSourceTest(unittest.TestCase):
             storage_path=None,
             report_id="report",
             sources={"close_mail": {"outlook": settings}},
-            steps={},
+            steps={
+                "amounts": {
+                    "type": "email_table",
+                    "depends_on": ["source:close_mail"],
+                    "required_headers": ["Account", "Amount"],
+                    "mappings": [
+                        {
+                            "source": "Amount",
+                            "output": "total",
+                            "data_type": "DECIMAL(10,2)",
+                        },
+                        {"source": "Account"},
+                    ],
+                    "target_table": "inputs.amounts",
+                }
+            },
         )
         with patch.dict(
             os.environ,
@@ -680,6 +816,21 @@ class OutlookSourceTest(unittest.TestCase):
             b"<table", (sources / "Synthetic table fixture.html").read_bytes()
         )
         self.assertTrue((sources / "approved.msg").is_file())
+        with duckdb.connect(
+            str(self.root / "dagster/report/2026-07/data.duckdb")
+        ) as db:
+            self.assertEqual(
+                db.execute(
+                    "select total::varchar, Account from inputs.amounts"
+                ).fetchall(),
+                [("125.50", "A-100")],
+            )
+        self.assertTrue(
+            (
+                policy.directory("report", "2026-07", "inputs", "local")
+                / "amounts.xlsx"
+            ).is_file()
+        )
 
     def test_refresh_request_from_journal_bypasses_cache(self):
         self.acquire()
@@ -1206,6 +1357,10 @@ class OutlookSourceTest(unittest.TestCase):
         self.adapter.save_message_as_msg.assert_not_called()
 
     def test_real_dagster_graph_allows_an_independent_attachment_and_import(self):
+        self.body = b"""<table><tr><th>UK</th><th rowspan="2">Region</th></tr>
+            <tr><th>Sales 1031</th></tr>
+            <tr><td>007</td><td>North</td></tr>
+            <tr><td></td><td>South</td></tr></table>"""
         defs = load_report(
             self.root / "report",
             report_id="report",
@@ -1221,13 +1376,24 @@ class OutlookSourceTest(unittest.TestCase):
                 "briefing": {"attachment": self.briefing.model_dump()},
             },
             steps={
+                "body_sales": {
+                    "type": "email_table",
+                    "depends_on": ["source:close_mail"],
+                    "header_row": 1,
+                    "header_row_end": 2,
+                    "required_headers": [
+                        "Region",
+                        "{{ run.variant }}_Sales {{ reporting_period.calendar_end:MMDD }}",
+                    ],
+                    "target_table": "inputs.body_sales",
+                },
                 "raw": {
                     "type": "excel_table",
                     "source": "sales",
                     "sheet": "Data",
                     "columns": ["quantity"],
                     "target_table": "inputs.sales",
-                }
+                },
             },
         )
         partition = dg.MultiPartitionKey({"period": "2026-10-01", "variant": "UK"})
@@ -1247,6 +1413,7 @@ class OutlookSourceTest(unittest.TestCase):
                     selection=[
                         dg.AssetKey(["report", "sources", "sales"]),
                         dg.AssetKey(["report", "raw"]),
+                        dg.AssetKey(["report", "body_sales"]),
                     ],
                     partition_key=partition,
                 ).success
@@ -1259,4 +1426,13 @@ class OutlookSourceTest(unittest.TestCase):
         ) as db:
             self.assertEqual(
                 db.execute("select quantity from inputs.sales").fetchone(), (17,)
+            )
+            self.assertEqual(
+                db.execute(
+                    "select * from inputs.body_sales order by Region"
+                ).fetchall(),
+                [("North", "007"), ("South", None)],
+            )
+            self.assertEqual(
+                [column[0] for column in db.description], ["Region", "UK_Sales 1031"]
             )

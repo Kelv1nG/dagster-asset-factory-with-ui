@@ -17,6 +17,12 @@
         <p class="inspector-note">Accepts {{ types.input_types.join(', ') || 'no input' }} / Produces {{ types.output_types.join(', ') || 'no output' }}</p>
       }
       <p class="section-label">CONFIGURATION</p>
+      @if (node.type === 'email_table') {
+        <wb-email-table-settings [settings]="node.settings" [sources]="outlookSources"
+          [busy]="busy" [report]="config.report_id" [month]="month" [location]="location"
+          [variant]="variant" [needsVariant]="!!config.variants?.length && !variant"
+          [update]="updateField"></wb-email-table-settings>
+      }
       @if (outlook) {
         <div class="mail-row">
           <label class="field">
@@ -585,7 +591,7 @@
           </div>
         </details>
       }
-      @if (node.type !== 'source' && node.type !== 'excel_table') {
+      @if (node.type !== 'source' && node.type !== 'excel_table' && node.type !== 'email_table') {
         <hr />
         <p class="section-label">INPUTS</p>
         @for (name of upstream; track $index) {

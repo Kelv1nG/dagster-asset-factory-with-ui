@@ -35,6 +35,7 @@ export class AssetsViewComponent {
     excel_report: 'reports',
     dbt_table: 'processed',
     excel_table: 'inputs',
+    email_table: 'inputs',
     source: 'sources',
   };
 
@@ -45,7 +46,7 @@ export class AssetsViewComponent {
 
   rank(node: any): number {
     if (node.type === "excel_report") return 0;
-    if (node.type === "excel_table") return 2;
+    if (node.type === "excel_table" || node.type === "email_table") return 2;
     if (node.type === "source") return 3;
     return 1;
   }

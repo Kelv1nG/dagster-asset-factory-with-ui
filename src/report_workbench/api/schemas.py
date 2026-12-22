@@ -2,7 +2,7 @@
 
 from typing import Any, Literal
 
-from pydantic import UUID4, BaseModel, Field, StrictStr
+from pydantic import UUID4, BaseModel, Field, StrictStr, model_validator
 
 from report_workbench.periods import PERIOD_PATTERN, PeriodType
 
@@ -26,6 +26,23 @@ class OutputPreview(FolderSettings):
     report_storage: dict[str, str | None] | None = None
     delivery_folder: str | None = None
     variant: StrictStr | None = None
+
+
+class EmailTablesRequest(BaseModel):
+    report_id: str
+    source: str
+    month: str = Field(pattern=PERIOD_PATTERN)
+    location: Location = "local"
+    variant: StrictStr | None = None
+    header_row: int | None = Field(default=None, ge=1, strict=True)
+    header_row_end: int | None = Field(default=None, ge=1, strict=True)
+
+    @model_validator(mode="after")
+    def check_range(self):
+        from report_workbench.components.email_table import validate_header_range
+
+        validate_header_range(self.header_row, self.header_row_end)
+        return self
 
 
 class ReportDraft(BaseModel):

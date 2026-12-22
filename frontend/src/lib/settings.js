@@ -62,6 +62,17 @@ export function columnPatternError(entries) {
   return entries.some((entry) => entry.type === 'header') ? '' : 'Add at least one Match header column.';
 }
 
+export function headerRangeError(settings) {
+  const { header_row: start, header_row_end: end } = settings;
+  if ([start, end].some(value => value != null && (!Number.isSafeInteger(value) || value < 1))) {
+    return 'Header rows must be whole numbers starting at 1.';
+  }
+  if (end != null && (start == null || end < start)) {
+    return 'Enter a From row and a To row at or after it.';
+  }
+  return '';
+}
+
 export function parseSetting(key, text) {
   if (key === 'target_table') {
     if (typeof text !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$/.test(text)) {
@@ -92,6 +103,7 @@ export function fieldsFor(node) {
   const settings = node.settings;
   const keys = {
     source: ['path'],
+    email_table: ['target_table'],
     excel_table: [
       settings.source_path !== undefined ? 'source_path' : 'source',
       'sheet',

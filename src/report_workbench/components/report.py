@@ -35,6 +35,7 @@ from report_workbench.components.dbt_table import (
     assert_target_does_not_replace_dbt,
     planned_model_relations,
 )
+from report_workbench.components.email_table import EmailTableStep
 from report_workbench.components.excel_report import ExcelReportStep, template_table
 from report_workbench.components.excel_table import ExcelTableStep
 from report_workbench.configuration import SCHEMA_VERSION, compatibility
@@ -42,6 +43,7 @@ from report_workbench.outlook_publication import (
     fetch_attachment,
     fetch_outlook_mail,
     fetched_attachment,
+    saved_mail_body,
 )
 from report_workbench.period_headers import resolve_period_path, resolve_report_filename
 from report_workbench.periods import PeriodType
@@ -62,10 +64,13 @@ from report_workbench.report_workspace import (
 from report_workbench.report_yaml import validate_mapping_names
 from report_workbench.variants import validate_variants
 
-ReportStep = ExcelTableStep | DbtTableStep | ExcelReportStep | AddOnStep
+ReportStep = (
+    EmailTableStep | ExcelTableStep | DbtTableStep | ExcelReportStep | AddOnStep
+)
 
 _STEP_TYPES = {
     "excel_table": ExcelTableStep,
+    "email_table": EmailTableStep,
     "dbt_table": DbtTableStep,
     "excel_report": ExcelReportStep,
 }
@@ -273,9 +278,9 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
             )
         ]
         for name, step in self.steps.items():
-            if isinstance(step, ExcelTableStep):
+            if isinstance(step, (ExcelTableStep, EmailTableStep)):
                 outputs.append(workspace.inputs_dir / f"{name}.xlsx")
-                if step.source_path is not None:
+                if isinstance(step, ExcelTableStep) and step.source_path is not None:
                     originals.append(
                         project_path(
                             resolve_period_path(
@@ -479,9 +484,14 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
             producer = declarations[parent]
             if producer is None:
                 raise ValueError(unavailable_message(parent))
-            artifact = self._artifact(
-                workspace, parent, producer, report_base=report_base
-            )
+            if isinstance(self.steps[name], EmailTableStep):
+                source = parent.removeprefix("source:")
+                body = saved_mail_body(workspace, source, self.sources[source].outlook)
+                artifact = Artifact("mail", body)
+            else:
+                artifact = self._artifact(
+                    workspace, parent, producer, report_base=report_base
+                )
             if (
                 report_base is not None
                 and plan is not None
@@ -560,7 +570,9 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
             identifier(name)
             target_table = (
                 step.target_table
-                if isinstance(step, (ExcelTableStep, DbtTableStep, AddOnStep))
+                if isinstance(
+                    step, (ExcelTableStep, EmailTableStep, DbtTableStep, AddOnStep)
+                )
                 and not isinstance(step, UnavailableAddOnStep)
                 else None
             )
@@ -636,6 +648,13 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
         for name, step in self.steps.items():
             if isinstance(step, ExcelTableStep) and step.source:
                 parents[name].append(f"source:{step.source}")
+            if isinstance(step, EmailTableStep):
+                parent = step.depends_on[0]
+                if (
+                    not parent.startswith("source:")
+                    or not self.sources[parent.removeprefix("source:")].outlook
+                ):
+                    raise ValueError(f"Connect {name!r} to one Outlook Mail source")
             consumer = declarations[name]
             if consumer is None:
                 continue  # Keep unavailable nodes editable; launching requires their registry.
@@ -726,7 +745,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 "asset_name": name,
                 "base_path": context.path,
             }
-            if isinstance(step, ExcelTableStep):
+            if isinstance(step, (ExcelTableStep, EmailTableStep)):
                 run_kwargs["dbt_models"] = dbt_models
             if isinstance(step, DbtTableStep):
                 run_kwargs["protected_tables"] = {
@@ -772,7 +791,13 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                     use_dbt_preflight=bool(dbt_models)
                     and (
                         isinstance(
-                            step, (ExcelTableStep, DbtTableStep, ExcelReportStep)
+                            step,
+                            (
+                                ExcelTableStep,
+                                EmailTableStep,
+                                DbtTableStep,
+                                ExcelReportStep,
+                            ),
                         )
                         or (
                             isinstance(step, AddOnStep)

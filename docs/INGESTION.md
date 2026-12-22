@@ -24,6 +24,51 @@ path. This avoids DuckDB 1.5's special Polars registration path, which imports
 PyArrow. Contract tests exercise the resulting schema and values in the pinned
 environment.
 
+## Email body tables
+
+The `email_table` step takes one Outlook Mail source. It reads the verified
+HTML revision saved for that run. Use separate steps for multiple tables.
+
+```yaml
+sources:
+  close_mail:
+    outlook:
+      folder: Inbox
+      subject: [Monthly close]
+steps:
+  sales:
+    type: email_table
+    depends_on: ["source:close_mail"]
+    required_headers: [Region, Sales, Target]
+    mappings:
+      - source: Region
+        output: region
+      - source: Sales
+        output: sales_amount
+        data_type: DECIMAL(18,2)
+    target_table: inputs.sales
+```
+
+At least one unique nonblank header is mandatory. All required headers must
+match, ignoring case and whitespace differences. Omit `header_row` for
+automatic detection. Set `header_row: 2` for a single row, or add
+`header_row_end: 3` to combine rows 2 through 3. Start and end are inclusive
+and one-based. Horizontal merges supply each child with its parent label.
+Vertical merges contribute once. Nonblank labels join with `_` before
+matching, mapping and occurrence selection. Data starts after the last
+selected row. A multi-row header must produce unique nonblank names.
+The optional `occurrence` starts at 1, counts only matching tables and is required when
+multiple tables match. The selector never uses absolute table position.
+Use period and variant expressions in `required_headers` and mapping
+`source` fields. Every imported label must occur exactly once in the table.
+
+Omit `mappings` to import the required headers in order. Otherwise, mappings
+define the output order. Each output defaults to its resolved source label.
+Cells contain text by default, with empty cells stored as null. Use the same
+type declarations as workbook overrides to convert columns. The preview
+shows parsed values before conversion. Matching and conversion finish
+before the destination table or Excel inspection copy is replaced.
+
 ## Configuration
 
 Named sources are fetched before table extraction. The original `sources.<name>.path`

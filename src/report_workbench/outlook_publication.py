@@ -619,7 +619,7 @@ def _mail_for_run(workspace: ReportWorkspace, source_name: str) -> dict:
         )
     if result.get("mail_outcome") not in {"matched", "no_match"}:
         raise ValueError(
-            f"Run Outlook Mail source {source_name!r} successfully before fetching attachments"
+            f"Run Outlook Mail source {source_name!r} successfully before reading its contents"
         )
     if result.get("scope") != _scope(workspace, source_name):
         raise ValueError(
@@ -700,6 +700,22 @@ def _configured_mail(
             f"Run Outlook Mail source {source_name!r} again after changing its search settings"
         )
     return result
+
+
+def saved_mail_body(
+    workspace: ReportWorkspace,
+    source_name: str,
+    mail_settings: OutlookMailSettings | None = None,
+) -> Path:
+    """Use the run's verified archive, even if a refresh replaced the public HTML."""
+    result = _configured_mail(workspace, source_name, mail_settings)
+    if result["mail_outcome"] != "matched":
+        raise ValueError(
+            f"No matching email for {source_name!r}. Run Outlook Mail again."
+        )
+    if "body.html" not in result["hashes"]:
+        raise ValueError(f"Email from {source_name!r} has no HTML body.")
+    return exact_path(_archive(workspace, source_name, result) / "body.html")
 
 
 def fetch_attachment(

@@ -68,7 +68,7 @@ def node_revisions(
         extra = None
         if step["type"] == "dbt_table":
             extra = [report["sql"].get(name), models.get(name)]
-        elif step["type"] not in {"excel_report", "excel_table"}:
+        elif step["type"] not in {"excel_report", "excel_table", "email_table"}:
             extra = addons
         revisions[name] = digest([str(folder), step, extra])
     return revisions
@@ -117,7 +117,7 @@ def input_plan(state: dict, entry: dict, name: str, *, current_run: bool) -> dic
     for parent in steps[name].get("depends_on", []):
         step = steps.get(parent)
         if not step or (
-            step["type"] not in {"excel_table", "dbt_table"}
+            step["type"] not in {"excel_table", "email_table", "dbt_table"}
             and not step.get("target_table")
         ):
             continue

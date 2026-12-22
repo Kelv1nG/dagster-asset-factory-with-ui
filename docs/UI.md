@@ -117,6 +117,38 @@ saved filename, fetch it again before running only a downstream table asset.
 **Save a report copy** creates an independent copy of the selected report,
 including its current settings and SQL.
 
+## Import email table
+
+Run **Outlook Mail** first for the selected period and variant. Add **Import
+email table**, choose that Mail node and click **Preview tables**. The picker
+shows header names, row counts and a few sample rows from the saved HTML.
+It works offline for both Automatic and Manual MSG sources. Each node imports
+one table, so connect another node to the same email for a second table.
+
+Selecting a table fills in **Required headers**. You can also enter them
+manually, one per line. Use stable headers that identify the table even if
+the sender adds a banner or changes the column order. Matching ignores case
+and extra whitespace. Period expressions work in header names.
+
+**Header rows** defaults to automatic detection. For grouped headings, set
+**From** and **To** or open **Choose header rows** in a table preview and
+select the first and last row. The picker shows the first eight source rows.
+Use the number fields for later rows. Rows start at 1 and both ends are included.
+Choosing rows 1 through 2 joins a merged `Header A` above `col1` and `col2`
+into `Header A_col1` and `Header A_col2`. Blank labels are skipped and a
+vertically merged label appears once. Check the updated preview, then click
+**Select** to use those names. Use the same row twice for a single header.
+
+When quoted replies repeat the same headers, choose a **Matching occurrence** starting
+at 1 among matches. Leaving this blank requires exactly one match.
+
+By default the node imports just the required headers in the order entered.
+Customize the output columns to select a different subset, rename or reorder
+them and set types. HTML values default to text and empty cells become null.
+The destination is a DuckDB table such as `inputs.sales`, with an inspection
+workbook in `inputs`. Missing HTML or an ambiguous match fails this import
+without using an attachment fallback.
+
 ## Outlook Mail and Outlook Attachment sources
 
 Choose **Add node → Outlook Mail**. Enter a folder in the default Classic Outlook

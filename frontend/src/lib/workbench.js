@@ -2,7 +2,7 @@ import { addonDefaults, addonFor, nodeType, parseAddonField, validateAddonSettin
 import { api, outputsUrl, reportUrl } from './api.js';
 import { connect, disconnect, nodesFor, edgesFor, removeNode, renameNode, OUTLOOK_CHOICE, ATTACHMENT_CHOICE, isWorkbookSource, validateConnections } from './graph.mjs';
 import { currentMonth, periodFor, PERIOD_TYPES } from './periods.mjs';
-import { FIELD_LABELS, columnPatternError, excelOutputColumns, excelSelectionMode, normalizeExcelHeader, parseSetting, stopBodyMode } from './settings.js';
+import { FIELD_LABELS, columnPatternError, excelOutputColumns, excelSelectionMode, headerRangeError, normalizeExcelHeader, parseSetting, stopBodyMode } from './settings.js';
 
 export function canOpenReport(report) {
   return !report.compatibility || report.compatibility.status === 'current';
@@ -174,7 +174,7 @@ export function createWorkbench() {
 
   function destinationOwner(name, value) {
     return Object.entries(model.config.steps).find(([otherName, step]) => otherName !== name
-      && (step.type === 'excel_table' || step.type === 'dbt_table')
+      && ['excel_table', 'email_table', 'dbt_table'].includes(step.type)
       && typeof step.target_table === 'string'
       && step.target_table.toLowerCase() === value.toLowerCase())?.[0];
   }
@@ -184,7 +184,7 @@ export function createWorkbench() {
       if (!key.endsWith(':target_table')) continue;
       const name = key.slice(0, -':target_table'.length);
       const step = model.config.steps[name];
-      if (!step || (step.type !== 'excel_table' && step.type !== 'dbt_table')) continue;
+      if (!step || !['excel_table', 'email_table', 'dbt_table'].includes(step.type)) continue;
       let value;
       try {
         value = parseSetting('target_table', text);
@@ -251,8 +251,31 @@ export function createWorkbench() {
       if (settings.type === 'excel_report' && ['table_bindings', 'row_bindings', 'scalar_bindings'].some(key => Object.hasOwn(settings, key))) {
         throw new Error(`${name}: Move legacy SQL bindings to transformation nodes and remove the binding maps in defs.yaml before saving.`);
       }
-      if (settings.type === 'excel_table' || settings.type === 'dbt_table' || addon) {
-        if (settings.target_table != null || settings.type === 'excel_table') {
+      if (settings.type === 'email_table') {
+        const parent = settings.depends_on?.[0];
+        if (settings.depends_on?.length !== 1 || !parent?.startsWith('source:') || !sources[parent.slice(7)]?.outlook) {
+          throw new Error(`${name}: Connect one Outlook Mail source.`);
+        }
+        const normalize = value => value.trim().replace(/\s+/g, ' ').toLowerCase();
+        const headers = settings.required_headers.map(normalize);
+        if (!headers.length || headers.includes('') || new Set(headers).size !== headers.length) {
+          throw new Error(`${name}: Enter one or more unique required headers, one per line.`);
+        }
+        const rangeError = headerRangeError(settings);
+        if (rangeError) throw new Error(`${name}: ${rangeError}`);
+        if (settings.occurrence != null && (!Number.isSafeInteger(settings.occurrence) || settings.occurrence < 1)) {
+          throw new Error(`${name}: Enter a whole number starting at 1 for occurrence.`);
+        }
+        if (settings.mappings) {
+          const names = settings.mappings.map(column => normalize(column.output || column.source));
+          if (!names.length || settings.mappings.some(column => !column.source.trim()) ||
+              names.includes('') || new Set(names).size !== names.length) {
+            throw new Error(`${name}: Provide a source header and a unique output name for each column.`);
+          }
+        }
+      }
+      if (['excel_table', 'email_table', 'dbt_table'].includes(settings.type) || addon) {
+        if (settings.target_table != null || ['excel_table', 'email_table'].includes(settings.type)) {
           try {
             parseSetting('target_table', settings.target_table);
           } catch (error) {
@@ -418,6 +441,8 @@ export function createWorkbench() {
           delete node.settings.source;
           delete node.settings.depends_on;
         }
+      } else if (node.type === 'email_table' && value == null) {
+        delete node.settings[key];
       } else if (key === 'extraction_mode') {
         switchExcelSelection(node, value);
       } else if (key === 'stop_body') {
@@ -484,7 +509,7 @@ export function createWorkbench() {
   function addNode(name, type) {
     const config = model.config;
     const firstInput = type === 'dbt_table'
-      ? Object.entries(config.steps).find(([, step]) => step.type === 'excel_table' && step.target_table)
+      ? Object.entries(config.steps).find(([, step]) => ['excel_table', 'email_table'].includes(step.type) && step.target_table)
       : null;
     const addon = addonFor(model.workspace?.addons, type);
     if (addon?.kind === 'source' || ['source', OUTLOOK_CHOICE, ATTACHMENT_CHOICE].includes(type)) {
@@ -500,7 +525,12 @@ export function createWorkbench() {
       }
       model.selected = `source:${name}`;
     } else {
+      const mail = Object.keys(config.sources || {}).filter(key => config.sources[key].outlook);
       const settings = {
+        email_table: {
+          depends_on: mail.length === 1 ? ['source:' + mail[0]] : [],
+          required_headers: [], target_table: `inputs.${name}`,
+        },
         excel_table: {
           source: Object.entries(config.sources || {}).find(([, source]) => isWorkbookSource(source, model.workspace.node_types))?.[0] || '',
           sheet: 'Sales', columns: [], target_table: `inputs.${name}`,

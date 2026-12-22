@@ -165,6 +165,11 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
         path: `/sandbox/reports/`+reportId+'/defs.yaml', text: 'attributes: [', truncated: false,
         compatibility: blocked.find((entry) => entry.id === reportId).compatibility,
       };
+    } else if (url === '/api/email-tables') {
+      const range = JSON.parse(options.body);
+      const grouped = range.header_row === 1 && range.header_row_end === 2;
+      result = [{ position: 3, headers: grouped ? ['A_qty','B_qty'] : ['Region','Sales'], row_count: 14,
+        sample: [['<img src=x>', '42']], occurrence: 2, source_rows: [['A','B'],['qty','qty'],['10','20']] }];
     } else if (url === '/api/output-preview') {
       const proposal = JSON.parse(options.body);
       if (proposal.output_template?.includes('..')) {
@@ -647,7 +652,7 @@ test('node labels describe actions while canvas tags classify unchanged asset na
 
     await app.click('#add-step');
     assert.deepEqual([...app.document.querySelectorAll('[data-add]')].map((button) => button.textContent), [
-      'Workbook source', 'Import workbook data', 'Transform with SQL', 'Build Excel report', 'Outlook Mail', 'Outlook Attachment',
+      'Workbook source', 'Import workbook data', 'Import email table', 'Transform with SQL', 'Build Excel report', 'Outlook Mail', 'Outlook Attachment',
     ]);
     await app.click('[data-add="excel_table"]');
     assert.match(app.byId('name-dialog').querySelector('h2').textContent, /Import workbook data/);
@@ -982,6 +987,39 @@ test('new workbook nodes keep the original filename and existing nodes can choos
     assert.equal(app.document.querySelector('[data-field="filename_mode"]').value, 'original');
     await app.click('#save');
     await waitFor(() => app.report.configuration.sources.network_pack?.filename_mode === 'original');
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('email picker requires headers and saves an independent typed column mapping', async () => {
+  const app = await openApp(undefined, undefined, undefined, {
+    mailSources: { close_mail: { outlook: { folder: 'Inbox', subject: ['Sales'] } } },
+  });
+  try {
+    await app.click('#add-step');
+    await app.click('[data-add="email_table"]');
+    app.byId('new-name').value = 'by_region';
+    app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => app.document.querySelector('[data-node="by_region"]'));
+    await app.click('#save');
+    assert.equal(app.report.configuration.steps.by_region, undefined);
+    await app.click('[data-preview-tables]');
+    await waitFor(() => app.document.querySelector('[data-select-table]'));
+    assert.match(app.byId('inspector').textContent, /<img src=x>/);
+    assert.equal(app.byId('inspector').querySelector('img'), null);
+    await app.click('[data-select-table]');
+    await app.click('[aria-label="Remove column 1"]');
+    await editSetting(app, 'output-0', 'amount', 'input');
+    await editSetting(app, 'type-0', 'INTEGER', 'input');
+    await app.click('#save');
+    await waitFor(() => app.report.configuration.steps.by_region);
+    const step = app.report.configuration.steps.by_region;
+    assert.deepEqual([...step.required_headers], ['Region', 'Sales']);
+    assert.deepEqual([...step.depends_on], ['source:close_mail']);
+    assert.equal(step.occurrence, 2);
+    assert.equal(step.target_table, 'inputs.by_region');
+    assert.deepEqual(JSON.parse(JSON.stringify(step.mappings)), [{ source: 'Sales', output: 'amount', data_type: 'INTEGER' }]);
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });
@@ -2144,7 +2182,77 @@ test('Add node menu remains usable when the canvas is short', async () => {
     assert.equal(app.window.getComputedStyle(menu).position, 'fixed');
     assert.equal(app.window.getComputedStyle(menu).overflowY, 'auto');
     assert.equal(menu.style.maxHeight, '98px');
-    assert.equal(menu.querySelectorAll('button').length, 6);
+    assert.equal(menu.querySelectorAll('button').length, 7);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('choosing header rows refreshes the open preview and saves the flattened names', async () => {
+  const app = await openApp(undefined, undefined, undefined, {
+    mailSources: { mail: { outlook: { subject: ['Sales'] } } },
+  });
+  try {
+    await app.click('#add-step');
+    await app.click('[data-add="email_table"]');
+    await editInput(app, '#new-name', 'groups');
+    app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => app.document.querySelector('[data-preview-tables]'));
+    await app.click('[data-preview-tables]');
+    await waitFor(() => app.document.querySelector('[data-select-table]'));
+    await app.click('[data-header-picker] summary');
+    await app.click('[data-header-row="1"]');
+    await app.click('[data-header-row="2"]');
+    await waitFor(() => app.byId('inspector').textContent.includes('A_qty'));
+    await app.click('[data-select-table]');
+    await app.click('#save');
+    await waitFor(() => app.report.configuration.steps.groups);
+    const step = app.report.configuration.steps.groups;
+    assert.deepEqual([...step.required_headers], ['A_qty','B_qty']);
+    assert.equal(step.header_row, 1);
+    assert.equal(step.header_row_end, 2);
+    await editSetting(app, 'header_row', '3', 'input');
+    await app.click('#save');
+    assert.equal(app.report.configuration.steps.groups.header_row, 1);
+    await app.click('[data-auto-headers]');
+    await app.click('#save');
+    await waitFor(() => app.report.configuration.steps.groups.header_row == null);
+    assert.equal(app.report.configuration.steps.groups.header_row_end, undefined);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('manual email headers support a one-based header row and switching mail sources', async () => {
+  const app = await openApp(undefined, undefined, undefined, {
+    mailSources: { first: { outlook: { subject: ['Sales'] } }, second: { outlook: { subject: ['Sales'] } } },
+  });
+  try {
+    await app.click('#add-step');
+    await app.click('[data-add="email_table"]');
+    await editInput(app, '#new-name', 'monthly');
+    app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => app.document.querySelector('[data-node="monthly"]'));
+    const preview = app.document.querySelector('[data-preview-tables]');
+    assert.equal(preview.disabled, true);
+    await editSetting(app, 'mail', 'first');
+    await editSetting(app, 'header_row', '2', 'input');
+    await app.click('[data-preview-tables]');
+    await waitFor(() => app.document.querySelector('[data-select-table]'));
+    const request = JSON.parse(app.calls.find(call => call.url === '/api/email-tables').options.body);
+    assert.equal(request.header_row, 2);
+    assert.equal(request.source, 'first');
+    await editSetting(app, 'mail', 'second');
+    assert.equal(app.document.querySelector('[data-select-table]'), null);
+    await editSetting(app, 'required_headers', 'Region\nregion', 'input');
+    await app.click('#save');
+    assert.equal(app.report.configuration.steps.monthly, undefined);
+    await editSetting(app, 'required_headers', 'Region\nSales {{ reporting_period.calendar_end:MMDD }}', 'input');
+    await app.click('#save');
+    await waitFor(() => app.report.configuration.steps.monthly);
+    const saved = app.report.configuration.steps.monthly;
+    assert.deepEqual([...saved.depends_on], ['source:second']);
+    assert.equal(saved.header_row, 2);
+    assert.equal(saved.required_headers[1], 'Sales {{ reporting_period.calendar_end:MMDD }}');
+    assert.equal(saved.mappings, undefined);
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });
