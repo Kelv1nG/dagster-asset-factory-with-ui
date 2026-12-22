@@ -342,3 +342,22 @@ h1 {
     display: none;
   }
 }
+
+.definition {
+  padding: 18px 20px;
+  margin-top: 20px;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.definition pre {
+  max-height: 38vh;
+  overflow: auto;
+  padding: 14px;
+  margin: 0;
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 13px;
+}
+.definition summary { cursor: pointer; color: var(--accent); }

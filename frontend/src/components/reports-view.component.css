@@ -176,3 +176,8 @@ h1 {
     grid-column: 2;
   }
 }
+
+.heading h1 { margin-right: auto; }
+.schema { margin-top: 5px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.schema.blocked strong { color: var(--warning); }
+.schema span { display: block; color: var(--text); overflow-wrap: anywhere; }

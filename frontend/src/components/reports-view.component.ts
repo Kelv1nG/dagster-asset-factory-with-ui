@@ -1,4 +1,5 @@
 import { AfterViewInit, Component, ElementRef, Input, OnDestroy, ViewChild } from '@angular/core';
+import { canOpenReport, compatibilityLabel } from '../lib/workbench.js';
 import { title } from '../lib/api.js';
 import { IconComponent } from './icon.component';
 import { PeriodPickerComponent } from './period-picker.component';
@@ -33,6 +34,11 @@ export class ReportsViewComponent implements AfterViewInit, OnDestroy {
 
   @Input() onreview: any;
 
+  @Input() onrefresh: any;
+
+  readonly canOpenReport = canOpenReport;
+  readonly compatibilityLabel = compatibilityLabel;
+
   @ViewChild('headingRef', { static: true }) private headingRef?: ElementRef<HTMLElement>;
   get heading() {
     return this.headingRef?.nativeElement;
@@ -63,7 +69,7 @@ export class ReportsViewComponent implements AfterViewInit, OnDestroy {
   }
 
   get unselectedVisible() {
-    return this.visible.filter((report) => !this.selectedKeys.has(this.reportKey(report)));
+    return this.visible.filter((report) => canOpenReport(report) && !this.selectedKeys.has(this.reportKey(report)));
   }
 
   private cleanup?: () => void;

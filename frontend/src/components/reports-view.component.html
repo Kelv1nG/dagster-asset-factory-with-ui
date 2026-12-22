@@ -1,6 +1,8 @@
 <section id="reports-view" aria-labelledby="reports-heading">
   <header class="heading">
     <h1 id="reports-heading" #headingRef tabindex="-1">Reports</h1>
+    <button class="link-button" type="button" id="refresh-reports" [disabled]="working"
+      (click)="onrefresh()">Refresh reports</button>
     <button
       id="create-report-from-catalog"
       class="button secondary"
@@ -113,6 +115,7 @@
               <input
                 type="checkbox"
                 [checked]="checked"
+                [disabled]="!canOpenReport(report)"
                 [attr.data-report-select]="report.id"
                 [attr.data-location]="location"
                 [attr.aria-label]="`Select ${label} (${title(location)})`"
@@ -125,15 +128,29 @@
                 class="report-name"
                 [attr.data-open-report]="report.id"
                 [attr.data-location]="location"
-                [attr.aria-label]="`Open ${label} (${title(location)})`"
+                [attr.aria-label]="(canOpenReport(report) ? 'Open ' : 'Inspect ') + label + ' (' + title(location) + ')'"
                 [disabled]="working"
                 (click)="onopen(report.id, location)"
                 >{{ label }}</button
               >
               <code>{{ report.id }}</code>
+              @if (report.compatibility; as info) {
+                <div class="schema" [class.blocked]="!canOpenReport(report)">
+                  <strong>{{ compatibilityLabel(info.status) }}</strong>
+                  @if (info.stored) { · Schema {{ info.stored }} }
+                  @if (!canOpenReport(report)) {
+                    · Supports {{ info.supported }}
+                    <span>{{ info.message }}</span>
+                  }
+                </div>
+              }
             </div>
             <span class="count-tag report-location">{{ title(location) }}</span>
-            <span class="report-steps">{{ report.steps }} {{ report.steps === 1 ? 'step' : 'steps' }}</span>
+            @if (canOpenReport(report)) {
+              <span class="report-steps">{{ report.steps }} {{ report.steps === 1 ? 'step' : 'steps' }}</span>
+            } @else {
+              <button class="link-button" type="button" [disabled]="working" (click)="onopen(report.id, location)">Inspect</button>
+            }
           </li>
         }
       </ul>

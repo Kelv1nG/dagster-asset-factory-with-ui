@@ -2,7 +2,7 @@ import { AfterViewInit, Component, DoCheck, inject, OnDestroy } from '@angular/c
 import { Title } from '@angular/platform-browser';
 import { loadTheme, setTheme, toggleTheme } from './lib/theme.js';
 import { title } from './lib/api.js';
-import { createWorkbench } from './lib/workbench.js';
+import { canOpenReport, compatibilityLabel, createWorkbench } from './lib/workbench.js';
 import { createBatchRuns } from './lib/batch-runs.js';
 import { periodFor } from './lib/periods.mjs';
 import { SidebarComponent } from './components/sidebar.component';
@@ -157,6 +157,12 @@ export class AppComponent implements AfterViewInit, DoCheck, OnDestroy {
   retryBatch(items: any, month: any) {
     const reports = new Map<string, { id: string; location: string; selectedVariants: (string | null)[] }>();
     for (const { report_id: id, location, variant } of items) {
+      const entry = this.model.workspace?.reports.find((report) =>
+        report.id === id && (report.location || 'local') === (location || 'local'));
+      if (entry && !canOpenReport(entry)) {
+        this.batches.closeRun();
+        return this.selectReportForView(id, location || 'local');
+      }
       const key = `${location}/${id}`;
       if (!reports.has(key)) reports.set(key, { id, location, selectedVariants: [] });
       reports.get(key).selectedVariants.push(variant || null);
@@ -183,10 +189,19 @@ export class AppComponent implements AfterViewInit, DoCheck, OnDestroy {
   }
 
   readonly title = title;
+  readonly compatibilityLabel = compatibilityLabel;
+
+  refreshReports = async () => {
+    await this.workbench.refreshCatalog();
+    this.handleReportsViewSelect([]);
+  };
 
   readonly Boolean = Boolean;
 
-  selectReportForView = this.workbench.selectReport.bind(this.workbench);
+  selectReportForView = (id: string, location: string) => {
+    this.batchState.review = null;
+    return this.workbench.selectReport(id, location);
+  };
 
   handleSidebarView = (view: any) => {
     if (view === 'catalog') {
@@ -210,7 +225,7 @@ export class AppComponent implements AfterViewInit, DoCheck, OnDestroy {
   };
 
   handleReportsViewSelect = (reports: any) => {
-    this.batchState.selectedReports = reports;
+    this.batchState.selectedReports = reports.filter(canOpenReport);
     this.batchState.month = periodFor(reports[0]?.period_type || 'monthly', this.batchState.month);
   };
 

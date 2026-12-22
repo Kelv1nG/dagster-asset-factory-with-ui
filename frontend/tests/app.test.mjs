@@ -14,6 +14,7 @@ const css = readFileSync(new URL(stylesheet, output), 'utf8');
 function fixture() {
   return {
     configuration: {
+      schema_version: '0.1',
       report_id: 'monthly_sales',
       storage_path: null,
       sources: { sales_pack: { path: 'source.xlsx' } },
@@ -115,6 +116,7 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
   }
   const addons = options.addons || [];
   const addonsDigest = options.addonsDigest ?? null;
+  const blocked = options.blocked || [];
   const failInitialReport = options.failInitialReport;
   const failSharedSave = options.conflictOnSave;
   const blockUpstream = options.upstreamError;
@@ -156,7 +158,13 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
         .filter(([key]) => settings.shared_reports_path || key.startsWith('local/'))
         .map(([key, value]) => ({ id: value.configuration.report_id, location: key.split('/')[0], steps: Object.keys(value.configuration.steps).length, period_type: value.configuration.period_type, variants: value.configuration.variants }));
       entries.sort((a, b) => Number(b.location === settings.default_location) - Number(a.location === settings.default_location));
+      entries.unshift(...blocked);
       result = { name: 'analyst-sandbox', path: '/sandbox', reports: entries, report_settings: settings, warnings: [], build_id: buildId, node_types: nodeTypes(addons), addons, addons_digest: addonsDigest };
+    } else if (url.startsWith('/api/report/definition?')) {
+      result = {
+        path: `/sandbox/reports/`+reportId+'/defs.yaml', text: 'attributes: [', truncated: false,
+        compatibility: blocked.find((entry) => entry.id === reportId).compatibility,
+      };
     } else if (url === '/api/output-preview') {
       const proposal = JSON.parse(options.body);
       if (proposal.output_template?.includes('..')) {
@@ -296,6 +304,46 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
   };
 }
 
+const incompatibleReports = ['invalid', 'older', 'newer', 'unversioned'].map((status, index) => ({
+  id: 'blocked_' + status, location: 'local', steps: 0,
+  compatibility: { status, supported: '0.1', stored: [null, '0.0', '1.0', null][index], message: 'Check the definition.' },
+}));
+
+test('schema compatibility keeps broken reports out of the editor and batch selection', async () => {
+  const app = await openApp(undefined, undefined, undefined, { blocked: incompatibleReports });
+  try {
+    assert.ok(app.byId('tab-workflow'));
+    await app.click('.nav-button[title="Reports"]');
+    const list = app.byId('reports-view');
+    for (const status of ['Upgrade required', 'Newer Workbench required', 'Unsupported configuration', 'Invalid configuration']) {
+      assert.ok(list.textContent.includes(status), status);
+    }
+    assert.equal(list.querySelectorAll('[data-report-select]:disabled').length, 4);
+    await app.click('#select-visible-reports');
+    assert.match(app.byId('review-batch').textContent, /1 report/);
+    await app.click('[data-open-report="blocked_invalid"]');
+    await waitFor(() => app.byId('definition-preview'));
+    assert.match(app.byId('definition-preview').textContent, /attributes: \[/);
+    assert.match(app.byId('definition-preview').textContent, /Check the definition/);
+    assert.equal(app.byId('definition-preview').querySelectorAll('input,textarea').length, 0);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('schema compatibility permits history and inspection when every report is blocked', async () => {
+  const app = await openApp(undefined, undefined, undefined, { emptyReports: true, blocked: incompatibleReports });
+  try {
+    assert.ok(app.byId('reports-view'));
+    assert.ok(app.byId('select-visible-reports').disabled);
+    assert.ok(app.calls.some(({url}) => url === '/api/runs'));
+    await app.click('[data-report="blocked_newer"]');
+    await waitFor(() => app.byId('definition-preview'));
+    assert.match(app.byId('definition-preview').textContent,/1\.0/);
+    assert.ok(!app.calls.some(({url}) => url.startsWith('/api/report?')));
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
 test('Reports search preserves selections across filters and opens the correct report', async () => {
   const app = await openApp(undefined, undefined, undefined, { shared: true });
   try {
@@ -405,6 +453,24 @@ test('selects one variant and period and scopes the current file list', async ()
     const launch = app.calls.find(({ url, options }) => url === '/api/runs' && options.method === 'POST');
     assert.equal(JSON.parse(launch.options.body).variant, 'B');
     assert.equal(JSON.parse(launch.options.body).month, '2026-10');
+  } finally { app.close(); }
+});
+
+test('retrying a blocked report from history opens its definition instead of batch review', async () => {
+  const app = await openApp(undefined, undefined, undefined, { variants: ['A', 'B'], blocked: incompatibleReports });
+  try {
+    await app.click('#run');
+    const [batch] = app.batches;
+    batch.status = 'COMPLETE';
+    for (const item of batch.items) {
+      item.report_id = 'blocked_older';
+      item.status = 'FAILURE';
+    }
+    await app.poll();
+    await app.click('#retry-batch');
+    await waitFor(() => app.byId('definition-preview'));
+    assert.equal(app.byId('submit-batch'), null);
+    assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });
 

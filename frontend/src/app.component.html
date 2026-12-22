@@ -71,7 +71,38 @@
       @if (batchState.error) {
         <p class="notice" role="status">{{ batchState.error }}</p>
       }
+      @if (model.notice) {
+        <p id="notice" class="notice" role="status">{{ model.notice }}</p>
+      }
+      @if (model.inspection; as item) {
+        <section class="section-card definition" id="definition-preview" aria-labelledby="definition-title">
+          <header class="section-card-heading">
+            <h2 id="definition-title" tabindex="-1" focusHeading>{{ title(item.id) }} · Read only</h2>
+            <button class="link-button" type="button" (click)="model.inspection = null">Close</button>
+          </header>
+          <p><strong>{{ compatibilityLabel(item.compatibility.status) }}</strong>
+            @if (item.compatibility.stored) { · Schema {{ item.compatibility.stored }} }
+            · Workbench supports {{ item.compatibility.supported }}
+          </p>
+          <p>{{ item.compatibility.message }}</p>
+          @if (['older', 'unversioned'].includes(item.compatibility.status)) {
+            <details>
+              <summary>Manual update guide</summary>
+              <ol>
+                <li>Back up the report folder. Coordinate changes with other users of a shared report.</li>
+                <li>Check the component path and replace legacy bindings with connected tables and SQL transformations. Review the workbook expressions.</li>
+                <li>Once the definition follows the current format, set <code>schema_version: "{{ item.compatibility.supported }}"</code> under <code>attributes</code> in defs.yaml.</li>
+                <li>Choose Refresh reports and verify the result in a test workspace.</li>
+              </ol>
+            </details>
+          }
+          <p><code>{{ item.path }}</code></p>
+          @if (item.truncated) { <p>Showing the first 256 KB.</p> }
+          <pre tabindex="0">{{ item.text }}</pre>
+        </section>
+      }
       <wb-reports-view
+        [onrefresh]="refreshReports"
         [reports]="model.workspace?.reports || []"
         [selected]="batchState.selectedReports"
         [month]="batchState.month"
