@@ -124,7 +124,7 @@
               }}
             </span>
           </div>
-          @if (node.type !== 'source' || node.settings.attachment) {
+          @if (node.type !== 'api_table' && (node.type !== 'source' || node.settings.attachment)) {
             <button
               class="port port-in"
               [disabled]="busy"

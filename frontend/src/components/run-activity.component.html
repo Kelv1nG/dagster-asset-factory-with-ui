@@ -81,6 +81,9 @@
           <p class="file-note"><wb-status-badge status="NO_MATCH"></wb-status-badge>
             {{ source }} found no email. Each selected attachment checks its own fallback.</p>
         }
+        @for (item of oversizedCells; track item[0]) {
+          <p class="file-note">{{ item[0] }} · {{ item[1] }} JSON {{ item[1] === 1 ? 'cell exceeds' : 'cells exceed' }} Excel’s text limit. View the full data in DuckDB.</p>
+        }
         @if (run.error) {
           <p class="run-error">{{ run.error }}</p>
         }

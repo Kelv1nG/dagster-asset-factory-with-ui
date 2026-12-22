@@ -277,8 +277,11 @@ Objects and arrays inside rows remain JSON, one cell per value in Excel.
 Missing or null values become NULL. Automatic columns follow first appearance.
 Use ordered `fields` to select columns with [explicit types](INGESTION.md)
 or JSON. Empty lists need explicit fields. An absent selected field across
-all nonempty rows fails. An oversized JSON cell gets a marker in the
-inspection workbook while DuckDB keeps the full value.
+all nonempty rows fails. When JSON exceeds Excel's 32,767-character limit,
+the inspection workbook shows a marker and Run Activity lists the number
+of affected cells per import. DuckDB keeps the full JSON. Workbench rejects
+oversized plain text or characters that Excel cannot store before replacing
+the table. Select fewer fields to exclude unneeded text.
 
 Use single-page APIs only. Workbench rejects common continuation markers,
 but cannot recognize every paging scheme. The decoded response limit is

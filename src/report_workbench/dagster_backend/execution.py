@@ -707,6 +707,10 @@ class ExecutionService:
                         entry.setdefault("table_schemas", {})[name] = event[
                             "table_schema"
                         ]
+                    if event.get("oversized_json_cells"):
+                        entry.setdefault("oversized_json_cells", {})[name] = event[
+                            "oversized_json_cells"
+                        ]
                     if (
                         event.get("mail_outcome")
                         and name.startswith("source:")

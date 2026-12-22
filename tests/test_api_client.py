@@ -53,6 +53,29 @@ class ClientTests(unittest.TestCase):
                 send.call_args.args[0].headers["Authorization"], "Basic YTpi"
             )
 
+    def test_auth_cannot_change_destination(self):
+        def rewrite(req):
+            req.url = "https://elsewhere.test/path"
+            return req
+
+        with patch(
+            "requests.adapters.HTTPAdapter.send", return_value=response()
+        ) as send:
+            with self.assertRaises(ValueError):
+                fetch_json(URL, {}, auth=rewrite)
+            send.assert_not_called()
+
+    def test_redirect_body_is_never_buffered(self):
+        reply = response(status=302, Location="/more")
+        with (
+            patch.object(reply.raw, "read", wraps=reply.raw.read) as read,
+            patch("requests.adapters.HTTPAdapter.send", return_value=reply),
+            self.assertRaisesRegex(ValueError, "302"),
+        ):
+            fetch_json(URL, {}, auth=("u", "p"))
+        read.assert_not_called()
+        self.assertTrue(reply.raw.closed)
+
     def test_auth_errors_are_sanitized(self):
         def broken(req):
             raise RuntimeError("sentinel-secret")
@@ -102,6 +125,8 @@ class ClientTests(unittest.TestCase):
             response(b'{"next_cursor":"v"}'),
             response(b'{"has_more":true}'),
             response(Link='<https://example.com/next>; rel="next"'),
+            response(Link='</p2>; rel="next alternate"'),
+            response(Link='</p2>; rel="Next"'),
             response(b"x" * (10 * 1024 * 1024 + 1)),
             requests.Timeout("sentinel-secret"),
         ):

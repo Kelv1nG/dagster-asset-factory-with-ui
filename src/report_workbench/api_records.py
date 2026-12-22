@@ -2,6 +2,7 @@
 
 import json
 import math
+import re
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -11,6 +12,7 @@ from report_workbench.inspection_exports import XLSX_TEXT_LIMIT
 from report_workbench.table_frames import override_type, text_column
 
 _WRAPPERS = {("data",), ("items",), ("value",), ("results",), ("data", "items")}
+_INVALID_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 
 
 @dataclass(frozen=True)
@@ -82,7 +84,8 @@ def validate_fields(fields: dict[str, str]) -> None:
 
 def _validate_names(names: dict) -> None:
     if any(
-        not k.strip() or "\x00" in k or len(k) > XLSX_TEXT_LIMIT for k in names
+        not k.strip() or _INVALID_XML.search(k) or len(k) > XLSX_TEXT_LIMIT
+        for k in names
     ) or len({k.casefold() for k in names}) != len(names):
         raise ValueError(
             "API column names must be nonblank, valid and unique ignoring case."
@@ -112,21 +115,27 @@ def _column(name: str, values: list, kind: str) -> pl.Series:
     if kind == "JSON":
         if any(v is not None and not isinstance(v, (list, dict)) for v in values):
             raise ValueError("A JSON field must contain objects, lists or nulls.")
-        return pl.Series(
-            name,
-            [None if v is None else encode_nested(v) for v in values],
-            dtype=pl.String,
-        )
+        encoded = [None if v is None else encode_nested(v) for v in values]
+        if any(v is not None and _INVALID_XML.search(v) for v in encoded):
+            raise ValueError("Invalid character in nested API data.")
+        return pl.Series(name, encoded, dtype=pl.String)
     if any(isinstance(v, (list, dict)) for v in values):
         raise ValueError("Use JSON for nested API fields.")
     strings = [
         None if v is None else str(v).lower() if isinstance(v, bool) else str(v)
         for v in values
     ]
-    if kind == "DOUBLE" and any(
-        v is not None and not math.isfinite(float(v)) for v in strings
+    if kind == "VARCHAR" and any(
+        v is not None and (len(v) > XLSX_TEXT_LIMIT or _INVALID_XML.search(v))
+        for v in strings
     ):
-        raise ValueError("Invalid API number.")
+        raise ValueError("API text cannot be represented in Excel.")
+    if kind == "DOUBLE":
+        for v in strings:
+            if v is not None:
+                number = float(v)
+                if not math.isfinite(number) or (number == 0 and Decimal(v) != 0):
+                    raise ValueError("Invalid API number.")
     return text_column(name, strings, kind, "API")
 
 
@@ -165,12 +174,18 @@ def api_frame(
         try:
             kind = fields[name] if fields else _infer(values)
             column = _column(name, values, kind)
-        except (ValueError, ArithmeticError, TypeError, pl.exceptions.PolarsError):
+        except (
+            ValueError,
+            ArithmeticError,
+            TypeError,
+            RecursionError,
+            pl.exceptions.PolarsError,
+        ):
             # Shared spreadsheet conversion errors include original cell values.
             column = None
         if column is None:
             raise ValueError(
-                f"Cannot convert API column {index}. Check field types and use JSON for nested values."
+                f"Cannot convert API column {index}. Check field types, Excel text limits and use JSON for nested values."
             )
         if kind == "JSON":
             nested.append(name)

@@ -79,6 +79,10 @@ class ApiTableTests(unittest.TestCase):
             ([{"x": 2**64}], "", None),
             ([{"x": 1}], "", {"x": "JSON"}),
             ([{"x": "sentinel-secret"}], "", {"x": "INTEGER"}),
+            ([{"x": "sentinel-secret\x01"}], "", None),
+            ([{"sentinel-secret\ufffe": "x"}], "", None),
+            ([{"x": Decimal("1e-999")}], "", None),
+            ([{"x": "a" * 32768}], "", None),
         ):
             with self.subTest(data=data):
                 try:
@@ -177,9 +181,28 @@ class ApiTableTests(unittest.TestCase):
                 (32768,),
             )
 
+    def test_publisher_errors_exclude_cell_data(self):
+        with patch(
+            "report_workbench.components.api_table.publish_input",
+            side_effect=ValueError("sentinel-secret"),
+        ):
+            with self.assertRaisesRegex(ValueError, "publish") as caught:
+                self.run_data(ORDERS)
+            self.assertIsNone(caught.exception.__context__)
+
     def test_run_preserves_previous_input(self):
         file = Path(self.run_data(ORDERS)["preview_path"])
         original = file.read_bytes()
+        for result in (
+            response(Link='</p2>; rel="Next alternate"'),
+            response(b'[{"a":1e-999}]'),
+            response(b'[{"a":"bad\\u0001"}]'),
+        ):
+            with (
+                patch("requests.adapters.HTTPAdapter.send", return_value=result),
+                self.assertRaises(ValueError),
+            ):
+                self.step.run(self.workspace, "orders")
         for bad in ([], {"items": [], "results": []}, [{"x": 1}, {"x": "text"}]):
             with self.assertRaises(ValueError):
                 self.run_data(bad)

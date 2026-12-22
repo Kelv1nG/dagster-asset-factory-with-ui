@@ -52,12 +52,28 @@ def _invalid_number(_: str):
     raise ValueError
 
 
+class _ApiSession(requests.Session):
+    def __init__(self, url: str):
+        super().__init__()
+        self._origin = origin(url)
+
+    def send(self, request: requests.PreparedRequest, **kwargs) -> requests.Response:
+        # Requests lets an authenticator replace the entire prepared request.
+        if not request.url or origin(request.url.partition("?")[0]) != self._origin:
+            raise ValueError("Unexpected API destination.")
+        return super().send(request, **kwargs)
+
+    def get_redirect_target(self, resp: requests.Response) -> None:
+        # Even with redirects disabled, building Response.next buffers the body.
+        return None
+
+
 def fetch_json(url: str, params: dict[str, str], *, auth: RequestAuth) -> object:
     url = validate_url(url)
     error = "API request failed. Check the endpoint and local authentication."
     try:
         with (
-            requests.Session() as session,
+            _ApiSession(url) as session,
             session.get(
                 url,
                 params=params,
@@ -69,7 +85,10 @@ def fetch_json(url: str, params: dict[str, str], *, auth: RequestAuth) -> object
         ):
             if response.status_code != 200:
                 error = f"API request failed (HTTP {response.status_code}). Expected a complete HTTP 200 response."
-            elif "next" in response.links:
+            elif any(
+                "next" in link.get("rel", "").lower().split()
+                for link in response.links.values()
+            ):
                 error = "API returned a page of results. Use a single-page endpoint."
             else:
                 data = bytearray()

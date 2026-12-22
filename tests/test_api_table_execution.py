@@ -42,7 +42,7 @@ class ApiExecutionTests(unittest.TestCase):
     def approve(self):
         workspace = SeededWorkspace(self.root / "sandbox")
         self.addCleanup(workspace.close)
-        with TestClient(create_app(workspace)) as client:
+        with TestClient(create_app(workspace), base_url="http://localhost") as client:
             self.assertEqual(trusted_origins(), [])
             route = "/api/trusted-origins"
             data = {"origin": "https://sales.example.com"}
@@ -52,6 +52,8 @@ class ApiExecutionTests(unittest.TestCase):
                 ).status_code,
                 400,
             )
+            self.assertEqual(client.post(route, json=data).status_code, 403)
+            client.headers["origin"] = "http://localhost"
             self.assertEqual(client.post(route, json={"origin": URL}).status_code, 400)
             result = client.post(route, json=data)
             self.assertEqual(result.status_code, 200, result.text)

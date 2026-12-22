@@ -2,9 +2,9 @@
 
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
-from report_workbench.api.dependencies import WorkspaceDependency
+from report_workbench.api.dependencies import WorkspaceDependency, require_local_page
 from report_workbench.api.schemas import FolderSettings, OutputPreview, TrustedOrigin
 from report_workbench.api_auth import trust_origin
 from report_workbench.output_settings import preview
@@ -23,10 +23,12 @@ def overview(workspace: WorkspaceDependency) -> dict[str, Any]:
     return workspace.overview()
 
 
-@router.post("/trusted-origins", summary="Trust an HTTPS destination for API imports")
-def approve_origin(
-    request: TrustedOrigin, workspace: WorkspaceDependency
-) -> dict[str, str]:
+@router.post(
+    "/trusted-origins",
+    summary="Trust an HTTPS destination for API imports",
+    dependencies=[Depends(require_local_page)],
+)
+def approve_origin(request: TrustedOrigin) -> dict[str, str]:
     trust_origin(request.origin)
     return {"origin": request.origin}
 

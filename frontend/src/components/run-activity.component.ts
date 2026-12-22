@@ -21,6 +21,10 @@ export class RunActivityComponent implements DoCheck {
     }));
   }
 
+  get oversizedCells() {
+    return Object.entries(this.run?.oversized_json_cells || {});
+  }
+
   get missedMail(): string[] {
     return Object.keys(this.run?.mail_outcomes || {})
       .filter(id => this.run.mail_outcomes[id] === 'no_match' && this.run.nodes?.[id] === 'SUCCESS')

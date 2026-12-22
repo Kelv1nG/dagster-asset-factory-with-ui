@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
-from report_workbench.api.dependencies import WorkspaceDependency
+from report_workbench.api.dependencies import WorkspaceDependency, require_local_page
 from report_workbench.api.schemas import BatchRunRequest, Location, RunRequest
 from report_workbench.batch_runs import BatchConflict
 from report_workbench.output_artifacts import ArtifactStore
@@ -26,11 +26,7 @@ router = APIRouter(tags=["Runs"])
 
 def _require_local_workbook_open(request: Request) -> None:
     # A native launch must come from the Workbench page on this computer.
-    if (
-        request.url.hostname not in {"127.0.0.1", "localhost", "::1"}
-        or request.headers.get("origin") != f"http://{request.url.netloc}"
-    ):
-        raise HTTPException(status_code=403, detail="Open Workbench on its local URL.")
+    require_local_page(request)
     if not hasattr(os, "startfile"):
         raise HTTPException(status_code=501, detail="Direct opening requires Windows.")
 

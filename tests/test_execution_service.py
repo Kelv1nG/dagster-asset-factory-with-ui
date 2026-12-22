@@ -1,6 +1,7 @@
 """Submission journals must survive uncertain network replies and cancellation races."""
 
 import json
+import os
 import tempfile
 import threading
 import time
@@ -9,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from report_workbench.api_auth import load_authenticator
 from report_workbench.dagster_backend.execution import ExecutionService
 from report_workbench.dagster_backend.graphql import DagsterApi
 from report_workbench.dagster_backend.models import (
@@ -285,6 +287,68 @@ class ExecutionServiceTest(unittest.TestCase):
         )
         with self.assertRaises(UpstreamRebuildRequired):
             self.service.launch("monthly_sales", "2026-10", asset_id="report")
+
+    def test_api_authentication_is_private_and_changes_invalidate_saved_tables(self):
+        self.enterContext(patch.dict(os.environ, LOCALAPPDATA=str(self.workspace.root)))
+        draft = self.workspace.report("monthly_sales")
+        steps = draft["configuration"]["steps"]
+        steps["orders"] = {
+            "type": "api_table",
+            "url": "https://sales.example.com/orders",
+            "target_table": "inputs.orders",
+        }
+        steps["report"].update(depends_on=["orders"], publication_mode="strict")
+        self.workspace.save("monthly_sales", draft)
+        self.api.get_run.return_value = self.native("SUCCESS")
+        self.service.launch("monthly_sales", "2026-10", asset_id="summary")
+        self.assertEqual(self.service.runs()[0]["status"], "SUCCESS")
+
+        auth = self.workspace.root / "ReportWorkbench/authenticator.py"
+        auth.parent.mkdir(exist_ok=True)
+        auth.write_text("AUTH = ('user', 'sentinel-secret')")
+        launch = self.service.launch("monthly_sales", "2026-10", asset_id="orders")
+        self.api.events.return_value = EventPage(
+            [
+                {
+                    "step_key": "monthly_sales__orders",
+                    "event_type": "STEP_SUCCESS",
+                    "time": time.time(),
+                    "output_version": "example",
+                    "table_schema": {"table": "inputs.orders", "columns": ["id"]},
+                }
+            ],
+            "success",
+            False,
+        )
+        history = self.service.runs()
+        entry = next(e for e in self.service.entries() if e["id"] == launch["id"])
+        digest = entry["api_authenticator_digest"]
+        self.assertTrue(digest)
+        self.assertNotIn("sentinel-secret", json.dumps(entry))
+        self.assertNotIn(digest, json.dumps([launch, history]))
+        self.api.events.return_value = EventPage([], "done", False)
+        self.service.launch("monthly_sales", "2026-10", asset_id="report")
+        self.service.runs()
+        auth.write_text("AUTH = ('user', 'different')")
+        with self.assertRaisesRegex(ValueError, "changed"):
+            load_authenticator(digest)
+        with self.assertRaises(UpstreamRebuildRequired):
+            self.service.launch("monthly_sales", "2026-10", asset_id="report")
+
+    def test_excel_limit_count_survives_log_rollover(self):
+        self.service.launch("monthly_sales", "2026-10")
+        self.api.get_run.return_value = self.native("SUCCESS")
+        self.api.events.side_effect = [
+            EventPage(
+                [{"step_key": "monthly_sales__orders", "oversized_json_cells": 2}],
+                "more",
+                True,
+            ),
+            EventPage([{"message": "later"}] * 100, "done", False),
+        ]
+        run = self.service.runs()[0]
+        self.assertEqual(len(run["logs"]), 100)
+        self.assertEqual(run["oversized_json_cells"], {"orders": 2})
 
     def test_terminal_event_backlog_blocks_reuse_beyond_one_poll_budget(self):
         self.service.launch("monthly_sales", "2026-10", asset_id="summary")

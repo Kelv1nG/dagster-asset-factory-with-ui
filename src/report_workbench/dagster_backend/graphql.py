@@ -35,7 +35,7 @@ logsForRun(runId:$id,afterCursor:$cursor,limit:$limit){__typename
 ...on EventConnection{cursor hasMore events{__typename
 ...on MessageEvent{message timestamp level stepKey eventType}
 ...on LogsCapturedEvent{fileKey}
-...on MaterializationEvent{assetKey{path} partition metadataEntries{label ...on TextMetadataEntry{text}}}
+...on MaterializationEvent{assetKey{path} partition metadataEntries{label ...on TextMetadataEntry{text} ...on IntMetadataEntry{intValue}}}
 }} ...on PythonError{message}
 }}"""
 
@@ -248,6 +248,9 @@ class DagsterApi:
                 item["partition"] = event.get("partition")
                 entries = event.get("metadataEntries", [])
                 fields = {meta["label"]: meta.get("text") for meta in entries}
+                for meta in entries:
+                    if meta["label"] == "oversized_json_cells" and meta.get("intValue"):
+                        item["oversized_json_cells"] = meta["intValue"]
                 if fields.get("output_version"):
                     item["output_version"] = fields["output_version"]
                 if fields.get("publication"):

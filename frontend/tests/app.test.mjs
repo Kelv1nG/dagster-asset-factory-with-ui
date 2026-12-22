@@ -1005,6 +1005,7 @@ test('API settings survive save and reopen without exposing authentication', asy
     const inspector = app.byId('inspector');
     assert.doesNotMatch(inspector.textContent, /authenticator|credentials|authentication/i);
     assert.equal(inspector.querySelector('[data-group="api-advanced"]').open, false);
+    assert.equal(app.document.querySelector('[data-node="orders"] .port-in'), null);
     assert.equal(inspector.querySelector('[data-dependency]'), null);
     await editSetting(app, 'url', 'https://sales.example.com/orders', 'input');
     await app.click('#save');
@@ -2489,8 +2490,10 @@ test('bottom tabs separate run activity from diagnostics and support keyboard na
     await app.click('#run');
     app.runs[0].status = 'SUCCESS';
     app.runs[0].logs = [{ message: 'Structured progress', time: 1795850000 }];
+    app.runs[0].oversized_json_cells = { orders: 2 };
     app.runs[0].console = 'Raw process output';
     await app.poll();
+    assert.match(app.byId('run-activity-panel').textContent, /orders.*2 JSON cells.*DuckDB/);
     assert.match(app.byId('run-logs').textContent, /Structured progress/);
     assert.doesNotMatch(app.byId('run-logs').textContent, /Raw process output/);
     assert.ok(app.byId('run-detail').querySelector('a[href="/api/output-files/report"]'));

@@ -78,13 +78,22 @@ class ApiTableStep(dg.Model, dg.Resolvable):
         )
         payload = fetch_json(self.url, params, auth=load_authenticator(digest))
         result = api_frame(payload, self.records_path, self.fields)
-        preview, count = publish_input(
-            workspace,
-            asset_name,
-            self.target_table,
-            result.frame,
-            json_columns=result.json_columns,
-        )
+        try:
+            published = publish_input(
+                workspace,
+                asset_name,
+                self.target_table,
+                result.frame,
+                json_columns=result.json_columns,
+            )
+        except Exception:  # noqa: BLE001
+            # DuckDB and Excel exceptions may contain response data.
+            published = None
+        if published is None:
+            raise ValueError(
+                "Could not publish the API table or workbook. Check the destination and rerun."
+            )
+        preview, count = published
         return {
             "database_path": str(workspace.database_path),
             "table": self.target_table,

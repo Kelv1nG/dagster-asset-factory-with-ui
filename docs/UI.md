@@ -128,7 +128,9 @@ including its current settings and SQL.
    handles authentication automatically.
 3. Run the node and inspect the input workbook in Assets. Connect it to
    **Transform with SQL** or **Build Excel report**. Nested objects and
-   lists appear as JSON in one cell. No rows are multiplied.
+   lists appear as JSON in one cell. No rows are multiplied. If JSON is too
+   long for Excel, Run Activity shows the count and the workbook marks the
+   affected cells. Use SQL to read the full values in DuckDB.
 
 Under **Advanced**, set **Rows location** to a path such as `data.orders`
 if automatic selection is ambiguous. Use `$` to keep a single root object.

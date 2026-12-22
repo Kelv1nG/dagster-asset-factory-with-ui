@@ -109,6 +109,7 @@ class DagsterApiTest(unittest.TestCase):
                         "partition": "2026-10-01",
                         "metadataEntries": [
                             {"label": "table", "text": "processed.sales"},
+                            {"label": "oversized_json_cells", "intValue": 2},
                             {"label": "table_columns", "text": '["region", "amount"]'},
                         ],
                     },
@@ -123,6 +124,7 @@ class DagsterApiTest(unittest.TestCase):
         )
         self.assertEqual(page.events[1]["asset_key"], ("monthly_sales", "summary"))
         self.assertEqual(page.events[1]["time"], 2)
+        self.assertEqual(page.events[1]["oversized_json_cells"], 2)
         self.assertEqual(
             page.events[1]["table_schema"],
             {"table": "processed.sales", "columns": ["region", "amount"]},
