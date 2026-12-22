@@ -437,13 +437,12 @@ sources:
     attachment:
       mail: close_mail
       filename: sales.xlsx
-      output_filename: sales.xlsx
+      output_filename: 'Sales_{{ reporting_period.calendar_end:YYYY-MM-DD }}.xlsx'
       fallback_path: '\\server\share\sales.xlsx'
   briefing:
     attachment:
       mail: close_mail
       filename: briefing.pdf
-      output_filename: briefing.pdf
 steps:
   raw_sales:
     type: excel_table
@@ -452,6 +451,10 @@ steps:
     columns: [region, sales]
     target_table: inputs.sales
 ```
+
+An attachment's optional `output_filename` defaults to the resolved `filename`
+when blank or omitted. Both accept `{{ run.variant }}` and reporting-period
+expressions. The resolved names must be plain filenames with the same extension.
 
 The Windows adapter uses `email-handler` with the default Classic Outlook account.
 Older reports can still supply a single subject. Legacy `mailbox` and `on_multiple`

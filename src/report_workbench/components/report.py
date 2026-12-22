@@ -364,7 +364,9 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 path = fetched_attachment(
                     workspace,
                     name,
-                    definition.attachment.output_filename,
+                    definition.filename_for(
+                        name, workspace.period, variant=workspace.variant
+                    ),
                     settings=definition.attachment,
                     mail_settings=self.sources[definition.attachment.mail].outlook,
                 )

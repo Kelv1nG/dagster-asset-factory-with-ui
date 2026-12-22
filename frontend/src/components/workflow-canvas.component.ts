@@ -9,7 +9,7 @@ import {
   OnInit,
   ViewChild,
 } from '@angular/core';
-import { TYPES, OUTLOOK_APPEARANCE, OUTLOOK_CHOICE, ATTACHMENT_APPEARANCE, ATTACHMENT_CHOICE, isNetworkSource, nodesFor, edgesFor, layoutFor } from '../lib/graph.mjs';
+import { TYPES, OUTLOOK_APPEARANCE, OUTLOOK_CHOICE, ATTACHMENT_APPEARANCE, ATTACHMENT_CHOICE, attachmentFilename, isNetworkSource, nodesFor, edgesFor, layoutFor } from '../lib/graph.mjs';
 import { nodeAppearance, stepAppearance } from '../lib/addons.mjs';
 import { sourceFilename } from '../lib/settings.js';
 import { title } from '../lib/api.js';
@@ -220,7 +220,7 @@ export class WorkflowCanvasComponent implements DoCheck, OnInit, OnDestroy {
     const settings = node.settings;
     if (node.type === 'source' && settings.addon) return sourceFilename(node, this.addons);
     if (settings.outlook) return settings.outlook.folder || OUTLOOK_APPEARANCE.label;
-    if (settings.attachment) return settings.attachment.output_filename || ATTACHMENT_APPEARANCE.label;
+    if (settings.attachment) return attachmentFilename(settings.attachment) || ATTACHMENT_APPEARANCE.label;
     return (
       settings.target_table ||
       settings.dbt_model ||

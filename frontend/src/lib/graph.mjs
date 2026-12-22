@@ -10,6 +10,10 @@ export const ATTACHMENT_CHOICE = 'source:attachment';
 export const OUTLOOK_APPEARANCE = { label: 'Outlook Mail', category: 'Sources', color: 'blue', symbol: 'file' };
 export const ATTACHMENT_APPEARANCE = { label: 'Outlook Attachment', category: 'Sources', color: 'blue', symbol: 'file' };
 
+export function attachmentFilename(attachment) {
+  return attachment.output_filename?.trim() ? attachment.output_filename : attachment.filename;
+}
+
 export function nodeTypes(node, registry) {
   const { settings, type } = node;
   const kind = type !== 'source' ? type : settings.addon?.id ??
@@ -17,7 +21,7 @@ export function nodeTypes(node, registry) {
   if (!registry || !Object.hasOwn(registry, kind)) return null;
   const declaration = registry[kind];
   if (type !== 'source' || settings.addon || settings.outlook) return declaration;
-  const filename = settings.attachment?.output_filename ?? settings.path ?? '';
+  const filename = (settings.attachment ? attachmentFilename(settings.attachment) : settings.path) ?? '';
   const suffix = filename.split('.').pop().toLowerCase();
   if (!declaration.output_types.includes(suffix) && filename.includes('{{')) return declaration;
   return { ...declaration, output_types: declaration.output_types.filter(value => value === suffix) };

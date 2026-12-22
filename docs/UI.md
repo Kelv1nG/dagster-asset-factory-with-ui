@@ -164,7 +164,11 @@ Access errors and timeouts always fail Mail.
 ### Run and refresh
 
 Connect an **Outlook Attachment** node for each file you need. Enter the original
-attachment filename and the name to publish. The Mail node captures the files
+attachment filename. Leave **Saved filename** blank to keep that name, or enter
+a new name with the same extension. Both fields support reporting-period dates
+and `{{ run.variant }}`. For example, saving `Sales.xlsx` as
+`{{ run.variant }} - Sales.xlsx` produces `UK - Sales.xlsx` for variant `UK`.
+The Mail node captures the files
 requested by its connected nodes, including when you run Mail by itself.
 The Attachment nodes validate and publish their own files independently.
 A missing or duplicate filename only blocks that branch. Connect an Excel

@@ -282,14 +282,17 @@ def validate_policy(
                     )
                 ]
                 for name, source in config.get("sources", {}).items():
-                    if attachment := source.get("attachment"):
+                    if source.get("attachment"):
+                        (saved,) = configured_source_filenames(
+                            name, source, reporting_period, variant=key_variant
+                        )
                         policy.attachment_file_path(
                             report,
                             period,
                             location,
                             name,
                             "0" * 32,
-                            attachment["output_filename"],
+                            saved,
                             variant=key_variant,
                         )
                 for name, step in config["steps"].items():

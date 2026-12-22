@@ -238,8 +238,8 @@ export function createWorkbench() {
       }
       if (source.attachment) {
         if (!sources[source.attachment.mail]?.outlook) throw new Error(`${name}: Connect an Outlook Mail source.`);
-        if (!source.attachment.filename?.trim() || !source.attachment.output_filename?.trim()) {
-          throw new Error(`${name}: Enter an attachment filename and a saved filename.`);
+        if (!source.attachment.filename?.trim()) {
+          throw new Error(`${name}: Enter an attachment filename.`);
         }
       }
     }
@@ -374,7 +374,7 @@ export function createWorkbench() {
     if (['outlook', 'attachment'].includes(group) && node.settings[group] && field) {
       const settings = node.settings[group];
       const value = ['subject', 'exact_match', 'require_match', 'manual_overrides'].includes(field) ? text : String(text);
-      if (['sender', 'date_from', 'date_to', 'fallback_path', 'mail'].includes(field) && !value.trim()) delete settings[field];
+      if (['sender', 'date_from', 'date_to', 'output_filename', 'fallback_path', 'mail'].includes(field) && !value.trim()) delete settings[field];
       else if (field === 'manual_overrides' && !value.length) delete settings[field];
       else settings[field] = value;
       notify();
@@ -489,7 +489,7 @@ export function createWorkbench() {
       } else if (type === OUTLOOK_CHOICE) {
         config.sources[name] = { outlook: { folder: 'Inbox', subject: [''], exact_match: true } };
       } else if (type === ATTACHMENT_CHOICE) {
-        config.sources[name] = { attachment: { filename: '', output_filename: `${name}.xlsx` } };
+        config.sources[name] = { attachment: { filename: '' } };
       } else {
         config.sources[name] = { path: 'source.xlsx', filename_mode: 'original' };
       }

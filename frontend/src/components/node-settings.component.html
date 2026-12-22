@@ -121,7 +121,8 @@
         @for (field of [['filename', 'Attachment filename'], ['output_filename', 'Saved filename'], ['fallback_path', 'Fallback file (optional)']]; track field[0]) {
           <label class="field"><span>{{ field[1] }}</span>
             <input [attr.data-field]="field[0]" [disabled]="busy" [value]="attachment[field[0]] || ''"
-              [required]="field[0] !== 'fallback_path'"
+              [required]="field[0] === 'filename'"
+              [attr.placeholder]="field[0] === 'output_filename' ? 'Leave blank to use original attachment filename' : null"
               (input)="onfield(node, 'attachment.' + field[0], $any($event).currentTarget.value)" />
           </label>
         }

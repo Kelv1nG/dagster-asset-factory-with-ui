@@ -30,7 +30,11 @@ from report_workbench.outlook_publication import (
 from report_workbench.output_artifacts import ArtifactStore
 from report_workbench.output_downloads import workbook_response
 from report_workbench.output_layout import OutputPolicy
-from report_workbench.report_sources import AttachmentSettings, OutlookMailSettings
+from report_workbench.report_sources import (
+    AttachmentSettings,
+    OutlookMailSettings,
+    configured_source_filenames,
+)
 from report_workbench.report_workspace import ReportWorkspace
 from tests.test_report_component import load_report
 
@@ -160,6 +164,73 @@ class OutlookSourceTest(unittest.TestCase):
             {"sales_1031.xlsx", "briefing.pdf"},
         )
         self.adapter.save_message_as_msg.assert_not_called()
+
+    def test_saved_attachment_names_match_publication_and_output_checks(self):
+        workspace = replace(self.workspace, variant="UK")
+        self.names = ["UK - Sales.xlsx", "Sales.xlsx"]
+        cases = [
+            ("{{ run.variant }} - Sales.xlsx", "", "UK - Sales.xlsx"),
+            ("{{ run.variant }} - Sales.xlsx", "   ", "UK - Sales.xlsx"),
+            ("{{ run.variant }} - Sales.xlsx", None, "UK - Sales.xlsx"),
+            ("Sales.xlsx", "Report.xlsx", "Report.xlsx"),
+            ("Sales.xlsx", "{{ run.variant }} - Sales.xlsx", "UK - Sales.xlsx"),
+            (
+                "Sales.xlsx",
+                "Sales_{{ (reporting_period - 1M).calendar_end:YYYY-MM-DD }}.xlsx",
+                "Sales_2026-09-30.xlsx",
+            ),
+        ]
+        for index, (filename, saved, expected) in enumerate(cases):
+            with self.subTest(saved=saved):
+                config = {"mail": "close_mail", "filename": filename}
+                if saved is not None:
+                    config["output_filename"] = saved
+                settings = AttachmentSettings.model_validate(config)
+                name = f"sales_{index}"
+                run = replace(workspace, run_id=name, launch_id=name)
+                fetch_outlook_mail(run, "close_mail", self.mail, attachments=[settings])
+                result = fetch_attachment(run, name, settings)
+                path = Path(str(result["attachment_path"]))
+                self.assertEqual(path.name, expected)
+                self.assertEqual(run.fetched_attachment_path(name, expected), path)
+                self.assertEqual(
+                    configured_source_filenames(
+                        name, {"attachment": config}, run.period, variant="UK"
+                    ),
+                    (expected,),
+                )
+
+    def test_output_checks_preserve_scoped_outlook_attachment_names(self):
+        config = {
+            "attachment": {
+                "mail": "close_mail",
+                "filename": "{{ region }} Sales.xlsx",
+                "output_filename": "Sales_{{ reporting_period.calendar_end:MMDD }}.xlsx",
+            }
+        }
+        self.assertEqual(
+            configured_source_filenames("sales", config, self.workspace.period),
+            ("Sales_1031.xlsx",),
+        )
+
+    def test_saved_attachment_name_is_validated_after_resolution(self):
+        self.acquire()
+        for saved, error in [
+            (
+                "Sales_{{ reporting_period.calendar_end:YYYY/MM/DD }}.xlsx",
+                "Invalid Windows",
+            ),
+            ("Sales_{{ reporting_period.calendar_end:MM }}.pdf", "same extension"),
+            ("Sales_{{ run.variant }}.xlsx", "requires a selected variant"),
+        ]:
+            with self.subTest(saved=saved):
+                settings = AttachmentSettings(
+                    mail="close_mail",
+                    filename=self.sales.filename,
+                    output_filename=saved,
+                )
+                with self.assertRaisesRegex(ValueError, error):
+                    fetch_attachment(self.workspace, "sales", settings)
 
     def test_corrupt_revision_requires_refresh(self):
         initial = self.acquire()
@@ -1113,9 +1184,15 @@ class OutlookSourceTest(unittest.TestCase):
         defs = load_report(
             self.root / "report",
             report_id="report",
+            variants=["UK"],
             sources={
                 "close_mail": {"outlook": self.mail.model_dump()},
-                "sales": {"attachment": self.sales.model_dump()},
+                "sales": {
+                    "attachment": {
+                        **self.sales.model_dump(),
+                        "output_filename": "{{ run.variant }} - Sales_{{ reporting_period.calendar_end:MMDD }}.xlsx",
+                    }
+                },
                 "briefing": {"attachment": self.briefing.model_dump()},
             },
             steps={
@@ -1128,6 +1205,7 @@ class OutlookSourceTest(unittest.TestCase):
                 }
             },
         )
+        partition = dg.MultiPartitionKey({"period": "2026-10-01", "variant": "UK"})
         with patch.dict(
             os.environ, {"REPORT_WORKSPACE_ROOT": str(self.root / "dagster")}
         ):
@@ -1135,7 +1213,7 @@ class OutlookSourceTest(unittest.TestCase):
                 dg.materialize(
                     defs.assets,
                     selection=[dg.AssetKey(["report", "sources", "close_mail"])],
-                    partition_key="2026-10-01",
+                    partition_key=partition,
                 ).success
             )
             self.assertTrue(
@@ -1145,13 +1223,14 @@ class OutlookSourceTest(unittest.TestCase):
                         dg.AssetKey(["report", "sources", "sales"]),
                         dg.AssetKey(["report", "raw"]),
                     ],
-                    partition_key="2026-10-01",
+                    partition_key=partition,
                 ).success
             )
         self.adapter.find_messages.assert_called_once()
         self.adapter.capture_message.assert_called_once()
         with duckdb.connect(
-            str(self.root / "dagster/report/2026-10/data.duckdb"), read_only=True
+            str(self.root / "dagster/report/2026-10/variant=UK/data.duckdb"),
+            read_only=True,
         ) as db:
             self.assertEqual(
                 db.execute("select quantity from inputs.sales").fetchone(), (17,)

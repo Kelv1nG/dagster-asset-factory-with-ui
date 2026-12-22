@@ -260,7 +260,9 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
         ):
             source = staged = workspace.fetched_attachment_path(
                 self.source,
-                source_definition.attachment.output_filename,
+                source_definition.filename_for(
+                    self.source, workspace.period, variant=workspace.variant
+                ),
             )
         elif self.source is not None:
             filename = (

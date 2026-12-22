@@ -246,39 +246,57 @@ class OutlookMailSettings(dg.Model, dg.Resolvable):
 class AttachmentSettings(dg.Model, dg.Resolvable):
     mail: str
     filename: PeriodText
-    output_filename: str
+    output_filename: OptionalPeriodText = None
     fallback_path: OptionalPeriodText = None
 
-    @field_validator("fallback_path", mode="before")
+    @field_validator("output_filename", "fallback_path", mode="before")
     @classmethod
-    def blank_fallback(cls, value):
+    def blank_optional_name(cls, value):
         return None if isinstance(value, str) and not value.strip() else value
+
+    @property
+    def saved_filename(self) -> str:
+        return self.output_filename or self.filename
 
     @model_validator(mode="after")
     def validate_attachment(self) -> Self:
         identifier(self.mail)
-        validate_attachment_filename(self.output_filename)
-        if "{{" not in self.filename:
-            self.check_filename(self.filename)
+        literals = [
+            validate_attachment_filename(name)
+            for name in (self.filename, self.output_filename)
+            if name is not None and "{{" not in name
+        ]
         if self.fallback_path and "{{" not in self.fallback_path:
-            self.check_filename(fallback_filename(self.fallback_path))
+            literals.append(fallback_filename(self.fallback_path))
+        self.check_extensions(*literals)
         return self
 
-    def check_filename(self, filename: str) -> str:
-        value = validate_attachment_filename(filename)
-        if (
-            Path(value).suffix.casefold()
-            != Path(self.output_filename).suffix.casefold()
-        ):
+    @staticmethod
+    def check_extensions(*filenames: str) -> None:
+        if len({Path(name).suffix.casefold() for name in filenames}) > 1:
             raise ValueError(
                 "The attachment, fallback and saved filenames must use the same extension"
             )
-        return value
 
-    def filename_for(self, period: ReportPeriod, *, variant: str | None = None) -> str:
-        return self.check_filename(
+    def filename_for(
+        self, period: date | ReportPeriod, *, variant: str | None = None
+    ) -> str:
+        return validate_attachment_filename(
             resolve_period_header(self.filename, period, variant=variant)
         )
+
+    def resolved_filenames(
+        self, period: date | ReportPeriod, *, variant: str | None = None
+    ) -> tuple[str, str]:
+        """Resolve the Outlook lookup name and the published basename for this run."""
+        original = self.filename_for(period, variant=variant)
+        if not self.output_filename:
+            return original, original
+        saved = validate_attachment_filename(
+            resolve_period_header(self.output_filename, period, variant=variant)
+        )
+        self.check_extensions(original, saved)
+        return original, saved
 
 
 def copy_source(source: Path, destination: Path) -> None:
@@ -447,7 +465,7 @@ class ReportSource(dg.Model, dg.Resolvable):
             return BUILTINS["source:outlook"]
         kind = "source:attachment" if self.attachment else "source"
         declared = BUILTINS[kind]
-        filename = self.attachment.output_filename if self.attachment else self.path
+        filename = self.attachment.saved_filename if self.attachment else self.path
         assert filename is not None
         suffix = Path(filename).suffix[1:].lower()
         if suffix in declared.output_types:
@@ -481,7 +499,12 @@ class ReportSource(dg.Model, dg.Resolvable):
         if self.addon:
             raise ValueError("Use the published artifact for a source add-on")
         if self.attachment:
-            return self.attachment.output_filename
+            if reporting_period is None:
+                return self.attachment.saved_filename
+            _, saved = self.attachment.resolved_filenames(
+                reporting_period, variant=variant
+            )
+            return saved
         if self.filename_mode == "original":
             assert self.path is not None
             path = (
@@ -547,7 +570,13 @@ def configured_source_filenames(
     if settings.get("addon"):
         return ReportSource.model_validate(settings).filenames(name, load_registry())
     if attachment := settings.get("attachment"):
-        return (validate_attachment_filename(attachment["output_filename"]),)
+        # Output checks read raw YAML before Dagster supplies scoped values.
+        names = dict(attachment)
+        for key in ("filename", "output_filename"):
+            if value := names.get(key):
+                names[key] = resolve_raw_period_path(value, period, variant=variant)
+        saved = AttachmentSettings.model_validate(names).saved_filename
+        return (validate_attachment_filename(saved),)
     source = ReportSource.model_validate(
         {
             **settings,

@@ -727,11 +727,11 @@ def fetch_attachment(
     mail_settings: OutlookMailSettings | None = None,
 ) -> dict[str, str | int]:
     result = _configured_mail(workspace, settings.mail, mail_settings)
-    filename = settings.filename_for(workspace.period, variant=workspace.variant)
-    revision = uuid4().hex
-    destination = _attachment_path(
-        workspace, source_name, revision, settings.output_filename
+    filename, saved = settings.resolved_filenames(
+        workspace.period, variant=workspace.variant
     )
+    revision = uuid4().hex
+    destination = _attachment_path(workspace, source_name, revision, saved)
     metadata: dict[str, str | int]
     with atomic_output(destination) as staged:
         if result["mail_outcome"] == "matched":
@@ -772,9 +772,10 @@ def fetch_attachment(
             value = resolve_period_path(
                 settings.fallback_path, workspace.period, variant=workspace.variant
             )
-            settings.check_filename(fallback_filename(value))
+            fallback = fallback_filename(value)
+            settings.check_extensions(fallback, saved)
             try:
-                local = value == fallback_filename(value)
+                local = value == fallback
                 original = (
                     exact_path(workspace.sources_dir / value)
                     if local
@@ -802,7 +803,7 @@ def fetch_attachment(
                 "fallback_location": "sources" if local else "unc",
                 "cached": False,
             }
-        _validate_attachment(staged, settings.output_filename)
+        _validate_attachment(staged, saved)
 
     metadata.update(
         mail_source=settings.mail,
