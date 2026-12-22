@@ -4,9 +4,11 @@ import tempfile
 import unittest
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import patch
 
 import duckdb
 import yaml
+from excel_data_reader import ExcelReader
 from openpyxl import Workbook, load_workbook
 from openpyxl.worksheet.table import Table
 
@@ -87,6 +89,72 @@ def selected_step(source, **overrides):
 
 
 class HeaderSelectionTest(unittest.TestCase):
+    def test_failed_consecutive_search_reports_duplicate_cells_and_gap(self):
+        with tempfile.TemporaryDirectory() as root:
+            source = Path(root) / "positions.xlsx"
+            workbook = Workbook()
+            sheet = workbook.active
+            sheet.title = "Data"
+            sheet.append(
+                ["region", "country", "other", None, "Region", "currency", "deviation"]
+            )
+            sheet.append(["Private value", "Japan", 42, None, "Europe", "EUR", 12])
+            workbook.save(source)
+            workbook.close()
+            step = selected_step(
+                source,
+                columns=["region", "country", "deviation"],
+                column_types={},
+                require_consecutive_columns=True,
+            )
+            with self.assertRaisesRegex(RuntimeError, "TABLE_NOT_FOUND") as raised:
+                step.run(workspace(root), "orders")
+            message = str(raised.exception)
+            for detail in (
+                "DUPLICATE_HEADER",
+                "Header search on worksheet 'Data'",
+                "Require consecutive columns: Yes",
+                "Header matches on row 1",
+                "No consecutive block of 3 columns",
+                "Gaps between matched headers: C1:D1, F1",
+                "region: A1, E1",
+                "country: B1",
+                "deviation: G1",
+            ):
+                self.assertIn(detail, message)
+            self.assertNotIn("Private value", message)
+
+    def test_explanation_is_failure_only_and_cannot_replace_the_original_error(self):
+        with tempfile.TemporaryDirectory() as root:
+            source = Path(root) / "scattered.xlsx"
+            scattered_source(source)
+            target = workspace(root)
+            with patch.object(
+                ExcelReader, "explain", side_effect=OSError("unavailable")
+            ) as explain:
+                selected_step(source).run(target, "orders")
+                explain.assert_not_called()
+                with self.assertRaisesRegex(RuntimeError, "TABLE_NOT_FOUND") as raised:
+                    selected_step(source, columns=["absent"]).run(target, "orders")
+                explain.assert_called_once()
+                self.assertIn(
+                    "Header search details unavailable", str(raised.exception)
+                )
+
+    def test_missing_header_details_prefer_the_closest_row(self):
+        with tempfile.TemporaryDirectory() as root:
+            source = Path(root) / "scattered.xlsx"
+            scattered_source(source)
+            step = selected_step(
+                source, columns=["sku", "region", "order_id", "absent"]
+            )
+            with self.assertRaisesRegex(RuntimeError, "TABLE_NOT_FOUND") as raised:
+                step.run(workspace(root), "orders")
+            message = str(raised.exception)
+            self.assertLess(message.index("row 5"), message.index("row 3"))
+            self.assertIn("region: E5", message)
+            self.assertIn("absent: missing", message)
+
     def test_consecutive_headers_isolate_side_by_side_tables_in_any_order(self):
         with tempfile.TemporaryDirectory() as root:
             source = Path(root) / "positions.xlsx"
@@ -270,8 +338,12 @@ class HeaderSelectionTest(unittest.TestCase):
                     workbook.active.append([1] * len(headers))
                     workbook.save(source)
                     workbook.close()
-                    with self.assertRaisesRegex(RuntimeError, error):
+                    with self.assertRaisesRegex(RuntimeError, error) as raised:
                         step.run(target, "orders")
+                    if headers[1] == "occupied":
+                        self.assertIn(
+                            "layout did not match at B1", str(raised.exception)
+                        )
 
     def test_exact_column_layout_resolves_period_names_and_rechecks_duplicates(self):
         with tempfile.TemporaryDirectory() as root:
@@ -508,6 +580,8 @@ class HeaderSelectionTest(unittest.TestCase):
                     workbook.close()
                     with self.assertRaisesRegex(RuntimeError, diagnostic) as raised:
                         step.run(target, "orders")
+                    self.assertIn("column1: B2", str(raised.exception))
+                    self.assertIn("under 'column1'", str(raised.exception))
                     for context in (
                         "markers.xlsx",
                         "sheet Data",
@@ -795,10 +869,11 @@ class HeaderSelectionTest(unittest.TestCase):
             step = selected_step(source)
             step.run(target, "orders")
             previous = (target.inputs_dir / "orders.xlsx").read_bytes()
-            with self.assertRaisesRegex(RuntimeError, "missing"):
+            with self.assertRaisesRegex(RuntimeError, "missing") as missing:
                 selected_step(source, columns=["missing"], column_types={}).run(
                     target, "orders"
                 )
+            self.assertIn("No matching header cells found", str(missing.exception))
             workbook = load_workbook(source)
             for row_offset, values in enumerate(
                 [
@@ -810,8 +885,10 @@ class HeaderSelectionTest(unittest.TestCase):
                     workbook["Data"].cell(30 + row_offset, column, value)
             workbook.save(source)
             workbook.close()
-            with self.assertRaisesRegex(RuntimeError, "(?i)ambig|2.*match|exactly one"):
+            with self.assertRaisesRegex(RuntimeError, "AMBIGUOUS_TABLE") as raised:
                 step.run(target, "orders")
+            self.assertIn("order_id: B5", str(raised.exception))
+            self.assertIn("order_id: B30", str(raised.exception))
             self.assertEqual((target.inputs_dir / "orders.xlsx").read_bytes(), previous)
             with duckdb.connect(
                 str(target.database_path), read_only=True

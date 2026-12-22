@@ -106,6 +106,19 @@ The selected columns must sit next to each other, with no blank or unrelated
 column between them. They can appear in any order on the sheet. If two blocks
 still match, the import fails as ambiguous. The checkbox is off by default.
 
+### Troubleshoot a failed header search
+
+Open the failed run's **Diagnostics** tab and look for **Header search**.
+If no table matches or several tables match, Workbench shows up to three
+candidate rows, the cells matching each requested header, and the reason the
+search failed. A repeated header alone does not rule out a valid block.
+For example, if `region` matches A12 and I12 but `deviation` appears only in
+O12, check the header in G12 before importing the seven columns starting at A12.
+For an exact layout, check the reported mismatch cell. For a stop marker,
+check the selected marker column. Successful imports skip this extra scan.
+
+### Body boundaries
+
 For header-discovered blocks, two consecutive rows blank across the selected
 columns end the data body by default. Set `blank_rows` to a positive integer
 to change that count. For example, `blank_rows: 3` waits for three consecutive

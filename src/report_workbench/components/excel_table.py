@@ -9,6 +9,7 @@ import duckdb
 from excel_data_reader import (
     BodyPolicy,
     Capture,
+    ExcelDataReaderError,
     ExcelReader,
     MatchSource,
     SkipBlank,
@@ -18,6 +19,7 @@ from excel_data_reader import (
 from pydantic import Field, model_validator
 
 from report_workbench.components.dbt_table import assert_target_does_not_replace_dbt
+from report_workbench.header_diagnostics import header_failure_details
 from report_workbench.inspection_exports import export_table
 from report_workbench.period_headers import (
     resolve_header_reference_template,
@@ -304,6 +306,7 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
             )
         columns = self.columns
         pattern: list[str | Capture | SkipBlank] | None = None
+        discovery_details = ""
         try:
             sheet = resolve_period_header(
                 self.sheet, workspace.period, variant=workspace.variant
@@ -350,29 +353,23 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
                 else:
                     # Discovery preserves requested column order and rejects ambiguity.
                     assert columns is not None  # Enforced by validate_selector.
-                    if pattern is None and self.marker_header is None:
-                        match = reader.find_tables(
-                            columns,
-                            sheet=sheet,
-                            allow_non_adjacent_columns=not self.require_consecutive_columns,
-                            max_blank_rows=self.blank_rows,
-                        ).require_one()
-                    else:
-                        body = (
-                            self._marker_body_policy(
-                                columns[self._marker_column_index()]
-                            )
-                            if self.marker_header is not None
-                            else BodyPolicy.until_blank_rows(self.blank_rows or 2)
-                        )
-                        query = TableQuery(
-                            required_headers=tuple(columns) if pattern is None else (),
-                            allow_non_adjacent_columns=not self.require_consecutive_columns,
-                            column_pattern=pattern,
-                            sheet=sheet,
-                            body=body,
-                        )
+                    body = (
+                        self._marker_body_policy(columns[self._marker_column_index()])
+                        if self.marker_header is not None
+                        else BodyPolicy.until_blank_rows(self.blank_rows or 2)
+                    )
+                    query = TableQuery(
+                        required_headers=tuple(columns) if pattern is None else (),
+                        allow_non_adjacent_columns=not self.require_consecutive_columns,
+                        column_pattern=pattern,
+                        sheet=sheet,
+                        body=body,
+                    )
+                    try:
                         match = reader.query_tables(query).require_one()
+                    except ExcelDataReaderError as error:
+                        discovery_details = header_failure_details(reader, query, error)
+                        raise
                     if match.source is MatchSource.NATIVE_TABLE:
                         if self.marker_header is not None:
                             raise ValueError(
@@ -429,7 +426,7 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
             else:
                 selection = f"columns {self.columns}, resolved to {columns}"
             raise RuntimeError(
-                f"Reading {source}, sheet {self.sheet}, {selection}: {error}"
+                f"Reading {source}, sheet {self.sheet}, {selection}: {error}{discovery_details}"
             ) from error
         return {
             "database_path": str(workspace.database_path),
