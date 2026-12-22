@@ -323,6 +323,8 @@ export function createWorkbench() {
     const blankRowsDraftKey = `${node.id}:blank_rows`;
     if (settings[previous] !== undefined) inactive[previous] = settings[previous];
     if (previous === 'columns') {
+      inactive.require_consecutive_columns = settings.require_consecutive_columns;
+      delete settings.require_consecutive_columns;
       inactive.columnsDraft = model.invalidValues[columnsDraftKey];
       delete model.invalidValues[columnsDraftKey];
     }
@@ -345,6 +347,9 @@ export function createWorkbench() {
     } else {
       if (mode === 'columns') {
         settings.columns = inactive.columns ?? [];
+        if (inactive.require_consecutive_columns != null) {
+          settings.require_consecutive_columns = inactive.require_consecutive_columns;
+        }
         if (inactive.columnsDraft !== undefined) model.invalidValues[columnsDraftKey] = inactive.columnsDraft;
       } else {
         settings.column_pattern = inactive.column_pattern ?? excelOutputColumns('columns', inactive.columns)

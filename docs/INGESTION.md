@@ -100,6 +100,12 @@ The configured names become DuckDB and inspection-workbook headers, so type
 overrides use those same names even when the source spelling differs. Source-cell
 coordinates remain available for conversion errors.
 
+For side-by-side tables with repeated headers, select **Require consecutive
+columns** under **Column headers** (`require_consecutive_columns: true` in YAML).
+The selected columns must sit next to each other, with no blank or unrelated
+column between them. They can appear in any order on the sheet. If two blocks
+still match, the import fails as ambiguous. The checkbox is off by default.
+
 For header-discovered blocks, two consecutive rows blank across the selected
 columns end the data body by default. Set `blank_rows` to a positive integer
 to change that count. For example, `blank_rows: 3` waits for three consecutive

@@ -81,6 +81,8 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
         columns: Required header names used to find a table, in output order.
             Headers may be reordered or nonadjacent on the worksheet.
             Reporting-period date placeholders resolve before discovery.
+        require_consecutive_columns: Require columns to form one gap-free block
+            on the worksheet, in any order.
         column_pattern: Consecutive named, captured, and skipped worksheet columns.
         stop_at: Literal text marker whose row is included in the body.
         stop_before: Literal text marker whose row is excluded from the body.
@@ -121,6 +123,7 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
             inject_before_resolve=False,
         ),
     ] = None
+    require_consecutive_columns: bool = False
     column_pattern: Annotated[list[ColumnPatternEntry], Field(min_length=1)] | None = (
         None
     )
@@ -162,6 +165,8 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
             raise ValueError(
                 "Configure exactly one of table_name, columns, or column_pattern"
             )
+        if self.require_consecutive_columns and self.columns is None:
+            raise ValueError("require_consecutive_columns requires columns")
         if self.column_pattern is not None:
             if not any(entry.type == "header" for entry in self.column_pattern):
                 raise ValueError("Column pattern requires at least one matched header")
@@ -347,7 +352,10 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
                     assert columns is not None  # Enforced by validate_selector.
                     if pattern is None and self.marker_header is None:
                         match = reader.find_tables(
-                            columns, sheet=sheet, max_blank_rows=self.blank_rows
+                            columns,
+                            sheet=sheet,
+                            allow_non_adjacent_columns=not self.require_consecutive_columns,
+                            max_blank_rows=self.blank_rows,
                         ).require_one()
                     else:
                         body = (
@@ -359,6 +367,7 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
                         )
                         query = TableQuery(
                             required_headers=tuple(columns) if pattern is None else (),
+                            allow_non_adjacent_columns=not self.require_consecutive_columns,
                             column_pattern=pattern,
                             sheet=sheet,
                             body=body,

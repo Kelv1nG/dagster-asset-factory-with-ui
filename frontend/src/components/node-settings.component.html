@@ -240,7 +240,15 @@
                     [onchange]="updateField"
                   ></wb-setting-field>
                 }
-                @if (selectionMode === 'table_name') {
+                @if (selectionMode === 'columns') {
+                  <label class="dependency-item">
+                    <input type="checkbox" data-field="require_consecutive_columns"
+                      [checked]="node.settings.require_consecutive_columns ?? false" [disabled]="busy"
+                      (change)="onfield(node, 'require_consecutive_columns', $any($event).target.checked)" />
+                    Require consecutive columns
+                  </label>
+                  <p class="group-note">Selected headers must be next to each other, in any order.</p>
+                } @else if (selectionMode === 'table_name') {
                   <p class="group-note"
                     >Excel Tables use their authored bounds and require .xlsx. For .xls, select headers or a column layout.</p
                   >

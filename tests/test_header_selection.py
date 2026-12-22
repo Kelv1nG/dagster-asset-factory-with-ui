@@ -87,6 +87,69 @@ def selected_step(source, **overrides):
 
 
 class HeaderSelectionTest(unittest.TestCase):
+    def test_consecutive_headers_isolate_side_by_side_tables_in_any_order(self):
+        with tempfile.TemporaryDirectory() as root:
+            source = Path(root) / "positions.xlsx"
+            workbook = Workbook()
+            sheet = workbook.active
+            sheet.title = "Data"
+            shared = ["total", "benchmark", "deviation"]
+            left = ["region", "country", "stocks", "futures/swaps", *shared]
+            right = ["Region", "currency", "stocks", "forwards&spot", *shared]
+            sheet.append(left + [None] + right)
+            japan = ["Asia", "Japan", 1, 2, 3, 4, -1]
+            euro = ["Europe", "EUR", 11, 12, 23, 24, -1]
+            sheet.append(japan + [None] + euro)
+            sheet.append(["END"] + [None] * len(left) + ["END"])
+            workbook.save(source)
+            workbook.close()
+            target = workspace(root)
+            settings = {
+                "source_path": str(source),
+                "sheet": "Data",
+                "columns": ["country", "region", *left[2:]],
+                "target_table": "inputs.orders",
+                "require_consecutive_columns": True,
+            }
+            for boundary in ({}, {"marker_header": "region", "stop_before": "END"}):
+                with self.subTest(boundary=boundary):
+                    step = ExcelTableStep.resolve_from_yaml(
+                        yaml.safe_dump(settings | boundary)
+                    )
+                    step.run(target, "orders")
+                    with duckdb.connect(
+                        str(target.database_path), read_only=True
+                    ) as connection:
+                        rows = connection.execute(
+                            "SELECT * FROM inputs.orders"
+                        ).fetchall()
+                    self.assertEqual(rows[0], ("Japan", "Asia", 1, 2, 3, 4, -1))
+                    self.assertEqual(len(rows), 1 if boundary else 2)
+
+    def test_consecutive_headers_reject_gaps_and_other_selectors(self):
+        with tempfile.TemporaryDirectory() as root:
+            source = Path(root) / "scattered.xlsx"
+            scattered_source(source)
+            step = selected_step(source, require_consecutive_columns=True)
+            with self.assertRaisesRegex(RuntimeError, "TABLE_NOT_FOUND"):
+                step.run(workspace(root), "orders")
+        for selector in (
+            {"table_name": "Orders"},
+            {"column_pattern": [{"type": "header", "name": "amount"}]},
+        ):
+            with (
+                self.subTest(selector=selector),
+                self.assertRaisesRegex(
+                    ValueError, "require_consecutive_columns requires columns"
+                ),
+            ):
+                selected_step(
+                    "unused.xlsx",
+                    columns=None,
+                    require_consecutive_columns=True,
+                    **selector,
+                )
+
     def test_exact_column_layout_extracts_captured_and_named_columns_in_order(self):
         with tempfile.TemporaryDirectory() as root:
             source = Path(root) / "layout.xlsx"

@@ -203,8 +203,9 @@ demo tables share one `sales_pack.xlsx` snapshot. Unknown source references and
 invalid identifiers fail at load time.
 
 In **Import workbook data**, use **Column headers** for named columns that can
-move independently, **Exact column layout** for consecutive columns with named
-headers or blank header cells, or **Excel Table** for a table named in the workbook.
+move independently. Select **Require consecutive columns** to prevent gaps while
+allowing the headers to change order. Use **Exact column layout** for a fixed
+sequence including any blank headers, or **Excel Table** for a named workbook table.
 See [Excel ingestion](INGESTION.md#exact-column-layout) for the layout rules.
 
 `storage_path` is an optional complete report folder. Relative values resolve from

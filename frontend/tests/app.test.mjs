@@ -739,6 +739,34 @@ async function dragPatternRow(app, source, target, after = false) {
   await tick();
 }
 
+test('consecutive columns is opt-in, persists and only applies to column headers', async () => {
+  const app = await openApp();
+  const selector = '[data-field="require_consecutive_columns"]';
+  const checkbox = () => app.document.querySelector(selector);
+  try {
+    assert.equal(checkbox().checked, false);
+    await app.click(selector);
+    await app.click('#save');
+    assert.equal(app.report.configuration.steps.raw.require_consecutive_columns, true);
+    await app.click('[data-report="monthly_sales"]');
+    assert.equal(checkbox().checked, true);
+    for (const mode of ['table_name', 'column_pattern']) {
+      await editSetting(app, 'extraction_mode', mode);
+      assert.equal(checkbox(), null);
+    }
+    await editSetting(app, 'extraction_mode', 'columns');
+    assert.equal(checkbox().checked, true);
+    await app.click(selector);
+    await app.click('#save');
+    assert.equal(app.report.configuration.steps.raw.require_consecutive_columns, false);
+    await app.click(selector);
+    await editSetting(app, 'extraction_mode', 'column_pattern');
+    await app.click('#save');
+    assert.equal(app.report.configuration.steps.raw.require_consecutive_columns, undefined);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
 test('exact column layout edits, drags, saves and reloads an ordered pattern', async () => {
   const app = await openApp();
   const rows = () => [...app.document.querySelectorAll('[data-pattern-row]')];
