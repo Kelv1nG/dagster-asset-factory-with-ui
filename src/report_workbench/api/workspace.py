@@ -5,7 +5,8 @@ from typing import Any
 from fastapi import APIRouter
 
 from report_workbench.api.dependencies import WorkspaceDependency
-from report_workbench.api.schemas import FolderSettings, OutputPreview
+from report_workbench.api.schemas import FolderSettings, OutputPreview, TrustedOrigin
+from report_workbench.api_auth import trust_origin
 from report_workbench.output_settings import preview
 from report_workbench.report_delivery import resolve_delivery_path
 
@@ -20,6 +21,14 @@ def health(workspace: WorkspaceDependency) -> dict[str, Any]:
 @router.get("/workspace", summary="List reports and sandbox settings")
 def overview(workspace: WorkspaceDependency) -> dict[str, Any]:
     return workspace.overview()
+
+
+@router.post("/trusted-origins", summary="Trust an HTTPS destination for API imports")
+def approve_origin(
+    request: TrustedOrigin, workspace: WorkspaceDependency
+) -> dict[str, str]:
+    trust_origin(request.origin)
+    return {"origin": request.origin}
 
 
 @router.put("/settings", summary="Set local/shared report-folder preferences")

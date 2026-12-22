@@ -165,6 +165,8 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
         path: `/sandbox/reports/`+reportId+'/defs.yaml', text: 'attributes: [', truncated: false,
         compatibility: blocked.find((entry) => entry.id === reportId).compatibility,
       };
+    } else if (url === '/api/trusted-origins') {
+      result = JSON.parse(options.body);
     } else if (url === '/api/email-tables') {
       const range = JSON.parse(options.body);
       const grouped = range.header_row === 1 && range.header_row_end === 2;
@@ -652,7 +654,7 @@ test('node labels describe actions while canvas tags classify unchanged asset na
 
     await app.click('#add-step');
     assert.deepEqual([...app.document.querySelectorAll('[data-add]')].map((button) => button.textContent), [
-      'Workbook source', 'Import workbook data', 'Import email table', 'Transform with SQL', 'Build Excel report', 'Outlook Mail', 'Outlook Attachment',
+      'Workbook source', 'Import workbook data', 'Import email table', 'Import API table', 'Transform with SQL', 'Build Excel report', 'Outlook Mail', 'Outlook Attachment',
     ]);
     await app.click('[data-add="excel_table"]');
     assert.match(app.byId('name-dialog').querySelector('h2').textContent, /Import workbook data/);
@@ -987,6 +989,54 @@ test('new workbook nodes keep the original filename and existing nodes can choos
     assert.equal(app.document.querySelector('[data-field="filename_mode"]').value, 'original');
     await app.click('#save');
     await waitFor(() => app.report.configuration.sources.network_pack?.filename_mode === 'original');
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('API settings survive save and reopen without exposing authentication', async () => {
+  const app = await openApp();
+  try {
+    await app.click('#add-step');
+    await app.click('[data-add="api_table"]');
+    app.byId('new-name').value = 'orders';
+    app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => app.document.querySelector('[data-node="orders"]'));
+    const inspector = app.byId('inspector');
+    assert.doesNotMatch(inspector.textContent, /authenticator|credentials|authentication/i);
+    assert.equal(inspector.querySelector('[data-group="api-advanced"]').open, false);
+    assert.equal(inspector.querySelector('[data-dependency]'), null);
+    await editSetting(app, 'url', 'https://sales.example.com/orders', 'input');
+    await app.click('#save');
+    await waitFor(() => app.report.configuration.steps.orders);
+    assert.deepEqual(JSON.parse(JSON.stringify(app.report.configuration.steps.orders)), {
+      type: 'api_table', url: 'https://sales.example.com/orders', target_table: 'inputs.orders',
+    });
+    assert.equal(app.calls.some(call => call.url === '/api/trusted-origins'), false);
+    await app.click('[data-trust-origin]');
+    await waitFor(() => !inspector.querySelector('[data-trust-origin]'));
+    assert.deepEqual(JSON.parse(app.calls.find(call => call.url === '/api/trusted-origins').options.body),
+      { origin: 'https://sales.example.com' });
+    await editSetting(app, 'url', 'https://sales.example.com/recent', 'input');
+    assert.equal(inspector.querySelector('[data-trust-origin]'), null);
+    await app.click('[data-group="api-advanced"] summary');
+    await editSetting(app, 'records_path', 'data.orders', 'input');
+    await editSetting(app, 'params', '{"region":2}');
+    await app.click('#save');
+    assert.equal(app.report.configuration.steps.orders.records_path, undefined);
+    await editSetting(app, 'params', '{"region":"North"}');
+    await editSetting(app, 'fields', '{"id":"VARCHAR","items":"JSON"}');
+    await app.click('#save');
+    await waitFor(() => app.report.configuration.steps.orders.fields);
+    const step = app.report.configuration.steps.orders;
+    assert.equal(step.records_path, 'data.orders');
+    assert.equal(step.params.region, 'North');
+    assert.equal(step.fields.items, 'JSON');
+    await app.click('[aria-label="Configure raw"]');
+    await app.click('[aria-label="Configure orders"]');
+    assert.equal(app.byId('inspector').querySelector('[data-field="records_path"]').value, 'data.orders');
+    await editSetting(app, 'url', 'https://other.example.com/orders', 'input');
+    assert.ok(app.byId('inspector').querySelector('[data-trust-origin]'));
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });
@@ -2182,7 +2232,7 @@ test('Add node menu remains usable when the canvas is short', async () => {
     assert.equal(app.window.getComputedStyle(menu).position, 'fixed');
     assert.equal(app.window.getComputedStyle(menu).overflowY, 'auto');
     assert.equal(menu.style.maxHeight, '98px');
-    assert.equal(menu.querySelectorAll('button').length, 7);
+    assert.equal(menu.querySelectorAll('button').length, 8);
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });

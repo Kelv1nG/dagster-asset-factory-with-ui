@@ -396,6 +396,8 @@
         ><ng-template #settings>
           <wb-node-settings
             [registry]="model.workspace?.node_types"
+            [trustedOrigins]="model.workspace?.trusted_api_origins || []"
+            (originsChanged)="model.workspace.trusted_api_origins = $event"
             [addons]="model.workspace?.addons || []"
             [addonsDigest]="model.workspace?.addons_digest"
             [node]="selectedNode"

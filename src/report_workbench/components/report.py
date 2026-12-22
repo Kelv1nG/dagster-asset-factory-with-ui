@@ -30,6 +30,7 @@ from report_workbench.addons import (
     load_registry,
     unavailable_message,
 )
+from report_workbench.components.api_table import ApiTableStep
 from report_workbench.components.dbt_table import (
     DbtTableStep,
     assert_target_does_not_replace_dbt,
@@ -65,10 +66,16 @@ from report_workbench.report_yaml import validate_mapping_names
 from report_workbench.variants import validate_variants
 
 ReportStep = (
-    EmailTableStep | ExcelTableStep | DbtTableStep | ExcelReportStep | AddOnStep
+    ApiTableStep
+    | EmailTableStep
+    | ExcelTableStep
+    | DbtTableStep
+    | ExcelReportStep
+    | AddOnStep
 )
 
 _STEP_TYPES = {
+    "api_table": ApiTableStep,
     "excel_table": ExcelTableStep,
     "email_table": EmailTableStep,
     "dbt_table": DbtTableStep,
@@ -278,7 +285,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
             )
         ]
         for name, step in self.steps.items():
-            if isinstance(step, (ExcelTableStep, EmailTableStep)):
+            if isinstance(step, (ApiTableStep, ExcelTableStep, EmailTableStep)):
                 outputs.append(workspace.inputs_dir / f"{name}.xlsx")
                 if isinstance(step, ExcelTableStep) and step.source_path is not None:
                     originals.append(
@@ -571,7 +578,14 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
             target_table = (
                 step.target_table
                 if isinstance(
-                    step, (ExcelTableStep, EmailTableStep, DbtTableStep, AddOnStep)
+                    step,
+                    (
+                        ApiTableStep,
+                        ExcelTableStep,
+                        EmailTableStep,
+                        DbtTableStep,
+                        AddOnStep,
+                    ),
                 )
                 and not isinstance(step, UnavailableAddOnStep)
                 else None
@@ -745,7 +759,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 "asset_name": name,
                 "base_path": context.path,
             }
-            if isinstance(step, (ExcelTableStep, EmailTableStep)):
+            if isinstance(step, (ApiTableStep, ExcelTableStep, EmailTableStep)):
                 run_kwargs["dbt_models"] = dbt_models
             if isinstance(step, DbtTableStep):
                 run_kwargs["protected_tables"] = {
@@ -795,6 +809,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                             (
                                 ExcelTableStep,
                                 EmailTableStep,
+                                ApiTableStep,
                                 DbtTableStep,
                                 ExcelReportStep,
                             ),

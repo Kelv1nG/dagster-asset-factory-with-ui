@@ -45,6 +45,19 @@ header small {
   min-height: 0;
 }
 
+.api-trust {
+  overflow-wrap: anywhere;
+  margin-bottom: 14px;
+}
+
+.api-trust button {
+  max-width: 100%;
+  white-space: normal;
+  height: auto;
+  padding-block: 7px;
+  margin-top: 8px;
+}
+
 .settings-group {
   margin: 8px 0 16px;
   border: 1px solid var(--border);

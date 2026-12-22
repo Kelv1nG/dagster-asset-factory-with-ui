@@ -117,6 +117,27 @@ saved filename, fetch it again before running only a downstream table asset.
 **Save a report copy** creates an independent copy of the selected report,
 including its current settings and SQL.
 
+## Import API table
+
+1. Choose **Add node → Import API table**. Enter the HTTPS URL for a
+   single-page JSON response. Keep tokens out of the URL and query parameters.
+   The destination defaults to `inputs.<node name>`.
+2. Check the hostname and port before choosing **Trust**. This permits all
+   reports on this account to use that destination. Saving or opening a
+   report never grants permission. The [local setup](PACKAGING.md#api-imports)
+   handles authentication automatically.
+3. Run the node and inspect the input workbook in Assets. Connect it to
+   **Transform with SQL** or **Build Excel report**. Nested objects and
+   lists appear as JSON in one cell. No rows are multiplied.
+
+Under **Advanced**, set **Rows location** to a path such as `data.orders`
+if automatic selection is ambiguous. Use `$` to keep a single root object.
+Optional **Query parameters** are plain-text JSON string pairs and accept
+period and variant expressions. **Fields and types** selects columns in
+order, e.g. `{"id":"VARCHAR","items":"JSON"}`. Leave it empty to infer all
+columns. For empty results, define the fields first.
+See the [import rules and limits](REPORTS.md#import-api-table).
+
 ## Import email table
 
 Run **Outlook Mail** first for the selected period and variant. Add **Import

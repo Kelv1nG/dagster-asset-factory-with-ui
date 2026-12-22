@@ -310,7 +310,7 @@ def validate_policy(
                         )
                     elif step["type"] == "dbt_table":
                         filenames.append(("processed", name + ".xlsx"))
-                    elif step["type"] in {"excel_table", "email_table"}:
+                    elif step["type"] in {"excel_table", "email_table", "api_table"}:
                         filenames.append(("inputs", name + ".xlsx"))
                         if step.get("source_path"):
                             filenames.append(

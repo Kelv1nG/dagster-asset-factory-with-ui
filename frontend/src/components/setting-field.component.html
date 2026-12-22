@@ -36,6 +36,15 @@
       />
     }
   }
+  @if (field.key === 'records_path') {
+    <small>Leave blank for automatic selection. Use data.orders for a nested list or $ for one root object.</small>
+  }
+  @if (field.key === 'params') {
+    <small>Saved as plain text. Use non-secret string values, e.g. {{ '{"region":"East"}' }}.</small>
+  }
+  @if (field.key === 'fields') {
+    <small>Use {{ '{}' }} to infer all fields or select columns in order, e.g. {{ '{"id":"VARCHAR","items":"JSON"}' }}. Nested values stay in one cell.</small>
+  }
   @if (field.key === 'path' || field.key === 'source_path') {
     <small
       >A local file or network path accessible from your computer. Dates use the same rules as column headers:

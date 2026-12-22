@@ -25,6 +25,7 @@ test('workflow node types keep distinct actions under shared processing categori
     source: ['Workbook source', 'Sources'],
     excel_table: ['Import workbook data', 'Processing'],
     email_table: ['Import email table', 'Processing'],
+    api_table: ['Import API table', 'Processing'],
     dbt_table: ['Transform with SQL', 'Processing'],
     excel_report: ['Build Excel report', 'Reports'],
   });
@@ -36,6 +37,16 @@ test('workflow node types keep distinct actions under shared processing categori
   assert.equal(graph.isNetworkSource({ type: 'source', settings: { path: 'Z:\\book.xlsx' } }), false);
   assert.equal(graph.isNetworkSource({ type: 'source', settings: { path: 'source.xlsx' } }), false);
   assert.equal(graph.isNetworkSource({ type: 'excel_table', settings: { source_path: String.raw`\\server\share\book.xlsx` } }), false);
+});
+
+test('API import starts a graph and feeds both SQL and reports', () => {
+  const config = sample();
+  config.steps.orders = { type: 'api_table' };
+  assert.throws(() => connect(config, 'raw', 'orders'), /accepts/);
+  connect(config, 'orders', 'summary');
+  connect(config, 'orders', 'report');
+  assert.deepEqual(config.steps.summary.depends_on, ['raw', 'orders']);
+  assert.deepEqual(config.steps.report.depends_on, ['summary', 'orders']);
 });
 
 test('email import switches a single mail parent and feeds SQL', () => {

@@ -521,7 +521,13 @@ def component_definitions(
                 if journal.exists():
                     journal_data = json.loads(journal.read_text(encoding="utf-8"))
                     plan = journal_data.get("input_plans", {}).get(asset_key.path[-1])
-                    workspace = replace(workspace, input_plan=plan)
+                    workspace = replace(
+                        workspace,
+                        input_plan=plan,
+                        api_authenticator_digest=journal_data.get(
+                            "api_authenticator_digest"
+                        ),
+                    )
                 if (
                     context.run.tags.get("workbench/parent_launch")
                     and workspace.input_plan is None
@@ -540,6 +546,11 @@ def component_definitions(
                     )
             if receipts and len(asset_key.path) == 3:
                 metadata["output_version"] = receipts[0]["sha256"]
+            if oversized := metadata.get("oversized_json_cells"):
+                context.log.warning(
+                    f"{asset_key.path[-1]}: {oversized} JSON cells exceed Excel's text limit. "
+                    "The full values are available in DuckDB."
+                )
             if metadata.get("mail_outcome") == "matched":
                 origin = (
                     "manual MSG"

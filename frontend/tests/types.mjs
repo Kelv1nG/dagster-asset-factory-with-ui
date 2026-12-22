@@ -6,6 +6,7 @@ export function nodeTypes(addons = []) {
     'source:attachment': { input_types: ['mail'], output_types: ['xls', 'xlsx', 'pdf', 'ppt', 'pptx'] },
     excel_table: { input_types: ['xls', 'xlsx'], output_types: ['duckdb'] },
     email_table: { input_types: ['mail'], output_types: ['duckdb'] },
+    api_table: { input_types: [], output_types: ['duckdb'] },
     dbt_table: { input_types: ['duckdb'], output_types: ['duckdb'] },
     excel_report: { input_types: ['duckdb'], output_types: ['xlsx'] },
     ...Object.fromEntries(addons.map(addon => [addon.id, {
