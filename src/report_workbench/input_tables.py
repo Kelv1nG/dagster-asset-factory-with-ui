@@ -1,4 +1,4 @@
-"""Persist workbook and email imports with the same DuckDB and inspection layout."""
+"""Persist imports with the same DuckDB and inspection layout."""
 
 from pathlib import Path
 
@@ -15,9 +15,21 @@ from report_workbench.table_frames import ArrowFrame
 
 
 def publish_input(
-    workspace: ReportWorkspace, asset_name: str, target_table: str, frame: pl.DataFrame
+    workspace: ReportWorkspace,
+    asset_name: str,
+    target_table: str,
+    frame: pl.DataFrame,
+    *,
+    json_columns: tuple[str, ...] = (),
 ) -> tuple[Path, int]:
     destination = table_identifier(target_table)
+    projection = "*"
+    if json_columns:
+        if not set(json_columns).issubset(frame.columns):
+            raise ValueError("Missing JSON input column.")
+        quoted = ['"' + name.replace('"', '""') + '"' for name in json_columns]
+        casts = ", ".join(f"{name}::JSON AS {name}" for name in quoted)
+        projection = f"* REPLACE ({casts})"
     with duckdb.connect(str(workspace.database_path)) as connection:
         # Use the generic Arrow stream interface without requiring PyArrow.
         connection.register("_import_source", ArrowFrame(frame))
@@ -28,7 +40,7 @@ def publish_input(
                 f'CREATE SCHEMA IF NOT EXISTS "{identifier(target_table.split(".")[0])}"'
             )
             connection.execute(
-                f"CREATE OR REPLACE TABLE {destination} AS SELECT * FROM _import_source"
+                f"CREATE OR REPLACE TABLE {destination} AS SELECT {projection} FROM _import_source"
             )
             connection.execute("COMMIT")
         except Exception:

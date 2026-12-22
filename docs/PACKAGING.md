@@ -238,3 +238,27 @@ identity and left the runtime unchanged. Its ZIP is 230,201,743 bytes (219.54 Mi
 Native and delivery receipts are beside that archive under `dist/releases/`.
 See the [integration verification record](superpowers/plans/2026-12-01-ui-fastapi-dagster-api-progress.md)
 for timings, decisions and the remaining rollout checks.
+
+## API imports
+
+Provide one trusted, private Python file at
+`%LOCALAPPDATA%\ReportWorkbench\authenticator.py` for the account running Workbench.
+Keep it outside the checkout, reports, and release. The worker loads this
+file only during an API import. It executes Python with the worker's
+permissions, so restrict write access to trusted administrators and the
+local user. Use the object you would already pass as Requests' `auth=`.
+
+```python
+from company_auth import CompanyAuth
+
+AUTH = CompanyAuth()
+```
+
+Replace the example import with your existing library. It must be importable
+in the worker's Python environment, including an isolated Windows build.
+Use runtime credentials and avoid logging secrets. The file supplies no URL.
+Workbench pins the file for each run. If it changes, rerun the import.
+An updated external library or credential change may require a restart and
+a fresh import. Authorize only HTTPS hosts whose routes are appropriate for
+shared reports. To clear all destination approvals, close Workbench and
+remove `%LOCALAPPDATA%\ReportWorkbench\trusted-api-origins.json`.

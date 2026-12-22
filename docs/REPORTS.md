@@ -244,6 +244,49 @@ The template's built-in `report_name` receives the report ID, preserving the
 existing template API. The built-in `partition` holds the selected period key.
 SQL models can use `var('partition_start')` and `var('partition_end')`.
 
+### Import API table
+
+Use the reserved step type `api_table` for one complete HTTPS GET response.
+It has no upstream dependency. Each run of this step fetches the selected
+period afresh. Downstream runs can reuse the validated DuckDB input.
+
+```yaml
+steps:
+  orders:
+    type: api_table
+    url: https://sales.example.com/v1/orders
+    target_table: inputs.orders
+    params:
+      from: "{{ reporting_period.calendar_start:YYYY-MM-DD }}"
+    records_path: data.orders
+    fields:
+      id: VARCHAR
+      units: INTEGER
+      lines: JSON
+```
+
+Only the type, URL and destination are required. Put non-secret string query
+values in `params`. Use the restricted period and variant expressions there.
+Never put credentials in URLs or settings. See [private setup](PACKAGING.md#api-imports).
+Trust the destination locally before running. Redirects are disabled.
+
+A root array of objects or one list at `data`, `items`, `value`, `results` or
+`data.items` works automatically. Set `records_path` to dot-separated keys
+for other wrappers or multiple lists, or `$` for a single root object.
+Objects and arrays inside rows remain JSON, one cell per value in Excel.
+Missing or null values become NULL. Automatic columns follow first appearance.
+Use ordered `fields` to select columns with [explicit types](INGESTION.md)
+or JSON. Empty lists need explicit fields. An absent selected field across
+all nonempty rows fails. An oversized JSON cell gets a marker in the
+inspection workbook while DuckDB keeps the full value.
+
+Use single-page APIs only. Workbench rejects common continuation markers,
+but cannot recognize every paging scheme. The decoded response limit is
+10 MiB, with 5 seconds to connect and 30 seconds of read inactivity.
+Imports allow up to one million data cells within worksheet dimensions.
+Failed requests and invalid records leave existing inputs intact.
+See [future unnesting options](todo/api-table-unnesting.md).
+
 ### Typed sources and processing nodes
 
 Workbench exposes the registry in `GET /api/workspace` under `node_types`.
@@ -257,6 +300,7 @@ input must also pass that check with its **actual** type before the step runs.
 | Outlook Mail | No input | `mail` |
 | Outlook Attachment | `mail` | The configured attachment extension |
 | Import workbook data | `xls`, `xlsx` | `duckdb` |
+| Import API table | No input | `duckdb` |
 | Transform with SQL | `duckdb` | `duckdb` |
 | Build Excel report | `duckdb` | `xlsx` |
 

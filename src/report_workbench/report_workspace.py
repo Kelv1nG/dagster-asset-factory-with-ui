@@ -128,6 +128,7 @@ class ReportWorkspace:
     launch_id: str | None = None
     inputs: dict[str, Artifact] = field(default_factory=dict, compare=False)
     input_plan: dict | None = None
+    api_authenticator_digest: str | None = None
     staging_path: Path | None = None
     variant: str | None = None
 
