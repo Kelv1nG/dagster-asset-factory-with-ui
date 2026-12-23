@@ -1,4 +1,4 @@
-"""A root processing step for one authenticated, complete JSON result."""
+"""A root processing step for one complete JSON result."""
 
 from pathlib import Path
 from typing import Annotated, Literal, Self

@@ -117,12 +117,31 @@ class ApiExecutionTests(unittest.TestCase):
                     },
                 )
 
-    def test_missing_authenticator_is_scoped(self):
+    def test_public_import_skips_saved_credentials(self):
         loaded = load_report(self.root, report_id="sales", steps={"orders": STEP})
         assets = [a for a in loaded.assets or [] if isinstance(a, dg.AssetsDefinition)]
-        for code in (None, "raise RuntimeError('sentinel-secret')"):
-            if code:
-                self.auth.write_text(code)
+        with (
+            patch(
+                "requests.sessions.get_netrc_auth", return_value=("local", "secret")
+            ) as netrc,
+            patch(
+                "requests.adapters.HTTPAdapter.send", return_value=response()
+            ) as send,
+        ):
+            result = dg.materialize(assets, partition_key="2026-10-01")
+            self.assertTrue(result.success)
+            send.assert_called_once()
+            netrc.assert_not_called()
+            self.assertNotIn("Authorization", send.call_args.args[0].headers)
+        book = load_workbook(self.root / "storage/inputs/2026-10/orders.xlsx")
+        self.assertEqual(list(book.active.values), [("price",), (3.25,)])
+        book.close()
+
+    def test_broken_authenticator_is_scoped(self):
+        loaded = load_report(self.root, report_id="sales", steps={"orders": STEP})
+        assets = [a for a in loaded.assets or [] if isinstance(a, dg.AssetsDefinition)]
+        for code in ("AUTH = None", "raise RuntimeError('sentinel-secret')"):
+            self.auth.write_text(code)
             with patch("requests.adapters.HTTPAdapter.send") as send:
                 result = dg.materialize(
                     assets, partition_key="2026-10-01", raise_on_error=False
@@ -145,6 +164,7 @@ class ApiExecutionTests(unittest.TestCase):
             ]
 
         before = revision("first")
+        self.assertNotEqual(before, revision(None))
         self.assertNotEqual(before, revision("other"))
         step["fields"] = {"items": "JSON", "id": "VARCHAR"}
         self.assertNotEqual(before, revision("first"))

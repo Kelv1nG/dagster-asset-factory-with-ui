@@ -32,6 +32,27 @@ class ApiAuthTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "changed"):
                 load_authenticator(digest)
 
+    def test_missing_file_is_anonymous_only_if_still_absent(self):
+        self.assertIsNone(load_authenticator(authenticator_digest()))
+        self.file.write_text("AUTH = ('user', 'password')")
+        with self.assertRaisesRegex(ValueError, "changed"):
+            load_authenticator(None)
+        digest = authenticator_digest()
+        self.file.unlink()
+        with self.assertRaisesRegex(ValueError, "changed"):
+            load_authenticator(digest)
+
+    def test_unreadable_or_invalid_path_never_means_anonymous(self):
+        self.file.write_text("AUTH = ('user', 'password')")
+        with patch.object(Path, "read_bytes", side_effect=PermissionError("secret")):
+            with self.assertRaisesRegex(ValueError, "unavailable") as caught:
+                load_authenticator(authenticator_digest())
+            self.assertIsNone(caught.exception.__context__)
+        self.file.unlink()
+        self.file.mkdir()
+        with self.assertRaisesRegex(ValueError, "unavailable"):
+            load_authenticator(authenticator_digest())
+
     def test_auth_is_backend_only(self):
         from fastapi.testclient import TestClient
 

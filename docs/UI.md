@@ -122,8 +122,9 @@ including its current settings and SQL.
 1. Choose **Add node → Import API table**. Enter the HTTPS URL for a
    single-page JSON response. Keep tokens out of the URL and query parameters.
    The destination defaults to `inputs.<node name>`.
-   The [local authenticator](PACKAGING.md#api-imports) applies automatically
-   to the configured URL. Review URLs in shared reports before running them.
+   Public APIs work without setup when `authenticator.py` is absent.
+   If installed, the [local authenticator](PACKAGING.md#api-imports) applies
+   to every URL. Review URLs in shared reports before running them.
 2. Run the node and inspect the input workbook in Assets. Connect it to
    **Transform with SQL** or **Build Excel report**. Nested objects and
    lists appear as JSON in one cell. No rows are multiplied. If JSON is too

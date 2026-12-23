@@ -1,6 +1,6 @@
 # Import API table
 
-**Proposal** — Give analysts one node that reads an API and produces an ordinary Workbench table. Workbench automatically uses one private Requests authenticator across all API nodes. Workbench handles the request, table conversion and publication.
+**Proposal** — Give analysts one node that reads an API and produces an ordinary Workbench table. Workbench uses the same private Requests authenticator across all API nodes when installed and runs anonymously otherwise. Workbench handles the request, table conversion and publication.
 
 ## What an analyst does
 
@@ -97,11 +97,11 @@ Array expansion is opt-in and allows **one list per result**. Default to keeping
 - Proposed starting limits for opt-in expansion are 100,000 output rows, 1,000,000 output cells and 32 MiB of repeated parent values. Validate with representative workplace data before release. Let users lower the row limit. Refuse over-budget results before materialization, preserve previous output and suggest selecting fewer fields, keeping JSON or aggregating. No partial tables.
 - The first release also checks the shape of the inferred or selected table before constructing a dense frame. A small JSON document with many sparse keys can otherwise require millions of empty cells. Respect the [worksheet limits](https://support.microsoft.com/en-us/excel/excel-specifications-and-limits) of 16,384 columns and 1,048,575 data rows plus the header. Start with the same 1,000,000-cell budget for API imports.
 
-## One private authenticator
+## One optional private authenticator
 
 Authentication is built into the backend execution path. The editor has no authentication field, selector, setup panel or anonymous switch. The workspace API exposes no authenticator metadata. A saved report cannot choose, supply or disable authentication.
 
-The deployment supplies a single isolated file at `%LOCALAPPDATA%\ReportWorkbench\authenticator.py`, outside the checkout and shared reports. It contains only the existing import and declaration. The example uses a placeholder library.
+For authenticated APIs the deployment supplies a single isolated file at `%LOCALAPPDATA%\ReportWorkbench\authenticator.py`, outside the checkout and shared reports. It contains only the existing import and declaration. The example uses a placeholder library.
 
 ```python
 from company_auth import authenticator
@@ -133,6 +133,6 @@ Start with endpoints documented to return all rows in one response. Fail on reco
 - A report saves the URL, table destination and non-secret import settings. Keep credentials, import paths, executable code and header configuration out of reports. Query values are saved in plain text, so label them as public settings.
 - Use the configured HTTPS URL immediately, including in shared definitions. Keep certificate verification on, disable redirects and reject any change of origin during authentication.
 - Limit connection and read inactivity to 5 and 30 seconds respectively. Cap decoded response bytes at 10 MiB. Return the node, stage and HTTP status when available. Exclude request URLs, headers, response bodies, cell values and authenticator exception text from diagnostics. The authentication library must also avoid logging secrets. Imported rows are report data and will be visible in the table and inspection workbook.
-- If private authentication is unavailable, fail the API import before sending anything. Show a generic setup error, keep reports editable and let unrelated work run. Preserve existing version 1 manifests and schema `"0.1"` reports. Reserve `api_table` as a built-in ID and check private registrations for conflicts before upgrading.
+- If the file is absent at launch and execution, send an anonymous request without netrc credentials. Reject unreadable, invalid or changed authentication before sending anything. Keep reports editable and let unrelated work run. Preserve existing version 1 manifests and schema `"0.1"` reports. Reserve `api_table` as a built-in ID and check private registrations for conflicts before upgrading.
 
 The design follows [Requests authentication](https://requests.readthedocs.io/en/latest/user/authentication/) and [Requests redirect and timeout behavior](https://requests.readthedocs.io/en/latest/user/quickstart/#redirection-and-history).

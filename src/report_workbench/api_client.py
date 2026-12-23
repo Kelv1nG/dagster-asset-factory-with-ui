@@ -68,7 +68,12 @@ class _ApiSession(requests.Session):
         return None
 
 
-def fetch_json(url: str, params: dict[str, str], *, auth: RequestAuth) -> object:
+def _anonymous(request: requests.PreparedRequest) -> requests.PreparedRequest:
+    # Passing auth=None would let Requests attach credentials from netrc.
+    return request
+
+
+def fetch_json(url: str, params: dict[str, str], *, auth: RequestAuth | None) -> object:
     url = validate_url(url)
     error = "API request failed. Check the endpoint and local authentication."
     try:
@@ -77,7 +82,7 @@ def fetch_json(url: str, params: dict[str, str], *, auth: RequestAuth) -> object
             session.get(
                 url,
                 params=params,
-                auth=auth,
+                auth=_anonymous if auth is None else auth,
                 timeout=(5, 30),
                 stream=True,
                 allow_redirects=False,

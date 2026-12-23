@@ -241,7 +241,10 @@ for timings, decisions and the remaining rollout checks.
 
 ## API imports
 
-Provide one trusted, private Python file at
+For public APIs, leave `authenticator.py` absent. Workbench sends no API
+credentials and skips Requests' automatic lookup of saved netrc credentials.
+
+For authenticated imports, provide one trusted, private Python file at
 `%LOCALAPPDATA%\ReportWorkbench\authenticator.py` for the account running Workbench.
 Keep it outside the checkout, reports, and release. The worker loads this
 file only during an API import. It executes Python with the worker's
@@ -257,8 +260,10 @@ AUTH = CompanyAuth()
 Replace the example import with your existing library. It must be importable
 in the worker's Python environment, including an isolated Windows build.
 Use runtime credentials and avoid logging secrets. The file supplies no URL.
-Workbench pins the file for each run. If it changes, rerun the import.
+Workbench checks whether the file is present when the run starts. Adding,
+removing or editing it during a run requires a new run. An unreadable or
+invalid file stops the import before the request.
 An updated external library or credential change may require a restart and
-a fresh import. Every API node uses the authenticator for its configured
-HTTPS URL, including nodes in shared reports. Review those URLs before
+a fresh import. When installed, the authenticator applies to every API
+node, including nodes in shared reports. Review those URLs before
 running reports from others. Workbench ignores any previous host approvals.
