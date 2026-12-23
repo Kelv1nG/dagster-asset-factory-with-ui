@@ -1,4 +1,4 @@
-import { Component, EventEmitter, Input, Output } from '@angular/core';
+import { Component, Input } from '@angular/core';
 import { inheritedLabel, publicationOptions } from '../lib/publication';
 import { PreviewInputs } from '../lib/preview';
 import { api } from '../lib/api.js';
@@ -9,7 +9,6 @@ import { AddOnFieldsComponent } from './addon-fields.component';
 import { AddOnPanelComponent } from './addon-panel.component';
 import {
   FIELD_LABELS,
-  apiOrigin,
   columnPatternError,
   excelOutputColumns,
   excelSelectionMode,
@@ -48,8 +47,6 @@ export class NodeSettingsComponent {
   @Input() node: any;
 
   @Input() registry: any;
-  @Input() trustedOrigins: string[] = [];
-  @Output() originsChanged = new EventEmitter<string[]>();
 
   @Input() addons: any[] = [];
 
@@ -146,22 +143,6 @@ export class NodeSettingsComponent {
   }
 
   get apiAdvanced() { return fieldsFor(this.node).slice(2); }
-  get destinationOrigin() { return apiOrigin(this.node.settings.url); }
-  approving = false;
-  trustError = '';
-
-  async approveOrigin(origin: string) {
-    this.approving = true;
-    this.trustError = '';
-    try {
-      const result = await api('/api/trusted-origins', 'POST', { origin });
-      this.originsChanged.emit([...this.trustedOrigins, result.origin]);
-    } catch (error) {
-      this.trustError = error.message;
-    } finally {
-      this.approving = false;
-    }
-  }
 
   outputPreview: any = null;
 

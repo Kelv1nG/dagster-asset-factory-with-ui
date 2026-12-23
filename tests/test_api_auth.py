@@ -45,6 +45,10 @@ class ApiAuthTests(unittest.TestCase):
             result = client.get("/api/workspace")
             self.assertEqual(result.status_code, 200)
             self.assertNotIn("authenticator", result.text)
+            self.assertNotIn("trusted_api_origins", result.json())
+            self.assertNotIn(
+                "/api/trusted-origins", client.get("/openapi.json").json()["paths"]
+            )
             self.assertNotIn("sentinel-secret", result.text)
 
     def test_only_fixed_file_is_loaded(self):

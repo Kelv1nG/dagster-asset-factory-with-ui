@@ -259,6 +259,6 @@ in the worker's Python environment, including an isolated Windows build.
 Use runtime credentials and avoid logging secrets. The file supplies no URL.
 Workbench pins the file for each run. If it changes, rerun the import.
 An updated external library or credential change may require a restart and
-a fresh import. Authorize only HTTPS hosts whose routes are appropriate for
-shared reports. To clear all destination approvals, close Workbench and
-remove `%LOCALAPPDATA%\ReportWorkbench\trusted-api-origins.json`.
+a fresh import. Every API node uses the authenticator for its configured
+HTTPS URL, including nodes in shared reports. Review those URLs before
+running reports from others. Workbench ignores any previous host approvals.

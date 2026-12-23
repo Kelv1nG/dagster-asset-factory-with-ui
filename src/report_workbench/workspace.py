@@ -12,7 +12,6 @@ from uuid import uuid4
 import dagster as dg
 
 from report_workbench.addons import load_registry
-from report_workbench.api_auth import trusted_origins
 from report_workbench.app_runtime import (
     RuntimeSession,
     read_build,
@@ -97,7 +96,6 @@ class Workspace:
             "build_id": self.build_id,
             "report_settings": self.library.describe(),
             "addons": self.addons.public(),
-            "trusted_api_origins": trusted_origins(),
             "node_types": self.addons.node_types(),
             "addons_digest": self.addons.digest,
         }

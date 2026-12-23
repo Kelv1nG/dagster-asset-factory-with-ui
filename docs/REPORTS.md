@@ -268,7 +268,8 @@ steps:
 Only the type, URL and destination are required. Put non-secret string query
 values in `params`. Use the restricted period and variant expressions there.
 Never put credentials in URLs or settings. See [private setup](PACKAGING.md#api-imports).
-Trust the destination locally before running. Redirects are disabled.
+Running the node automatically uses the local authenticator for the configured
+HTTPS URL. Review URLs in shared reports before running them. Redirects are disabled.
 
 A root array of objects or one list at `data`, `items`, `value`, `results` or
 `data.items` works automatically. Set `records_path` to dot-separated keys

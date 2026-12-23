@@ -456,20 +456,7 @@
         }
       }
       @if (node.type === 'api_table') {
-        @if (destinationOrigin; as origin) {
-          @if (!trustedOrigins.includes(origin)) {
-            <div class="api-trust">
-              <p class="group-note">Only trust a destination that should receive requests from reports on this computer.</p>
-              <button type="button" class="button small secondary" data-trust-origin
-                [disabled]="busy || approving" (click)="approveOrigin(origin)">Trust {{ origin }}</button>
-              @if (trustError) { <p role="alert">{{ trustError }}</p> }
-            </div>
-          } @else {
-            <p class="group-note api-trust" role="status">Trusted destination · {{ origin }}</p>
-          }
-        } @else {
-          <p class="group-note api-trust">Enter an HTTPS URL for a single page of JSON. Add query parameters under Advanced.</p>
-        }
+        <p class="group-note">Use an HTTPS URL for a single page of JSON. Add query parameters under Advanced.</p>
         <details class="settings-group" data-group="api-advanced"
           [revealInvalidDraft]="Object.hasOwn(invalidValues, node.id + ':params') || Object.hasOwn(invalidValues, node.id + ':fields')">
           <summary><span class="summary-line"><span>Advanced</span><small>Rows, query and fields</small></span></summary>

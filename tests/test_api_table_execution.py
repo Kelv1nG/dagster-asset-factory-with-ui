@@ -9,13 +9,10 @@ from unittest.mock import patch
 
 import dagster as dg
 from dagster.components.core.component_tree import ComponentTreeException
-from fastapi.testclient import TestClient
 from openpyxl import Workbook, load_workbook
 
-from report_workbench.api.app import create_app
-from report_workbench.api_auth import trusted_origins
 from report_workbench.dagster_backend.freshness import node_revisions
-from tests.report_helpers import BUNDLE, SeededWorkspace
+from tests.report_helpers import BUNDLE
 from tests.test_api_client import URL, response
 from tests.test_report_component import load_report, source_step
 
@@ -38,32 +35,9 @@ class ApiExecutionTests(unittest.TestCase):
             )
         )
         self.auth = self.root / "ReportWorkbench/authenticator.py"
-
-    def approve(self):
-        workspace = SeededWorkspace(self.root / "sandbox")
-        self.addCleanup(workspace.close)
-        with TestClient(create_app(workspace), base_url="http://localhost") as client:
-            self.assertEqual(trusted_origins(), [])
-            route = "/api/trusted-origins"
-            data = {"origin": "https://sales.example.com"}
-            self.assertEqual(
-                client.post(
-                    route, json=data, headers={"origin": "https://invalid.test"}
-                ).status_code,
-                400,
-            )
-            self.assertEqual(client.post(route, json=data).status_code, 403)
-            client.headers["origin"] = "http://localhost"
-            self.assertEqual(client.post(route, json={"origin": URL}).status_code, 400)
-            result = client.post(route, json=data)
-            self.assertEqual(result.status_code, 200, result.text)
-            self.assertEqual(
-                client.get("/api/workspace").json()["trusted_api_origins"],
-                [data["origin"]],
-            )
+        self.auth.parent.mkdir()
 
     def test_api_table_fans_out(self):
-        self.approve()
         self.auth.write_text("AUTH = ('test', 'test')")
         book = Workbook()
         book.active["A1"] = "{% for row in inputs.orders %}{{ row.id }}{% endfor %}"
@@ -144,7 +118,6 @@ class ApiExecutionTests(unittest.TestCase):
                 )
 
     def test_missing_authenticator_is_scoped(self):
-        self.approve()
         loaded = load_report(self.root, report_id="sales", steps={"orders": STEP})
         assets = [a for a in loaded.assets or [] if isinstance(a, dg.AssetsDefinition)]
         for code in (None, "raise RuntimeError('sentinel-secret')"):

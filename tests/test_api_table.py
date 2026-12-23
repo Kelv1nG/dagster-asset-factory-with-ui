@@ -11,7 +11,6 @@ from unittest.mock import patch
 import duckdb
 from openpyxl import load_workbook
 
-from report_workbench.api_auth import trust_origin
 from report_workbench.api_records import api_frame, select_records
 from report_workbench.components.api_table import ApiTableStep
 from report_workbench.report_workspace import ReportWorkspace
@@ -120,7 +119,6 @@ class ApiTableTests(unittest.TestCase):
         )
 
     def run_data(self, data):
-        trust_origin("https://sales.example.com")
         with patch(
             "requests.adapters.HTTPAdapter.send",
             return_value=response(json.dumps(data).encode()),
@@ -128,20 +126,16 @@ class ApiTableTests(unittest.TestCase):
             meta = self.step.run(self.workspace, "orders")
             self.assertEqual(
                 send.call_args.args[0].url,
-                URL + "?from=2026-12-01&to=2026-12-31&region=East",
+                self.step.url + "?from=2026-12-01&to=2026-12-31&region=East",
             )
             return meta
 
-    def test_auth_trust_is_local(self):
-        with patch("requests.adapters.HTTPAdapter.send") as send:
-            for other in (
-                "https://elsewhere.example.com",
-                "https://sales.example.com:8443",
-            ):
-                trust_origin(other)
-                with self.assertRaisesRegex(ValueError, "[Tt]rust"):
-                    self.step.run(self.workspace, "orders")
-            send.assert_not_called()
+    def test_configured_url_is_used_immediately(self):
+        for url in (URL, "https://elsewhere.example.com:8443/v2/orders"):
+            with self.subTest(url=url):
+                self.step = self.step.model_copy(update={"url": url})
+                self.assertEqual(self.run_data(ORDERS)["row_count"], 2)
+        self.assertEqual(list(self.local.iterdir()), [self.local / "authenticator.py"])
 
     def test_nested_json_round_trip(self):
         meta = self.run_data(ORDERS)

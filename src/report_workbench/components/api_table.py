@@ -6,11 +6,7 @@ from typing import Annotated, Literal, Self
 import dagster as dg
 from pydantic import Field, model_validator
 
-from report_workbench.api_auth import (
-    authenticator_digest,
-    load_authenticator,
-    require_trusted_origin,
-)
+from report_workbench.api_auth import authenticator_digest, load_authenticator
 from report_workbench.api_client import fetch_json, validate_url
 from report_workbench.api_records import api_frame, validate_fields
 from report_workbench.components.dbt_table import assert_target_does_not_replace_dbt
@@ -64,7 +60,6 @@ class ApiTableStep(dg.Model, dg.Resolvable):
             self.target_table,
             destination_label="API",
         )
-        require_trusted_origin(self.url)
         params = {
             key: resolve_period_header(
                 value, workspace.period, variant=workspace.variant

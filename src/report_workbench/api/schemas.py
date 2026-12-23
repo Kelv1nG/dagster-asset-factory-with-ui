@@ -9,10 +9,6 @@ from report_workbench.periods import PERIOD_PATTERN, PeriodType
 Location = Literal["local", "shared"]
 
 
-class TrustedOrigin(BaseModel):
-    origin: StrictStr
-
-
 class FolderSettings(BaseModel):
     shared_reports_path: str | None = None
     default_location: Location = "local"

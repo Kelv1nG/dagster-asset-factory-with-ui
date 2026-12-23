@@ -165,8 +165,6 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
         path: `/sandbox/reports/`+reportId+'/defs.yaml', text: 'attributes: [', truncated: false,
         compatibility: blocked.find((entry) => entry.id === reportId).compatibility,
       };
-    } else if (url === '/api/trusted-origins') {
-      result = JSON.parse(options.body);
     } else if (url === '/api/email-tables') {
       const range = JSON.parse(options.body);
       const grouped = range.header_row === 1 && range.header_row_end === 2;
@@ -1014,10 +1012,7 @@ test('API settings survive save and reopen without exposing authentication', asy
       type: 'api_table', url: 'https://sales.example.com/orders', target_table: 'inputs.orders',
     });
     assert.equal(app.calls.some(call => call.url === '/api/trusted-origins'), false);
-    await app.click('[data-trust-origin]');
-    await waitFor(() => !inspector.querySelector('[data-trust-origin]'));
-    assert.deepEqual(JSON.parse(app.calls.find(call => call.url === '/api/trusted-origins').options.body),
-      { origin: 'https://sales.example.com' });
+    assert.equal(inspector.querySelector('[data-trust-origin]'), null);
     await editSetting(app, 'url', 'https://sales.example.com/recent', 'input');
     assert.equal(inspector.querySelector('[data-trust-origin]'), null);
     await app.click('[data-group="api-advanced"] summary');
@@ -1037,7 +1032,10 @@ test('API settings survive save and reopen without exposing authentication', asy
     await app.click('[aria-label="Configure orders"]');
     assert.equal(app.byId('inspector').querySelector('[data-field="records_path"]').value, 'data.orders');
     await editSetting(app, 'url', 'https://other.example.com/orders', 'input');
-    assert.ok(app.byId('inspector').querySelector('[data-trust-origin]'));
+    assert.equal(inspector.querySelector('[data-trust-origin]'), null);
+    await app.click('#save');
+    await waitFor(() => app.report.configuration.steps.orders.url === 'https://other.example.com/orders');
+    assert.equal(app.calls.some(call => call.url === '/api/trusted-origins'), false);
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });
