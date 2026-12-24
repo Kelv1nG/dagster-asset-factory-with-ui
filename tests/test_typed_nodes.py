@@ -17,7 +17,9 @@ from openpyxl import Workbook, load_workbook
 from report_workbench.addons import CONFIG_ENV, HASH_ENV, AddOnStep, load_registry
 from report_workbench.output_artifacts import ArtifactStore
 from report_workbench.output_layout import OutputPolicy
+from report_workbench.publication import checksum
 from report_workbench.report_sources import ReportSource, SourceAddOn
+from tests.named_provider import NAMED_BOOK
 from tests.report_helpers import raw_component, workspace
 from tests.test_report_component import load_report
 from tests.test_report_sources import asset_definitions
@@ -76,6 +78,7 @@ class TypedNodesTest(unittest.TestCase):
         packages = [str(EXAMPLES / name) for name in ("json_source", "workbook_source")]
         self.enterContext(patch.object(sys, "path", packages + sys.path))
         manifest = json.loads((EXAMPLES / "addons.json").read_text())
+        manifest["addons"].append(NAMED_BOOK)
         for cls, inputs, outputs in [
             (Normalize, ["xls", "xlsx"], ["xlsx"]),
             (Consume, ["xlsx"], []),
@@ -124,6 +127,172 @@ class TypedNodesTest(unittest.TestCase):
         return dg.materialize(
             assets, partition_key="2026-10-01", tags={"analyst_launch": launch}
         )
+
+    def named_graph(self, key, name="book", **steps):
+        return asset_definitions(
+            load_report(
+                self.root / "config",
+                report_id="typed",
+                storage_path=None,
+                sources={
+                    name: {
+                        "addon": {"id": "named_book", "settings": {"object_ref": key}}
+                    }
+                },
+                steps=steps,
+            )
+        )
+
+    def test_hypothetical_addon_name_does_not_reserve_a_snapshot(self):
+        def run(key):
+            assets = self.named_graph(
+                key,
+                name="raw_source",
+                raw={
+                    "type": "excel_table",
+                    "source_path": "original.xls",
+                    "sheet": "Sales",
+                    "columns": ["region"],
+                    "target_table": "inputs.sales",
+                },
+            )
+            return dg.materialize(
+                assets,
+                selection=[dg.AssetKey(["typed", "sources", "raw_source"])],
+                partition_key="2026-10-01",
+                tags={"analyst_launch": "snapshot"},
+            )
+
+        self.assertTrue(run("orders.xls").success)
+        with self.assertRaisesRegex(dg.Failure, "raw_source.xls.*conflict"):
+            run("raw_source.xls")
+        self.assertFalse(
+            self.policy.file_path(
+                "typed", "2026-10", "sources", "raw_source.xls"
+            ).exists()
+        )
+
+    def test_source_collision_preserves_first_owner(self):
+        self.materialize(
+            self.named_graph("Sales_{{ reporting_period.calendar_end:MM }}.xlsx"),
+            "first",
+        )
+        (item,) = self.store.entries()
+        path = self.store.download(item["id"])
+        self.assertEqual(path.name, "Sales_10.xlsx")
+        for key in (
+            "sales_10.xlsx",
+            "Sales_{{ reporting_period.calendar_start:MM }}.xlsx",
+        ):
+            with self.assertRaisesRegex(dg.Failure, "conflict.*source:book"):
+                self.materialize(self.named_graph(key, name="other"), "conflict")
+            self.assertEqual(self.store.download(item["id"]), path)
+        unowned = path.with_name("private.xlsx")
+        unowned.write_bytes(b"private")
+        with self.assertRaisesRegex(dg.Failure, "unowned"):
+            self.materialize(self.named_graph(unowned.name), "unowned")
+        self.assertEqual(unowned.read_bytes(), b"private")
+        self.assertEqual(self.store.entries(), [item])
+
+    def test_local_source_ownership_survives_switch_back(self):
+        registry = load_registry()
+        target = workspace(self.root)
+
+        def publish(key, name="book", ws=target):
+            result = SourceAddOn(id="named_book", settings={"object_ref": key}).fetch(
+                ws, name, registry
+            )
+            return Path(str(result["source_path"]))
+
+        a = publish("A.xls")
+        publish("B.xlsx")
+        self.assertEqual(publish("A.xls"), a)
+        with self.assertRaisesRegex(ValueError, "conflict"):
+            publish("a.xls", "other")
+        (self.root / "B.xlsx").write_bytes(b"new snapshot")
+        with self.assertRaisesRegex(ValueError, "conflict"):
+            ReportSource(
+                path=str(self.root / "B.xlsx"), filename_mode="original"
+            ).fetch(target, "other")
+        other = replace(target, variant="north")
+        other.create()
+        self.assertNotEqual(publish("A.xls", "other", other), a)
+
+    def test_registration_failure_restores_file_and_record(self):
+        self.materialize(self.named_graph("A.xls"), "first")
+        (initial,) = self.store.entries()
+        path = self.store.download(initial["id"])
+        before = path.read_bytes()
+        for target in (
+            "report_workbench.report_sources.write_file_record",
+            "report_workbench.output_artifacts.ArtifactStore._register",
+        ):
+            with (
+                patch(target, side_effect=OSError("record failure")),
+                self.assertRaisesRegex(dg.Failure, "record failure"),
+            ):
+                self.materialize(self.named_graph("A.xls"), "next")
+            self.assertEqual(self.store.download(initial["id"]).read_bytes(), before)
+            self.assertFalse(self.store.type_record("next", "sources", "book").exists())
+            self.assertEqual(self.store.entries(), [initial])
+
+    def test_dynamic_excel_import_and_partial_rerun(self):
+        for managed in (True, False):
+            if not managed:
+                del os.environ["REPORT_OUTPUT_POLICY"]
+                os.environ["REPORT_STORAGE_ROOT"] = str(self.root / "storage")
+            for key in (
+                "incoming/some_file.xls",
+                "incoming/August sales.xlsx",
+                "incoming/some_file.xls",
+            ):
+                with self.subTest(managed=managed, key=key):
+                    assets = self.named_graph(
+                        key,
+                        raw={
+                            "type": "excel_table",
+                            "source": "book",
+                            "sheet": "Sales",
+                            "columns": ["region", "period"],
+                            "target_table": "inputs.sales",
+                        },
+                    )
+                    self.assertTrue(
+                        self.materialize(
+                            assets, f"fetch-{len(self.store.entries())}"
+                        ).success
+                    )
+                    with patch(
+                        "tests.named_provider.source_file_result",
+                        side_effect=AssertionError("refetched"),
+                    ):
+                        self.assertTrue(
+                            dg.materialize(
+                                assets,
+                                selection=[dg.AssetKey(["typed", "raw"])],
+                                partition_key="2026-10-01",
+                                tags={
+                                    "analyst_launch": f"import-{len(self.store.entries())}"
+                                },
+                            ).success
+                        )
+                    with duckdb.connect(
+                        str(self.runtime / "data.duckdb"), read_only=True
+                    ) as db:
+                        self.assertEqual(
+                            db.execute("select * from inputs.sales").fetchall(),
+                            [("North", "2026-10")],
+                        )
+            with self.assertRaisesRegex(dg.Failure, "produced.*xls.*accepts.*xlsx"):
+                dg.materialize(
+                    self.named_graph(
+                        "incoming/some_file.xls",
+                        consumer={"type": "consume", "depends_on": ["source:book"]},
+                    ),
+                    selection=[dg.AssetKey(["typed", "consumer"])],
+                    partition_key="2026-10-01",
+                    tags={"analyst_launch": "consumer"},
+                )
 
     def test_single_registration_switches_formats_and_imports_equivalent_rows(self):
         registry = load_registry()
@@ -174,6 +343,61 @@ class TypedNodesTest(unittest.TestCase):
                         db.execute("select * from inputs.original").fetchall(),
                         [(kind,)],
                     )
+
+    def test_native_reads_recorded_basename(self):
+        del os.environ["REPORT_OUTPUT_POLICY"]
+        assets = self.graph(
+            "sales.xlsx",
+            raw={
+                "type": "excel_table",
+                "sheet": "Sales",
+                "source": "book",
+                "columns": ["region", "period"],
+                "target_table": "inputs.sales",
+            },
+        )
+        os.environ["REPORT_STORAGE_ROOT"] = str(self.root / "storage")
+        target = replace(
+            workspace(self.root, report_name="typed"),
+            storage_path=self.root / "storage/typed",
+        )
+        target.create()
+        named = target.source_path("book", "August sales.xlsx")
+        entry = load_registry().get("period_book")
+        assert entry and entry.provider
+        entry.provider(
+            settings={"key": "sales.xlsx", "region": "Named"},
+            period=target.period,
+            variant=None,
+            staging_path=named,
+        )
+        target.source_path("book").write_bytes(b"decoy")
+        record = self.runtime / "artifacts/sources/book"
+        record.parent.mkdir(parents=True)
+        record.write_text(
+            json.dumps(
+                {
+                    "artifact_type": "xlsx",
+                    "filename": named.name,
+                    "sha256": checksum(named),
+                }
+            )
+        )
+
+        def run():
+            return dg.materialize(
+                assets,
+                selection=[dg.AssetKey(["typed", "raw"])],
+                partition_key="2026-10-01",
+            )
+
+        self.assertTrue(run().success)
+        named.write_bytes(b"modified")
+        with self.assertRaisesRegex(dg.Failure, "changed|corrupt"):
+            run()
+        named.unlink()
+        with self.assertRaisesRegex(dg.Failure, "August sales"):
+            run()
 
     def test_native_rerun_and_direct_path_use_legacy_workbook(self):
         del os.environ["REPORT_OUTPUT_POLICY"]

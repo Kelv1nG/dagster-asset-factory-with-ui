@@ -338,26 +338,53 @@ that writes to the partition database declares `["duckdb"]` as its sole output.
 }
 ```
 
-A synchronous source writes one completed file to the extensionless
-`staging_path` and returns the actual type. Resolve the object key first.
-For example, a provider with a workplace storage client could use this code.
+Configure the file to fetch once. For example, a report using the source
+above can supply this key in `defs.yaml`.
+
+```yaml
+sources:
+  book:
+    addon:
+      id: fetch_book
+      settings:
+        key: "incoming/some_file12345_{{ reporting_period.calendar_end:YYYYMMDD }}.xlsx"
+```
+
+Workbench resolves reporting-period expressions and `{{ run.variant }}` in
+source settings and defaults for each run. The saved template stays intact.
+For October 2026, the provider receives `incoming/some_file12345_20261031.xlsx`.
+Write the file to the supplied extensionless `staging_path`, close it and
+return its basename using `source_file_result`.
 
 ```python
 from pathlib import PurePosixPath
+from report_workbench.addons import source_file_result
 
 def fetch(*, settings, period, variant, staging_path):
-    key = resolve_object_key(settings["key"], period, variant)
+    key = settings["key"]
     client.download(key, staging_path)
-    return PurePosixPath(key).suffix.lower().lstrip(".")
+    return source_file_result(PurePosixPath(key).name)
 ```
 
 `settings` contains validated values and defaults. `period` supplies the key,
 period type, start date, exclusive end date and last day. `variant` is the
-selected key or `None`. Providers are responsible for file contents. Workbench
-checks the returned type and the nonempty staged file before publishing it
-atomically as `<asset>.<type>` in Sources or Processed. It records the actual
-publication for this run. A step run on its own uses the latest publication for
-that asset, report location, period and variant.
+selected key or `None`. Workbench publishes `some_file12345_20261031.xlsx`
+in Sources. Downstream steps still reference `source:book`.
+
+If the name becomes known during retrieval, pass that basename to the helper.
+Providers may also return a dictionary such as
+`{"artifact_type": "xls", "filename": "some_file.xls"}`. Reporting-period
+expressions in a returned filename resolve before validation. For generated
+content without an original name, returning `"json"` or
+`{"artifact_type": "json"}` publishes `book.json`.
+
+Workbench rejects null or empty names, paths, unsafe basenames, undeclared
+types, mismatched extensions, empty files and unreadable XLS/XLSX workbooks.
+It checks the resolved destination before atomic publication. A refresh can
+replace the asset's own verified file. A conflict with another asset or an
+unowned file fails the refresh and preserves the previous download.
+A step run on its own uses the verified publication for that asset, report
+location, period and variant.
 
 Processors implement `AddOnStep.run`. The keys of `workspace.inputs` match
 `depends_on`. Each artifact has a `type` and a published `path`. File producers

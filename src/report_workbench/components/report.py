@@ -30,6 +30,7 @@ from report_workbench.addons import (
     load_registry,
     unavailable_message,
 )
+from report_workbench.artifact_records import read_file_record
 from report_workbench.components.api_table import ApiTableStep
 from report_workbench.components.dbt_table import (
     DbtTableStep,
@@ -57,6 +58,7 @@ from report_workbench.report_sources import ReportSource, publish_file, type_rec
 from report_workbench.report_workspace import (
     Artifact,
     ReportWorkspace,
+    ValidatedPaths,
     component_definitions,
     identifier,
     project_path,
@@ -258,7 +260,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
 
     def _validate_paths(
         self, workspace: ReportWorkspace, base_path: Path, registry: AddOnRegistry
-    ) -> set[Path]:
+    ) -> ValidatedPaths:
         """Protect all report originals before any selected asset publishes files.
 
         Args:
@@ -277,12 +279,12 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
             if source.path is not None
         ]
         outputs = [
-            workspace.source_path(name, filename)
-            for name, source in self.sources.items()
-            if source.path is not None or source.addon
-            for filename in source.filenames(
-                name, registry, reporting_period, variant=workspace.variant
+            workspace.source_path(
+                name,
+                source.filename_for(name, reporting_period, variant=workspace.variant),
             )
+            for name, source in self.sources.items()
+            if source.path is not None
         ]
         for name, step in self.steps.items():
             if isinstance(step, (ApiTableStep, ExcelTableStep, EmailTableStep)):
@@ -345,6 +347,8 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
         }
         if any(str(path).casefold() in destinations for path in declared):
             raise ValueError("A mail input overlaps a generated source file")
+        reserved = set(destinations)
+        reserved.update(str(path).casefold() for path in [*originals, *declared])
         for source in self.sources.values():
             if source.attachment and source.attachment.fallback_path:
                 fallback = resolve_period_path(
@@ -356,8 +360,9 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                     raise ValueError(
                         "Network fallback overlaps a generated workbook path"
                     )
+                reserved.add(os.path.normpath(fallback).casefold())
 
-        return declared
+        return ValidatedPaths(declared, frozenset(reserved))
 
     def _artifact(
         self,
@@ -423,6 +428,11 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
             return ArtifactStore(workspace.sandbox_path).published_file(
                 workspace, parent, stage
             )
+        elif source:
+            record = read_file_record(type_record(workspace, name, True))
+            path = workspace.source_path(name, record.filename)
+            record.verify(path)
+            return Artifact(record.artifact_type, path)
         elif isinstance(report, ExcelReportStep):
             path = workspace.report_path(
                 resolve_report_filename(
@@ -435,9 +445,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 raise ValueError(
                     f"{parent!r} produced {actual!r}, expected {types.output_types}"
                 )
-            path = (
-                workspace.sources_dir if source else workspace.processed_dir
-            ) / f"{name}.{actual}"
+            path = workspace.processed_dir / f"{name}.{actual}"
         if not path.is_file() or path.resolve() != path:
             raise FileNotFoundError(f"Run {parent!r} first: {path}")
         return Artifact(path.suffix.lower()[1:], path)
@@ -605,7 +613,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                     f"{name}_source{Path(step.source_path).suffix.lower()}"
                 )
                 for source_name, source in self.sources.items():
-                    if source.path is None and not source.addon:
+                    if source.path is None:
                         continue
                     if (
                         source.filename_mode == "original"
@@ -614,10 +622,10 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                     ):
                         # A date-named copy is checked for this month at execution.
                         continue
-                    if direct_filename.casefold() in {
-                        filename.casefold()
-                        for filename in source.filenames(source_name, registry)
-                    }:
+                    if (
+                        direct_filename.casefold()
+                        == source.filename_for(source_name).casefold()
+                    ):
                         raise ValueError(
                             f"Direct source snapshot name conflicts with named source {source_name!r}"
                         )

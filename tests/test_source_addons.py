@@ -13,12 +13,16 @@ import yaml
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 
+from report_workbench import addons, report_sources
 from report_workbench.addons import CONFIG_ENV, HASH_ENV, load_registry
 from report_workbench.api.app import create_app
+from report_workbench.dagster_backend.models import UpstreamRebuildRequired
 from report_workbench.output_artifacts import ArtifactStore
 from report_workbench.output_layout import OutputPolicy
+from report_workbench.periods import ReportPeriod
 from report_workbench.report_sources import SourceAddOn
 from report_workbench.workspace import Workspace
+from tests.named_provider import NAMED_BOOK
 from tests.report_helpers import workspace as make_workspace
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples/source_addons"
@@ -56,6 +60,99 @@ class SourceAddOnTest(unittest.TestCase):
             )
         )
 
+    def test_fetch_uses_resolved_source_name_once(self):
+        registry = load_registry()
+        entry = registry.get("period_json")
+        assert entry is not None
+        seen = []
+
+        def fetch(*, settings, staging_path, **kwargs):
+            seen.append(settings["object_ref"])
+            staging_path.write_text("{}")
+            return "json"
+
+        field = addons.Setting(key="object_ref", label="Object", kind="text")
+        descriptor = entry.descriptor.model_copy(update={"settings": (field,)})
+        registry = replace(
+            registry, entries=(replace(entry, descriptor=descriptor, provider=fetch),)
+        )
+        template = "incoming/{{ (reporting_period - 1M).calendar_start:MM }}/sales_{{ reporting_period.calendar_end:YYYYMMDD }}.json"
+        source = SourceAddOn(id="period_json", settings={"object_ref": template})
+        for month in (10, 11):
+            source.fetch(make_workspace(self.root, month), "feed", registry)
+        self.assertEqual(
+            seen, ["incoming/09/sales_20261031.json", "incoming/10/sales_20261130.json"]
+        )
+        self.assertEqual(source.settings["object_ref"], template)
+        source.settings["object_ref"] = "{{ reporting_period.invalid:MM }}"
+        with self.assertRaises(ValueError):
+            source.fetch(make_workspace(self.root), "feed", registry)
+        self.assertEqual(len(seen), 2)
+
+    def test_source_result_contract(self):
+        entry = load_registry().get("period_book")
+        assert entry is not None
+
+        def resolve(value):
+            return report_sources.normalize_source_result(
+                value, "book", entry.descriptor, period=ReportPeriod.parse("2026-10")
+            )
+
+        self.assertEqual(resolve("xls"), ("xls", "book.xls"))
+        self.assertEqual(resolve({"artifact_type": "xls"}), ("xls", "book.xls"))
+        self.assertEqual(
+            resolve(addons.source_file_result("Sales Q4.XLS")), ("xls", "Sales Q4.XLS")
+        )
+        self.assertEqual(
+            resolve(
+                {
+                    "artifact_type": "xls",
+                    "filename": "Sales_{{ reporting_period.calendar_end:YYYYMMDD }}.xls",
+                }
+            ),
+            ("xls", "Sales_20261031.xls"),
+        )
+        for invalid in (
+            {},
+            {"artifact_type": "json"},
+            {"artifact_type": "xls", "source_path": "fake.xls"},
+            None,
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                resolve(invalid)
+        for name in (
+            None,
+            "",
+            1,
+            "../bad.xls",
+            r"folder\book.xls",
+            "C:book.xls",
+            "NUL.xls",
+            "~$book.xls",
+            "book.xls.",
+            "book",
+            "book.xlsx",
+            "{{ reporting_period.calendar_end:YYYY/MM/DD }}.xls",
+        ):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                resolve({"artifact_type": "xls", "filename": name})
+
+    def test_excel_payload_must_match_type(self):
+        entry = load_registry().get("period_book")
+        assert entry is not None and entry.provider is not None
+        fetch = entry.provider
+
+        for kind, other in (("xls", "xlsx"), ("xlsx", "xls")):
+            path = self.root.parent / f"book.{kind}"
+            fetch(
+                settings={"key": f"sales.{other}", "region": "North"},
+                period=ReportPeriod.parse("2026-10"),
+                variant=None,
+                staging_path=path,
+            )
+            with self.assertRaisesRegex(ValueError, kind):
+                report_sources.validate_source_payload(path, kind)
+
     def test_source_only_yaml_can_omit_processing_steps(self):
         workspace = Workspace(self.root)
         self.addCleanup(workspace.close)
@@ -76,6 +173,91 @@ class SourceAddOnTest(unittest.TestCase):
         draft = workspace.report("feed")
         self.assertEqual(draft["configuration"]["steps"], {})
         workspace.save("feed", draft)
+
+    def test_generated_source_keeps_safe_non_excel_basename(self):
+        target = make_workspace(self.root)
+        policy = OutputPolicy(self.root / "output")
+        target = replace(
+            target, output_policy=policy, sandbox_path=self.root, launch_id="named"
+        )
+        target.create()
+        registry = load_registry()
+        entry = registry.get("period_json")
+        assert entry
+        name = "2026-10 Sales.v2.JSON"
+
+        def fetch(*, staging_path, **kwargs):
+            staging_path.write_text("[]")
+            return addons.source_file_result(name)
+
+        registry = replace(registry, entries=(replace(entry, provider=fetch),))
+        metadata = SourceAddOn(id="period_json").fetch(target, "feed", registry)
+        path = target.sources_dir / name
+        self.assertEqual(Path(str(metadata["source_path"])), path)
+        store = ArtifactStore(self.root)
+        (receipt,) = store.publish(
+            policy,
+            target.report_name,
+            target.period.key,
+            "local",
+            "source:feed",
+            "named",
+            [("sources", path)],
+        )
+        self.assertEqual(store.download(receipt["id"]), path)
+        for unsafe in (
+            "../feed.json",
+            ".hidden.json",
+            "bad:feed.json",
+            "AUX.JSON",
+            "~$temp.json",
+            "feed.json ",
+        ):
+            with self.subTest(unsafe=unsafe), self.assertRaises(ValueError):
+                addons.source_file_result(unsafe)
+
+    def test_refresh_does_not_replace_file_changed_during_staging(self):
+        from report_workbench.publication import Publication
+
+        target = make_workspace(self.root)
+        source = SourceAddOn(id="period_json")
+        source.fetch(target, "feed", load_registry())
+        path = target.source_path("feed", "feed.json")
+        record = report_sources.type_record(target, "feed", True)
+        before = record.read_bytes()
+        protect = Publication.protect
+
+        def competing_writer(transaction, destination, **kwargs):
+            if destination == path:
+                path.write_bytes(b"externally changed")
+            return protect(transaction, destination, **kwargs)
+
+        with (
+            patch.object(Publication, "protect", competing_writer),
+            self.assertRaisesRegex(ValueError, "changed"),
+        ):
+            source.fetch(target, "feed", load_registry())
+        self.assertEqual(path.read_bytes(), b"externally changed")
+        self.assertEqual(record.read_bytes(), before)
+
+    def test_destination_claim_race(self):
+        from report_workbench.publication import Publication
+
+        target = make_workspace(self.root)
+        path = target.source_path("feed", "feed.json")
+        protect = Publication.protect
+
+        def competing_writer(transaction, destination, **kwargs):
+            if destination == path:
+                path.write_bytes(b"theirs")
+            return protect(transaction, destination, **kwargs)
+
+        with (
+            patch.object(Publication, "protect", competing_writer),
+            self.assertRaises((FileExistsError, ValueError)),
+        ):
+            SourceAddOn(id="period_json").fetch(target, "feed", load_registry())
+        self.assertEqual(path.read_bytes(), b"theirs")
 
     def test_unowned_json_is_protected_before_publishing(self):
         target = make_workspace(self.root)
@@ -203,6 +385,73 @@ class SourceAddOnTest(unittest.TestCase):
         self.assertEqual(workspace.wait_for_run(run["id"])["status"], "FAILURE")
         self.assertEqual(client.get(file["url"]).content, response.content)
         self.assertEqual(workspace.outputs(REPORT, "2026-10")[0]["url"], file["url"])
+
+    def test_dynamic_download_and_failed_refresh(self):
+        manifest = self.root.parent / "named.json"
+        manifest.write_text(json.dumps({"version": 1, "addons": [NAMED_BOOK]}))
+        os.environ[CONFIG_ENV] = str(manifest)
+        os.environ["PYTHONPATH"] = os.pathsep.join(
+            [str(EXAMPLES.parents[1]), os.environ["PYTHONPATH"]]
+        )
+        workspace = Workspace(self.root, seed_examples=True)
+        self.addCleanup(workspace.close)
+        client = self.enterContext(TestClient(create_app(workspace)))
+
+        def refresh(key):
+            draft = workspace.report(REPORT)
+            draft["configuration"].update(
+                sources={
+                    "book": {
+                        "addon": {"id": "named_book", "settings": {"object_ref": key}}
+                    }
+                },
+                steps={
+                    "raw": {
+                        "type": "excel_table",
+                        "sheet": "Sales",
+                        "source": "book",
+                        "columns": ["region", "period"],
+                        "target_table": "inputs.sales",
+                    }
+                },
+            )
+            draft["sql"] = {}
+            workspace.save(REPORT, draft)
+            run = workspace.launch(REPORT, "2026-10", asset_id="source:book")
+            result = workspace.wait_for_run(run["id"])
+            self.assertEqual(
+                workspace.report(REPORT)["configuration"]["sources"]["book"]["addon"][
+                    "settings"
+                ]["object_ref"],
+                key,
+            )
+            return result["status"]
+
+        self.assertEqual(refresh("incoming/some_file.xls"), "SUCCESS")
+        (old,) = workspace.outputs(REPORT, "2026-10")
+        self.assertEqual(
+            client.get(old["url"]).headers["content-type"], "application/vnd.ms-excel"
+        )
+        self.assertEqual(
+            refresh(
+                "incoming/some_file12345_{{ reporting_period.calendar_end:YYYYMMDD }}.xlsx"
+            ),
+            "SUCCESS",
+        )
+        (file,) = workspace.outputs(REPORT, "2026-10")
+        self.assertEqual(
+            (file["asset_id"], file["name"]),
+            ("source:book", "some_file12345_20261031.xlsx"),
+        )
+        self.assertEqual(client.get(old["url"]).status_code, 404)
+        response = client.get(file["url"])
+        self.assertIn(file["name"], response.headers["content-disposition"])
+        self.assertEqual(response.content, Path(file["path"]).read_bytes())
+        self.assertEqual(refresh("failed/new.xls"), "FAILURE")
+        self.assertEqual(client.get(file["url"]).content, response.content)
+        self.assertEqual(workspace.outputs(REPORT, "2026-10")[0]["url"], file["url"])
+        with self.assertRaises(UpstreamRebuildRequired):
+            workspace.launch(REPORT, "2026-10", asset_id="raw")
 
     def test_workflow_checks_format_and_missing_dependency(self):
         workspace = Workspace(self.root, seed_examples=True)

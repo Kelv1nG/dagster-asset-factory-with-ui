@@ -9,6 +9,7 @@ from pathlib import Path, PureWindowsPath
 from typing import Annotated, Any, Literal, Self
 
 import dagster as dg
+from excel_data_reader import ExcelReader
 from pydantic import Field, field_validator, model_validator
 
 from report_workbench.addons import (
@@ -18,9 +19,9 @@ from report_workbench.addons import (
     AddOnRegistry,
     NodeTypes,
     Registration,
-    load_registry,
     unavailable_message,
 )
+from report_workbench.artifact_records import FileRecord, write_file_record
 from report_workbench.inspection_exports import atomic_output
 from report_workbench.output_layout import (
     exact_path,
@@ -35,12 +36,14 @@ from report_workbench.period_headers import (
     resolve_raw_period_path,
 )
 from report_workbench.periods import ReportPeriod
+from report_workbench.publication import checksum, publication_transaction
 from report_workbench.report_workspace import (
     PROJECT_ROOT,
     ReportWorkspace,
     identifier,
     project_path,
 )
+from report_workbench.source_publication import source_output
 
 PeriodText = Annotated[
     str,
@@ -299,7 +302,9 @@ class AttachmentSettings(dg.Model, dg.Resolvable):
         return original, saved
 
 
-def copy_source(source: Path, destination: Path) -> None:
+def copy_source(
+    source: Path, destination: Path, workspace: ReportWorkspace, asset_id: str
+) -> None:
     """Publish a complete workbook snapshot while preserving an existing copy on failure."""
     if not source.is_file():
         raise FileNotFoundError(f"Excel source does not exist: {source}")
@@ -312,10 +317,50 @@ def copy_source(source: Path, destination: Path) -> None:
         raise ValueError(
             "The source original and snapshot destination must be different"
         )
-    with atomic_output(destination) as temporary:
+    with source_output(workspace, asset_id, destination) as temporary:
         shutil.copyfile(source, temporary)
 
 
+def normalize_source_result(
+    value: object,
+    name: str,
+    descriptor: Registration,
+    *,
+    period: ReportPeriod,
+    variant: str | None = None,
+) -> tuple[str, str]:
+    """Accept a type or a provider result, without accepting publication paths."""
+    result = value if isinstance(value, dict) else {"artifact_type": value}
+    if result.keys() - {"artifact_type", "filename"}:
+        raise ValueError(f"{descriptor.id!r} returned unexpected source result fields")
+    actual = result.get("artifact_type")
+    if not isinstance(actual, str) or actual not in descriptor.file_types:
+        raise ValueError(
+            f"{descriptor.id!r} reported {actual!r}, expected one of {list(descriptor.file_types)}"
+        )
+    filename = result.get("filename", f"{name}.{actual}")
+    if not isinstance(filename, str) or not filename:
+        raise ValueError("Expected a source filename")
+    filename = validate_source_filename(
+        resolve_period_path(filename, period, variant=variant)
+    )
+    if Path(filename).suffix.lower() != f".{actual}":
+        raise ValueError(f"Source filename {filename!r} must have extension .{actual}")
+    return actual, filename
+
+
+def validate_source_payload(temporary: Path, actual: str) -> None:
+    if actual in {"xls", "xlsx"}:
+        try:
+            with ExcelReader.open(temporary):
+                pass
+        except Exception as error:
+            raise ValueError(
+                f"Provider did not produce a readable {actual} workbook"
+            ) from error
+
+
+@publication_transaction()
 def publish_file(
     workspace: ReportWorkspace,
     name: str,
@@ -325,7 +370,6 @@ def publish_file(
     """Check a provider's completed file and reported type before atomic publication."""
     identifier(name)
     source = descriptor.kind == "source"
-    directory = workspace.sources_dir if source else workspace.processed_dir
     # Leave the staging directory before committing the replacement. On Windows
     # a provider that forgot to close its file can fail during cleanup.
     with (
@@ -347,25 +391,40 @@ def publish_file(
             raise ValueError(
                 f"{descriptor.id!r} did not produce a complete {actual} file"
             )
-        filename = f"{name}.{actual}"
-        if workspace.output_policy:
+        filename = str(metadata["filename"]) if source else f"{name}.{actual}"
+        if source:
+            destination = workspace.source_path(name, filename)
+        elif workspace.output_policy:
             destination = workspace.output_policy.file_path(
                 workspace.report_name,
                 workspace.period.key,
-                "sources" if source else "processed",
+                "processed",
                 filename,
                 workspace.report_location,
                 variant=workspace.variant,
             )
         else:
-            destination = directory / filename
+            destination = workspace.processed_dir / filename
             if destination.resolve() != destination:
                 raise ValueError("Artifact destination cannot be redirected")
-        temporary = publication.enter_context(atomic_output(destination))
+        temporary = publication.enter_context(
+            source_output(workspace, "source:" + name, destination, addon=True)
+            if source
+            else atomic_output(destination)
+        )
         shutil.copyfile(staged, temporary)
         size = temporary.stat().st_size
-    with atomic_output(type_record(workspace, name, source)) as record:
-        record.write_text(actual, encoding="ascii")
+        if source:
+            validate_source_payload(temporary, actual)
+            record = FileRecord(
+                artifact_type=actual, filename=filename, sha256=checksum(temporary)
+            )
+    record_path = type_record(workspace, name, source)
+    if source:
+        write_file_record(record_path, record)
+    else:
+        with atomic_output(record_path) as output:
+            output.write_text(actual, encoding="ascii")
     return {
         **metadata,
         "source_path" if source else "artifact_path": str(destination),
@@ -406,18 +465,32 @@ class SourceAddOn(dg.Model, dg.Resolvable):
         if not bound:
             raise ValueError(unavailable_message(self.id))
         entry, settings = bound
+        settings = {
+            key: resolve_raw_period_path(
+                value, workspace.period, variant=workspace.variant
+            )
+            if isinstance(value, str)
+            else value
+            for key, value in settings.items()
+        }
         provider = entry.provider
         assert provider is not None
 
         def produce(staged: Path) -> dict[str, str | int]:
-            return {
-                "artifact_type": provider(
-                    settings=settings,
-                    period=workspace.period,
-                    variant=workspace.variant,
-                    staging_path=staged,
-                )
-            }
+            result = provider(
+                settings=settings,
+                period=workspace.period,
+                variant=workspace.variant,
+                staging_path=staged,
+            )
+            actual, filename = normalize_source_result(
+                result,
+                source_name,
+                entry.descriptor,
+                period=workspace.period,
+                variant=workspace.variant,
+            )
+            return {"artifact_type": actual, "filename": filename}
 
         return publish_file(workspace, source_name, entry.descriptor, produce)
 
@@ -473,21 +546,6 @@ class ReportSource(dg.Model, dg.Resolvable):
         if "{{" in filename:
             return declared
         raise ValueError(f"{filename!r} must use one of {declared.output_types}")
-
-    def filenames(
-        self,
-        name: str,
-        registry: AddOnRegistry,
-        period: ReportPeriod | None = None,
-        *,
-        variant: str | None = None,
-    ) -> tuple[str, ...]:
-        if self.addon:
-            types = self.types(registry)
-            return (
-                tuple(f"{name}.{kind}" for kind in types.output_types) if types else ()
-            )
-        return (self.filename_for(name, period, variant=variant),)
 
     def filename_for(
         self,
@@ -546,7 +604,7 @@ class ReportSource(dg.Model, dg.Resolvable):
             source_name,
             self.filename_for(source_name, workspace.period, variant=workspace.variant),
         )
-        copy_source(original, snapshot)
+        copy_source(original, snapshot, workspace, "source:" + source_name)
         return {
             "original_path": str(original),
             "artifact_type": snapshot.suffix[1:].lower(),
@@ -565,10 +623,9 @@ def source_original_path_templates(settings: dict) -> tuple[str, ...]:
 def configured_source_filenames(
     name: str, settings: dict, period: ReportPeriod, *, variant: str | None = None
 ) -> tuple[str, ...]:
-    if settings.get("outlook"):
+    # A provider's declared types do not predict its published basename.
+    if settings.get("outlook") or settings.get("addon"):
         return ()
-    if settings.get("addon"):
-        return ReportSource.model_validate(settings).filenames(name, load_registry())
     if attachment := settings.get("attachment"):
         # Output checks read raw YAML before Dagster supplies scoped values.
         names = dict(attachment)

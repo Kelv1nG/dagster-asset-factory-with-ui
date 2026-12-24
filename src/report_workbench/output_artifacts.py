@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import quote
 from uuid import uuid4
 
+from report_workbench.artifact_records import FileRecord, read_file_record
 from report_workbench.output_layout import (
     STAGES,
     OutputPolicy,
@@ -721,6 +722,7 @@ class ArtifactStore:
         config = entry.get("configuration", {})
         variant = entry.get("variant")
         missing = []
+        source_records: dict[str, FileRecord] = {}
         for asset, status in entry.get("nodes", {}).items():
             if status != "SUCCESS":
                 continue
@@ -733,12 +735,19 @@ class ArtifactStore:
                 elif addon := source_config.get("addon"):
                     if any(item[:2] == (asset, "sources") for item in known):
                         continue
-                    actual = self._recorded_type(
-                        entry["id"], "sources", source_name
-                    ) or addon.get("output_format")
-                    if not actual:
+                    try:
+                        record = read_file_record(
+                            self.type_record(entry["id"], "sources", source_name)
+                        )
+                    except FileNotFoundError:
+                        if not (actual := addon.get("output_format")):
+                            continue
+                        filename = source_name + "." + actual
+                    except (OSError, ValueError):
                         continue
-                    filename = source_name + "." + actual
+                    else:
+                        source_records[asset] = record
+                        filename = record.filename
                 elif source_config.get("attachment") or source_config.get("outlook"):
                     continue
                 else:
@@ -814,8 +823,27 @@ class ArtifactStore:
                     entry["report_location"],
                     variant=variant,
                 )
-                # A path claimed by another run is not evidence of this run's bytes.
-                if path not in owned and path.is_file():
+                if asset in source_records:
+                    source_records[asset].verify(path)
+                    if path in owned:
+                        previous = max(
+                            (
+                                item
+                                for item in self.entries()
+                                if Path(item["path"]) == path
+                            ),
+                            key=lambda item: (item["published_at"], item["id"]),
+                            default=None,
+                        )
+                        if (
+                            not previous
+                            or previous["asset_id"] != asset
+                            or previous["published_at"] >= when
+                        ):
+                            continue
+                elif path in owned:
+                    continue
+                if path.is_file():
                     self.publish(
                         policy,
                         entry["report_id"],

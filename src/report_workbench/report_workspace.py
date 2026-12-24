@@ -111,6 +111,12 @@ def validate_single_row(table: str, count: int) -> None:
 
 
 @dataclass(frozen=True)
+class ValidatedPaths:
+    mail_inputs: set[Path]
+    reserved: frozenset[str]
+
+
+@dataclass(frozen=True)
 class ReportWorkspace:
     root: Path
     report_name: str
@@ -131,6 +137,7 @@ class ReportWorkspace:
     api_authenticator_digest: str | None = None
     staging_path: Path | None = None
     variant: str | None = None
+    reserved_source_paths: frozenset[str] = frozenset()
 
     def __post_init__(self):
         identifier(self.report_name)
@@ -462,7 +469,7 @@ def component_definitions(
     run: Callable[[ReportWorkspace], dict[str, str | int]],
     *,
     storage_path: Path | None = None,
-    validate_paths: Callable[[ReportWorkspace], set[Path] | None] | None = None,
+    validate_paths: Callable[[ReportWorkspace], ValidatedPaths] | None = None,
     deliver: bool = False,
     use_dbt_preflight: bool = False,
     period_type: PeriodType = "monthly",
@@ -533,8 +540,10 @@ def component_definitions(
                     and workspace.input_plan is None
                 ):
                     raise ValueError("Missing input selection for partial render")
-            mail_inputs = validate_paths(workspace) if validate_paths else None
-            workspace.create(mail_inputs)
+            paths = validate_paths(workspace) if validate_paths else None
+            if paths:
+                workspace = replace(workspace, reserved_source_paths=paths.reserved)
+            workspace.create(paths.mail_inputs if paths else None)
             with publication_transaction():
                 metadata = run(workspace)
                 receipts = []
