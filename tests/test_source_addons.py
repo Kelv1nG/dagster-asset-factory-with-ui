@@ -16,11 +16,13 @@ from openpyxl import load_workbook
 from report_workbench import addons, report_sources
 from report_workbench.addons import CONFIG_ENV, HASH_ENV, load_registry
 from report_workbench.api.app import create_app
+from report_workbench.dagster_backend.models import UpstreamRebuildRequired
 from report_workbench.output_artifacts import ArtifactStore
 from report_workbench.output_layout import OutputPolicy
 from report_workbench.periods import ReportPeriod
 from report_workbench.report_sources import SourceAddOn
 from report_workbench.workspace import Workspace
+from tests.named_provider import NAMED_BOOK
 from tests.report_helpers import workspace as make_workspace
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples/source_addons"
@@ -317,6 +319,73 @@ class SourceAddOnTest(unittest.TestCase):
         self.assertEqual(workspace.wait_for_run(run["id"])["status"], "FAILURE")
         self.assertEqual(client.get(file["url"]).content, response.content)
         self.assertEqual(workspace.outputs(REPORT, "2026-10")[0]["url"], file["url"])
+
+    def test_dynamic_download_and_failed_refresh(self):
+        manifest = self.root.parent / "named.json"
+        manifest.write_text(json.dumps({"version": 1, "addons": [NAMED_BOOK]}))
+        os.environ[CONFIG_ENV] = str(manifest)
+        os.environ["PYTHONPATH"] = os.pathsep.join(
+            [str(EXAMPLES.parents[1]), os.environ["PYTHONPATH"]]
+        )
+        workspace = Workspace(self.root, seed_examples=True)
+        self.addCleanup(workspace.close)
+        client = self.enterContext(TestClient(create_app(workspace)))
+
+        def refresh(key):
+            draft = workspace.report(REPORT)
+            draft["configuration"].update(
+                sources={
+                    "book": {
+                        "addon": {"id": "named_book", "settings": {"object_ref": key}}
+                    }
+                },
+                steps={
+                    "raw": {
+                        "type": "excel_table",
+                        "sheet": "Sales",
+                        "source": "book",
+                        "columns": ["region", "period"],
+                        "target_table": "inputs.sales",
+                    }
+                },
+            )
+            draft["sql"] = {}
+            workspace.save(REPORT, draft)
+            run = workspace.launch(REPORT, "2026-10", asset_id="source:book")
+            result = workspace.wait_for_run(run["id"])
+            self.assertEqual(
+                workspace.report(REPORT)["configuration"]["sources"]["book"]["addon"][
+                    "settings"
+                ]["object_ref"],
+                key,
+            )
+            return result["status"]
+
+        self.assertEqual(refresh("incoming/some_file.xls"), "SUCCESS")
+        (old,) = workspace.outputs(REPORT, "2026-10")
+        self.assertEqual(
+            client.get(old["url"]).headers["content-type"], "application/vnd.ms-excel"
+        )
+        self.assertEqual(
+            refresh(
+                "incoming/some_file12345_{{ reporting_period.calendar_end:YYYYMMDD }}.xlsx"
+            ),
+            "SUCCESS",
+        )
+        (file,) = workspace.outputs(REPORT, "2026-10")
+        self.assertEqual(
+            (file["asset_id"], file["name"]),
+            ("source:book", "some_file12345_20261031.xlsx"),
+        )
+        self.assertEqual(client.get(old["url"]).status_code, 404)
+        response = client.get(file["url"])
+        self.assertIn(file["name"], response.headers["content-disposition"])
+        self.assertEqual(response.content, Path(file["path"]).read_bytes())
+        self.assertEqual(refresh("failed/new.xls"), "FAILURE")
+        self.assertEqual(client.get(file["url"]).content, response.content)
+        self.assertEqual(workspace.outputs(REPORT, "2026-10")[0]["url"], file["url"])
+        with self.assertRaises(UpstreamRebuildRequired):
+            workspace.launch(REPORT, "2026-10", asset_id="raw")
 
     def test_workflow_checks_format_and_missing_dependency(self):
         workspace = Workspace(self.root, seed_examples=True)

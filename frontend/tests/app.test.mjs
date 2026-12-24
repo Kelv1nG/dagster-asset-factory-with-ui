@@ -3160,7 +3160,11 @@ test('Connected tables use discovered columns for the selected run and hide disc
 
 test('source add-ons appear in Add node, reopen with saved settings and filter Excel sources', async () => {
   const { addons } = JSON.parse(readFileSync(new URL('../../examples/source_addons/addons.json', import.meta.url)));
-  const app = await openApp(undefined, undefined, undefined, { addons });
+  const outputFiles = [{
+    name: 'Sales_20261031.xls', stage: 'sources', asset_id: 'source:period_book',
+    path: '/exports/Sales_20261031.xls', url: '/api/output-files/named', available: true,
+  }];
+  const app = await openApp(undefined, undefined, undefined, { addons, outputFiles });
   try {
     for (const [id, label, key, value] of [
       ['period_json', 'Period JSON', 'payload', '[42]'],
@@ -3190,6 +3194,9 @@ test('source add-ons appear in Add node, reopen with saved settings and filter E
     await app.click('[aria-label="Configure raw"]');
     const choices = [...app.document.querySelectorAll('[data-field="source"] option')].map(option => option.value);
     assert.equal('output_format' in app.report.configuration.sources.period_book.addon, false);
+    const node = app.document.querySelector('[data-node="source:period_book"]');
+    assert.doesNotMatch(node.textContent, /period_book\.xls/);
+    assert.match(node.textContent, /XLS \/ XLSX/);
     assert.ok(choices.includes('period_book'));
     assert.ok(!choices.includes('period_json'));
     assert.ok(!choices.includes('step:report')); // Would create a cycle.
@@ -3199,6 +3206,8 @@ test('source add-ons appear in Add node, reopen with saved settings and filter E
     assert.match(app.byId('notice').textContent, /period_json.*json.*raw.*xls, xlsx/);
     assert.equal(app.document.querySelectorAll('.edge').length, edgeCount);
     assert.equal(app.document.querySelector('[data-field="source"]').value, 'sales_pack');
+    await app.click('#tab-assets');
+    assert.equal(assetRow(app, 'period_book').querySelector('a[href="/api/output-files/named"]')?.textContent, outputFiles[0].name);
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });

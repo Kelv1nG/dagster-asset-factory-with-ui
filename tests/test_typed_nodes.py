@@ -236,6 +236,64 @@ class TypedNodesTest(unittest.TestCase):
             self.assertFalse(self.store.type_record("next", "sources", "book").exists())
             self.assertEqual(self.store.entries(), [initial])
 
+    def test_dynamic_excel_import_and_partial_rerun(self):
+        for managed in (True, False):
+            if not managed:
+                del os.environ["REPORT_OUTPUT_POLICY"]
+                os.environ["REPORT_STORAGE_ROOT"] = str(self.root / "storage")
+            for key in (
+                "incoming/some_file.xls",
+                "incoming/August sales.xlsx",
+                "incoming/some_file.xls",
+            ):
+                with self.subTest(managed=managed, key=key):
+                    assets = self.named_graph(
+                        key,
+                        raw={
+                            "type": "excel_table",
+                            "source": "book",
+                            "sheet": "Sales",
+                            "columns": ["region", "period"],
+                            "target_table": "inputs.sales",
+                        },
+                    )
+                    self.assertTrue(
+                        self.materialize(
+                            assets, f"fetch-{len(self.store.entries())}"
+                        ).success
+                    )
+                    with patch(
+                        "tests.named_provider.source_file_result",
+                        side_effect=AssertionError("refetched"),
+                    ):
+                        self.assertTrue(
+                            dg.materialize(
+                                assets,
+                                selection=[dg.AssetKey(["typed", "raw"])],
+                                partition_key="2026-10-01",
+                                tags={
+                                    "analyst_launch": f"import-{len(self.store.entries())}"
+                                },
+                            ).success
+                        )
+                    with duckdb.connect(
+                        str(self.runtime / "data.duckdb"), read_only=True
+                    ) as db:
+                        self.assertEqual(
+                            db.execute("select * from inputs.sales").fetchall(),
+                            [("North", "2026-10")],
+                        )
+            with self.assertRaisesRegex(dg.Failure, "produced.*xls.*accepts.*xlsx"):
+                dg.materialize(
+                    self.named_graph(
+                        "incoming/some_file.xls",
+                        consumer={"type": "consume", "depends_on": ["source:book"]},
+                    ),
+                    selection=[dg.AssetKey(["typed", "consumer"])],
+                    partition_key="2026-10-01",
+                    tags={"analyst_launch": "consumer"},
+                )
+
     def test_single_registration_switches_formats_and_imports_equivalent_rows(self):
         registry = load_registry()
         for kind in ("xlsx", "xls"):

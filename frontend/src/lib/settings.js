@@ -147,7 +147,7 @@ export function fieldsFor(node) {
 export function sourceFilename(node, addons = []) {
   if (node.settings.addon) {
     const types = addons.find(item => item.id === node.settings.addon.id)?.output_types;
-    return types?.map(type => `${node.name}.${type}`).join(' / ') || node.name;
+    return types?.map(type => type.toUpperCase()).join(' / ') || node.name;
   }
   if (node.settings.filename_mode === 'original') {
     return node.settings.path.split(/[\\/]/).pop();

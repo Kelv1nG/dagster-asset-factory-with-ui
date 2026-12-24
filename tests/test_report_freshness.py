@@ -66,6 +66,7 @@ class ReportFreshnessTest(unittest.TestCase):
             table_schemas={
                 name: {"table": self.config["steps"][name]["target_table"]}
                 for name in nodes
+                if not name.startswith("source:")
             },
         )
         self.projection.record(
@@ -103,6 +104,19 @@ class ReportFreshnessTest(unittest.TestCase):
         self.assertEqual(
             self.projection.read(self.scope)["validated"]["raw"]["run_id"], "3"
         )
+
+    def test_source_versions_follow_content(self):
+        self.config["sources"] = {"book": {"addon": {"id": "named_book"}}}
+        self.config["steps"]["raw"]["source"] = "book"
+        self.record("source:book", content="original")
+        self.record("raw", "summary")
+        self.record("source:book", content="original")
+        self.assertEqual(self.statuses(), ["reused"] * 3)
+        self.record("source:book", content="changed")
+        self.assertEqual(self.statuses(), ["stale", "stale", "reused"])
+        self.projection.path(self.scope).unlink()
+        self.projection.restore_missing(self.history)
+        self.assertEqual(self.statuses(), ["stale", "stale", "reused"])
 
     def test_isolation_and_revisions(self):
         for scope in [
