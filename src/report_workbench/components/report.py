@@ -30,6 +30,7 @@ from report_workbench.addons import (
     load_registry,
     unavailable_message,
 )
+from report_workbench.artifact_records import read_file_record
 from report_workbench.components.api_table import ApiTableStep
 from report_workbench.components.dbt_table import (
     DbtTableStep,
@@ -423,6 +424,11 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
             return ArtifactStore(workspace.sandbox_path).published_file(
                 workspace, parent, stage
             )
+        elif source:
+            record = read_file_record(type_record(workspace, name, True))
+            path = workspace.source_path(name, record.filename)
+            record.verify(path)
+            return Artifact(record.artifact_type, path)
         elif isinstance(report, ExcelReportStep):
             path = workspace.report_path(
                 resolve_report_filename(
@@ -435,9 +441,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 raise ValueError(
                     f"{parent!r} produced {actual!r}, expected {types.output_types}"
                 )
-            path = (
-                workspace.sources_dir if source else workspace.processed_dir
-            ) / f"{name}.{actual}"
+            path = workspace.processed_dir / f"{name}.{actual}"
         if not path.is_file() or path.resolve() != path:
             raise FileNotFoundError(f"Run {parent!r} first: {path}")
         return Artifact(path.suffix.lower()[1:], path)

@@ -22,6 +22,7 @@ from report_workbench.addons import (
     load_registry,
     unavailable_message,
 )
+from report_workbench.artifact_records import FileRecord, write_file_record
 from report_workbench.inspection_exports import atomic_output
 from report_workbench.output_layout import (
     exact_path,
@@ -36,6 +37,7 @@ from report_workbench.period_headers import (
     resolve_raw_period_path,
 )
 from report_workbench.periods import ReportPeriod
+from report_workbench.publication import checksum, publication_transaction
 from report_workbench.report_workspace import (
     PROJECT_ROOT,
     ReportWorkspace,
@@ -356,6 +358,7 @@ def validate_source_payload(temporary: Path, actual: str) -> None:
             ) from error
 
 
+@publication_transaction()
 def publish_file(
     workspace: ReportWorkspace,
     name: str,
@@ -404,8 +407,16 @@ def publish_file(
         temporary = publication.enter_context(atomic_output(destination))
         shutil.copyfile(staged, temporary)
         size = temporary.stat().st_size
-    with atomic_output(type_record(workspace, name, source)) as record:
-        record.write_text(actual, encoding="ascii")
+        if source:
+            record = FileRecord(
+                artifact_type=actual, filename=filename, sha256=checksum(temporary)
+            )
+    record_path = type_record(workspace, name, source)
+    if source:
+        write_file_record(record_path, record)
+    else:
+        with atomic_output(record_path) as output:
+            output.write_text(actual, encoding="ascii")
     return {
         **metadata,
         "source_path" if source else "artifact_path": str(destination),

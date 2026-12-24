@@ -17,6 +17,7 @@ from openpyxl import Workbook, load_workbook
 from report_workbench.addons import CONFIG_ENV, HASH_ENV, AddOnStep, load_registry
 from report_workbench.output_artifacts import ArtifactStore
 from report_workbench.output_layout import OutputPolicy
+from report_workbench.publication import checksum
 from report_workbench.report_sources import ReportSource, SourceAddOn
 from tests.report_helpers import raw_component, workspace
 from tests.test_report_component import load_report
@@ -174,6 +175,61 @@ class TypedNodesTest(unittest.TestCase):
                         db.execute("select * from inputs.original").fetchall(),
                         [(kind,)],
                     )
+
+    def test_native_reads_recorded_basename(self):
+        del os.environ["REPORT_OUTPUT_POLICY"]
+        assets = self.graph(
+            "sales.xlsx",
+            raw={
+                "type": "excel_table",
+                "sheet": "Sales",
+                "source": "book",
+                "columns": ["region", "period"],
+                "target_table": "inputs.sales",
+            },
+        )
+        os.environ["REPORT_STORAGE_ROOT"] = str(self.root / "storage")
+        target = replace(
+            workspace(self.root, report_name="typed"),
+            storage_path=self.root / "storage/typed",
+        )
+        target.create()
+        named = target.source_path("book", "August sales.xlsx")
+        entry = load_registry().get("period_book")
+        assert entry and entry.provider
+        entry.provider(
+            settings={"key": "sales.xlsx", "region": "Named"},
+            period=target.period,
+            variant=None,
+            staging_path=named,
+        )
+        target.source_path("book").write_bytes(b"decoy")
+        record = self.runtime / "artifacts/sources/book"
+        record.parent.mkdir(parents=True)
+        record.write_text(
+            json.dumps(
+                {
+                    "artifact_type": "xlsx",
+                    "filename": named.name,
+                    "sha256": checksum(named),
+                }
+            )
+        )
+
+        def run():
+            return dg.materialize(
+                assets,
+                selection=[dg.AssetKey(["typed", "raw"])],
+                partition_key="2026-10-01",
+            )
+
+        self.assertTrue(run().success)
+        named.write_bytes(b"modified")
+        with self.assertRaisesRegex(dg.Failure, "changed|corrupt"):
+            run()
+        named.unlink()
+        with self.assertRaisesRegex(dg.Failure, "August sales"):
+            run()
 
     def test_native_rerun_and_direct_path_use_legacy_workbook(self):
         del os.environ["REPORT_OUTPUT_POLICY"]

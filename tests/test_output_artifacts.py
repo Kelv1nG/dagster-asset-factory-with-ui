@@ -1,11 +1,13 @@
 """Downloads follow recorded publications, never arbitrary paths or glob order."""
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
 
 from report_workbench.output_artifacts import ArtifactStore
 from report_workbench.output_layout import OutputPolicy
+from report_workbench.publication import checksum
 from tests.report_helpers import SeededWorkspace as Workspace
 from tests.report_helpers import directory_link
 from tests.test_ui import http
@@ -38,6 +40,63 @@ class OutputArtifactsTest(unittest.TestCase):
             policy, "monthly_sales", "2026-12", "local", asset, launch, [(stage, path)]
         )
         return path, records[0]
+
+    def test_reconcile_exact_addon_filename_without_registry(self):
+        policy = OutputPolicy(self.root / "sources")
+        path = policy.file_path("demo", "2026-12", "sources", "Sälés.xls")
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"published")
+        (initial,) = self.store.publish(
+            policy,
+            "demo",
+            "2026-12",
+            "local",
+            "source:book",
+            "run",
+            [("sources", path)],
+        )
+        (self.store.folder / (initial["id"] + ".json")).unlink()
+        path.with_name("book.xls").write_bytes(b"decoy")
+        entry = {
+            "id": "run",
+            "report_id": "demo",
+            "report_location": "local",
+            "month": "2026-12",
+            "end_time": 10,
+            "output_policy": policy.as_dict(),
+            "configuration": {"sources": {"book": {"addon": {"id": "absent"}}}},
+            "nodes": {"source:book": "SUCCESS"},
+        }
+        record = self.store.type_record("run", "sources", "book")
+        record.parent.mkdir(parents=True)
+        values = {
+            "artifact_type": "xls",
+            "filename": path.name,
+            "sha256": checksum(path),
+        }
+        for invalid in (
+            "{",
+            "[]",
+            *[
+                json.dumps({**values, **change})
+                for change in (
+                    {"filename": "../book.xls"},
+                    {"artifact_type": "xlsx"},
+                    {"sha256": "a" * 64},
+                )
+            ],
+        ):
+            record.write_text(invalid)
+            self.store.reconcile(entry)
+            self.assertEqual(self.store.entries(), [])
+        record.write_text(json.dumps(values, ensure_ascii=False), encoding="utf-8")
+        self.store.reconcile({**entry, "nodes": {"source:book": "FAILURE"}})
+        self.assertEqual(self.store.entries(), [])
+        self.store.reconcile(entry)
+        self.store.reconcile(entry)
+        (receipt,) = self.store.entries()
+        self.assertEqual(self.store.download(receipt["id"]), path)
+        self.assertEqual(receipt["asset_id"], "source:book")
 
     def test_replaced_run_cannot_download_identical_republication(self):
         _, old = self.publish()
