@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+from report_workbench.api_auth import authenticator_digest
 from report_workbench.app_runtime import read_build
 from report_workbench.dagster_backend.freshness import input_plan, node_revisions
 from report_workbench.dagster_backend.graphql import DagsterApi
@@ -279,8 +280,16 @@ class ExecutionService:
             keys = (
                 (available[asset_id],) if asset_id is not None else prepared.asset_keys
             )
+            auth_digest = (
+                authenticator_digest()
+                if any(step["type"] == "api_table" for step in config["steps"].values())
+                else None
+            )
             revisions = node_revisions(
-                report, prepared.addons_digest, prepared.snapshot_path
+                report,
+                prepared.addons_digest,
+                prepared.snapshot_path,
+                api_authenticator_digest=auth_digest,
             )
             plans = {}
             selected = config["steps"].get(asset_id, {})
@@ -308,6 +317,7 @@ class ExecutionService:
                 "id": launch_id or uuid4().hex,
                 "snapshot_id": prepared.snapshot_id,
                 "node_revisions": revisions,
+                "api_authenticator_digest": auth_digest,
                 "input_plans": plans,
                 "backend": "dagster-api",
                 "build_id": self.build_id,
@@ -413,6 +423,7 @@ class ExecutionService:
                 "configuration",
                 "delivery_plans",
                 "node_revisions",
+                "api_authenticator_digest",
                 "input_plans",
                 "fingerprints",
                 "validated",
@@ -695,6 +706,10 @@ class ExecutionService:
                     if event.get("table_schema"):
                         entry.setdefault("table_schemas", {})[name] = event[
                             "table_schema"
+                        ]
+                    if event.get("oversized_json_cells"):
+                        entry.setdefault("oversized_json_cells", {})[name] = event[
+                            "oversized_json_cells"
                         ]
                     if (
                         event.get("mail_outcome")

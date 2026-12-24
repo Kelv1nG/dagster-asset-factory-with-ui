@@ -2,6 +2,7 @@ export const TYPES = {
   source: { label: 'Workbook source', category: 'Sources', color: 'blue', symbol: 'file' },
   excel_table: { label: 'Import workbook data', category: 'Processing', color: 'teal', symbol: 'table' },
   email_table: { label: 'Import email table', category: 'Processing', color: 'teal', symbol: 'table' },
+  api_table: { label: 'Import API table', category: 'Processing', color: 'teal', symbol: 'table' },
   dbt_table: { label: 'Transform with SQL', category: 'Processing', color: 'purple', symbol: 'code' },
   excel_report: { label: 'Build Excel report', category: 'Reports', color: 'orange', symbol: 'report' },
 };

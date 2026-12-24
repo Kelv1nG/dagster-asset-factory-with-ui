@@ -117,6 +117,28 @@ saved filename, fetch it again before running only a downstream table asset.
 **Save a report copy** creates an independent copy of the selected report,
 including its current settings and SQL.
 
+## Import API table
+
+1. Choose **Add node → Import API table**. Enter the HTTPS URL for a
+   single-page JSON response. Keep tokens out of the URL and query parameters.
+   The destination defaults to `inputs.<node name>`.
+   Public APIs work without setup when `authenticator.py` is absent.
+   If installed, the [local authenticator](PACKAGING.md#api-imports) applies
+   to every URL. Review URLs in shared reports before running them.
+2. Run the node and inspect the input workbook in Assets. Connect it to
+   **Transform with SQL** or **Build Excel report**. Nested objects and
+   lists appear as JSON in one cell. No rows are multiplied. If JSON is too
+   long for Excel, Run Activity shows the count and the workbook marks the
+   affected cells. Use SQL to read the full values in DuckDB.
+
+Under **Advanced**, set **Rows location** to a path such as `data.orders`
+if automatic selection is ambiguous. Use `$` to keep a single root object.
+Optional **Query parameters** are plain-text JSON string pairs and accept
+period and variant expressions. **Fields and types** selects columns in
+order, e.g. `{"id":"VARCHAR","items":"JSON"}`. Leave it empty to infer all
+columns. For empty results, define the fields first.
+See the [import rules and limits](REPORTS.md#import-api-table).
+
 ## Import email table
 
 Run **Outlook Mail** first for the selected period and variant. Add **Import

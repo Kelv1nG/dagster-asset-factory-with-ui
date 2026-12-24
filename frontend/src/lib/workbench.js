@@ -2,7 +2,10 @@ import { addonDefaults, addonFor, nodeType, parseAddonField, validateAddonSettin
 import { api, outputsUrl, reportUrl } from './api.js';
 import { connect, disconnect, nodesFor, edgesFor, removeNode, renameNode, OUTLOOK_CHOICE, ATTACHMENT_CHOICE, isWorkbookSource, validateConnections } from './graph.mjs';
 import { currentMonth, periodFor, PERIOD_TYPES } from './periods.mjs';
-import { FIELD_LABELS, columnPatternError, excelOutputColumns, excelSelectionMode, headerRangeError, normalizeExcelHeader, parseSetting, stopBodyMode } from './settings.js';
+import { FIELD_LABELS, apiOrigin, columnPatternError, excelOutputColumns, excelSelectionMode, headerRangeError, normalizeExcelHeader, parseSetting, stopBodyMode } from './settings.js';
+
+const imports = ['excel_table', 'email_table', 'api_table'];
+const tableSteps = [...imports, 'dbt_table'];
 
 export function canOpenReport(report) {
   return !report.compatibility || report.compatibility.status === 'current';
@@ -174,7 +177,7 @@ export function createWorkbench() {
 
   function destinationOwner(name, value) {
     return Object.entries(model.config.steps).find(([otherName, step]) => otherName !== name
-      && ['excel_table', 'email_table', 'dbt_table'].includes(step.type)
+      && tableSteps.includes(step.type)
       && typeof step.target_table === 'string'
       && step.target_table.toLowerCase() === value.toLowerCase())?.[0];
   }
@@ -184,7 +187,7 @@ export function createWorkbench() {
       if (!key.endsWith(':target_table')) continue;
       const name = key.slice(0, -':target_table'.length);
       const step = model.config.steps[name];
-      if (!step || !['excel_table', 'email_table', 'dbt_table'].includes(step.type)) continue;
+      if (!step || !tableSteps.includes(step.type)) continue;
       let value;
       try {
         value = parseSetting('target_table', text);
@@ -274,8 +277,11 @@ export function createWorkbench() {
           }
         }
       }
-      if (['excel_table', 'email_table', 'dbt_table'].includes(settings.type) || addon) {
-        if (settings.target_table != null || ['excel_table', 'email_table'].includes(settings.type)) {
+      if (settings.type === 'api_table' && !apiOrigin(settings.url)) {
+        throw new Error(name + ' needs an HTTPS URL. Put query parameters in Advanced.');
+      }
+      if (tableSteps.includes(settings.type) || addon) {
+        if (settings.target_table != null || imports.includes(settings.type)) {
           try {
             parseSetting('target_table', settings.target_table);
           } catch (error) {
@@ -441,6 +447,11 @@ export function createWorkbench() {
           delete node.settings.source;
           delete node.settings.depends_on;
         }
+      } else if (node.type === 'api_table' && (
+        (key === 'records_path' && !value.trim()) ||
+        (['params', 'fields'].includes(key) && !Object.keys(value).length)
+      )) {
+        delete node.settings[key];
       } else if (node.type === 'email_table' && value == null) {
         delete node.settings[key];
       } else if (key === 'extraction_mode') {
@@ -509,7 +520,7 @@ export function createWorkbench() {
   function addNode(name, type) {
     const config = model.config;
     const firstInput = type === 'dbt_table'
-      ? Object.entries(config.steps).find(([, step]) => ['excel_table', 'email_table'].includes(step.type) && step.target_table)
+      ? Object.entries(config.steps).find(([, step]) => imports.includes(step.type) && step.target_table)
       : null;
     const addon = addonFor(model.workspace?.addons, type);
     if (addon?.kind === 'source' || ['source', OUTLOOK_CHOICE, ATTACHMENT_CHOICE].includes(type)) {
@@ -527,6 +538,7 @@ export function createWorkbench() {
     } else {
       const mail = Object.keys(config.sources || {}).filter(key => config.sources[key].outlook);
       const settings = {
+        api_table: { url: '', target_table: 'inputs.' + name },
         email_table: {
           depends_on: mail.length === 1 ? ['source:' + mail[0]] : [],
           required_headers: [], target_table: `inputs.${name}`,

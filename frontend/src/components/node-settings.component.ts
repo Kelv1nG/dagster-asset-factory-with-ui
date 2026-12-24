@@ -137,8 +137,12 @@ export class NodeSettingsComponent {
   }
 
   get fields() {
-    return this.node && !this.outlook && !this.attachment && Object.hasOwn(TYPES, nodeType(this.node)) ? fieldsFor(this.node) : [];
+    if (!this.node || this.outlook || this.attachment || !Object.hasOwn(TYPES, nodeType(this.node))) return [];
+    const fields = fieldsFor(this.node);
+    return this.node.type === 'api_table' ? fields.slice(0, 2) : fields;
   }
+
+  get apiAdvanced() { return fieldsFor(this.node).slice(2); }
 
   outputPreview: any = null;
 

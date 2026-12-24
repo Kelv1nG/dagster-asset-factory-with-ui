@@ -238,3 +238,32 @@ identity and left the runtime unchanged. Its ZIP is 230,201,743 bytes (219.54 Mi
 Native and delivery receipts are beside that archive under `dist/releases/`.
 See the [integration verification record](superpowers/plans/2026-12-01-ui-fastapi-dagster-api-progress.md)
 for timings, decisions and the remaining rollout checks.
+
+## API imports
+
+For public APIs, leave `authenticator.py` absent. Workbench sends no API
+credentials and skips Requests' automatic lookup of saved netrc credentials.
+
+For authenticated imports, provide one trusted, private Python file at
+`%LOCALAPPDATA%\ReportWorkbench\authenticator.py` for the account running Workbench.
+Keep it outside the checkout, reports, and release. The worker loads this
+file only during an API import. It executes Python with the worker's
+permissions, so restrict write access to trusted administrators and the
+local user. Use the object you would already pass as Requests' `auth=`.
+
+```python
+from company_auth import CompanyAuth
+
+AUTH = CompanyAuth()
+```
+
+Replace the example import with your existing library. It must be importable
+in the worker's Python environment, including an isolated Windows build.
+Use runtime credentials and avoid logging secrets. The file supplies no URL.
+Workbench checks whether the file is present when the run starts. Adding,
+removing or editing it during a run requires a new run. An unreadable or
+invalid file stops the import before the request.
+An updated external library or credential change may require a restart and
+a fresh import. When installed, the authenticator applies to every API
+node, including nodes in shared reports. Review those URLs before
+running reports from others. Workbench ignores any previous host approvals.

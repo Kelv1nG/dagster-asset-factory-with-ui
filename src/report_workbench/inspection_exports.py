@@ -11,6 +11,8 @@ from openpyxl import Workbook
 from report_workbench.publication import protect_output
 from report_workbench.report_workspace import table_identifier
 
+XLSX_TEXT_LIMIT = 32_767
+
 
 @contextmanager
 def atomic_output(path: Path, *, staging_dir: Path | None = None):
@@ -36,6 +38,9 @@ def export_table(
     """Export the current table as a viewing artifact, preserving native cell types."""
     result = connection.execute(f"SELECT * FROM {table_identifier(table_name)}")
     columns = [column[0] for column in result.description]
+    nested = {
+        i for i, column in enumerate(result.description) if str(column[1]) == "JSON"
+    }
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = "Data"
@@ -43,12 +48,17 @@ def export_table(
     for cell in sheet[1]:
         cell.data_type = "s"
     count = 0
-    for row in result.fetchall():
-        sheet.append(list(row))
-        for cell, value in zip(sheet[sheet.max_row], row, strict=True):
-            if isinstance(value, str):
-                cell.data_type = "s"
-        count += 1
+    while batch := result.fetchmany(1024):
+        for row in batch:
+            values = list(row)
+            for i in nested:
+                if values[i] is not None and len(values[i]) > XLSX_TEXT_LIMIT:
+                    values[i] = "[JSON too long for Excel — full value in DuckDB]"
+            sheet.append(values)
+            count += 1
+            for i, value in enumerate(values, 1):
+                if isinstance(value, str):
+                    sheet.cell(count + 1, i).data_type = "s"
     sheet.freeze_panes = "A2"
     try:
         with atomic_output(output_path) as temporary:

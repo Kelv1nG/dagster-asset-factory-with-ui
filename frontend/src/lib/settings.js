@@ -1,4 +1,8 @@
 export const FIELD_LABELS = {
+  url: 'URL',
+  records_path: 'Rows location',
+  params: 'Query parameters',
+  fields: 'Fields and types',
   path: 'Workbook path',
   source_path: 'Workbook path',
   source: 'Workbook source',
@@ -21,7 +25,17 @@ export const FIELD_LABELS = {
   delivery_folder: 'Delivery folder',
 };
 
-const JSON_FIELDS = new Set(['columns', 'column_types']);
+const JSON_FIELDS = new Set(['columns', 'column_types', 'params', 'fields']);
+
+export function apiOrigin(url) {
+  if (typeof url !== 'string' || !/^https:\/\/[^/]/i.test(url) || /[\\?#{}\s]/.test(url)) return '';
+  try {
+    const parsed = new URL(url);
+    return parsed.username || parsed.password || parsed.port === '0' ? '' : parsed.origin;
+  } catch {
+    return '';
+  }
+}
 
 export function stopBodyMode(settings) {
   if (settings.stop_before != null) return 'stop_before';
@@ -88,6 +102,7 @@ export function parseSetting(key, text) {
     return count;
   }
   if (!JSON_FIELDS.has(key)) return text;
+  if ((key === 'params' || key === 'fields') && !text.trim()) return {};
   const value = JSON.parse(text);
   if (key === 'columns') {
     if (!Array.isArray(value) || !value.every((item) => typeof item === 'string')) {
@@ -95,6 +110,10 @@ export function parseSetting(key, text) {
     }
   } else if (value === null || Array.isArray(value) || typeof value !== 'object') {
     throw new Error('Use a JSON object for these settings.');
+  } else if (key === 'params' || key === 'fields') {
+    if (Object.entries(value).some(([k, v]) => !k.trim() || typeof v !== 'string' || (key === 'fields' && !v.trim()))) {
+      throw new Error('Use nonblank names and string values.');
+    }
   }
   return value;
 }
@@ -104,6 +123,7 @@ export function fieldsFor(node) {
   const keys = {
     source: ['path'],
     email_table: ['target_table'],
+    api_table: ['url', 'target_table', 'records_path', 'params', 'fields'],
     excel_table: [
       settings.source_path !== undefined ? 'source_path' : 'source',
       'sheet',
