@@ -1,6 +1,7 @@
 """Keep a file publication reversible until all its receipts are durable."""
 
 import hashlib
+import os
 import shutil
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
@@ -26,8 +27,19 @@ class Publication:
         path.replace(backup)
         self.rollback.callback(self._restore, backup, path)
 
-    def protect(self, path: Path, *, staged: Path | None = None) -> None:
+    def protect(
+        self, path: Path, *, staged: Path | None = None, create_only: bool = False
+    ) -> None:
         """Only undo an atomic replacement if the rename actually succeeded."""
+        if create_only:
+            assert staged is not None
+            # Fail atomically if a competing writer created the destination.
+            if os.name == "nt":
+                staged.rename(path)
+            else:
+                os.link(staged, path)
+            self.rollback.callback(path.unlink, missing_ok=True)
+            return
         backup = None
         if path.exists():
             backup = self._backup(path)
@@ -62,7 +74,13 @@ class Publication:
 _current: ContextVar[Publication | None] = ContextVar("publication", default=None)
 
 
-def protect_output(path: Path, *, staged: Path | None = None) -> None:
+def protect_output(
+    path: Path, *, staged: Path | None = None, create_only: bool = False
+) -> None:
+    if create_only:
+        with publication_transaction() as transaction:
+            transaction.protect(path, staged=staged, create_only=True)
+        return
     if publication := _current.get():
         publication.protect(path, staged=staged)
     elif staged is not None:

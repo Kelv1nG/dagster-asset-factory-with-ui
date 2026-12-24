@@ -19,6 +19,7 @@ from report_workbench.output_artifacts import ArtifactStore
 from report_workbench.output_layout import OutputPolicy
 from report_workbench.publication import checksum
 from report_workbench.report_sources import ReportSource, SourceAddOn
+from tests.named_provider import NAMED_BOOK
 from tests.report_helpers import raw_component, workspace
 from tests.test_report_component import load_report
 from tests.test_report_sources import asset_definitions
@@ -77,6 +78,7 @@ class TypedNodesTest(unittest.TestCase):
         packages = [str(EXAMPLES / name) for name in ("json_source", "workbook_source")]
         self.enterContext(patch.object(sys, "path", packages + sys.path))
         manifest = json.loads((EXAMPLES / "addons.json").read_text())
+        manifest["addons"].append(NAMED_BOOK)
         for cls, inputs, outputs in [
             (Normalize, ["xls", "xlsx"], ["xlsx"]),
             (Consume, ["xlsx"], []),
@@ -125,6 +127,114 @@ class TypedNodesTest(unittest.TestCase):
         return dg.materialize(
             assets, partition_key="2026-10-01", tags={"analyst_launch": launch}
         )
+
+    def named_graph(self, key, name="book", **steps):
+        return asset_definitions(
+            load_report(
+                self.root / "config",
+                report_id="typed",
+                storage_path=None,
+                sources={
+                    name: {
+                        "addon": {"id": "named_book", "settings": {"object_ref": key}}
+                    }
+                },
+                steps=steps,
+            )
+        )
+
+    def test_hypothetical_addon_name_does_not_reserve_a_snapshot(self):
+        def run(key):
+            assets = self.named_graph(
+                key,
+                name="raw_source",
+                raw={
+                    "type": "excel_table",
+                    "source_path": "original.xls",
+                    "sheet": "Sales",
+                    "columns": ["region"],
+                    "target_table": "inputs.sales",
+                },
+            )
+            return dg.materialize(
+                assets,
+                selection=[dg.AssetKey(["typed", "sources", "raw_source"])],
+                partition_key="2026-10-01",
+                tags={"analyst_launch": "snapshot"},
+            )
+
+        self.assertTrue(run("orders.xls").success)
+        with self.assertRaisesRegex(dg.Failure, "raw_source.xls.*conflict"):
+            run("raw_source.xls")
+        self.assertFalse(
+            self.policy.file_path(
+                "typed", "2026-10", "sources", "raw_source.xls"
+            ).exists()
+        )
+
+    def test_source_collision_preserves_first_owner(self):
+        self.materialize(
+            self.named_graph("Sales_{{ reporting_period.calendar_end:MM }}.xlsx"),
+            "first",
+        )
+        (item,) = self.store.entries()
+        path = self.store.download(item["id"])
+        self.assertEqual(path.name, "Sales_10.xlsx")
+        for key in (
+            "sales_10.xlsx",
+            "Sales_{{ reporting_period.calendar_start:MM }}.xlsx",
+        ):
+            with self.assertRaisesRegex(dg.Failure, "conflict.*source:book"):
+                self.materialize(self.named_graph(key, name="other"), "conflict")
+            self.assertEqual(self.store.download(item["id"]), path)
+        unowned = path.with_name("private.xlsx")
+        unowned.write_bytes(b"private")
+        with self.assertRaisesRegex(dg.Failure, "unowned"):
+            self.materialize(self.named_graph(unowned.name), "unowned")
+        self.assertEqual(unowned.read_bytes(), b"private")
+        self.assertEqual(self.store.entries(), [item])
+
+    def test_local_source_ownership_survives_switch_back(self):
+        registry = load_registry()
+        target = workspace(self.root)
+
+        def publish(key, name="book", ws=target):
+            result = SourceAddOn(id="named_book", settings={"object_ref": key}).fetch(
+                ws, name, registry
+            )
+            return Path(str(result["source_path"]))
+
+        a = publish("A.xls")
+        publish("B.xlsx")
+        self.assertEqual(publish("A.xls"), a)
+        with self.assertRaisesRegex(ValueError, "conflict"):
+            publish("a.xls", "other")
+        (self.root / "B.xlsx").write_bytes(b"new snapshot")
+        with self.assertRaisesRegex(ValueError, "conflict"):
+            ReportSource(
+                path=str(self.root / "B.xlsx"), filename_mode="original"
+            ).fetch(target, "other")
+        other = replace(target, variant="north")
+        other.create()
+        self.assertNotEqual(publish("A.xls", "other", other), a)
+
+    def test_registration_failure_restores_file_and_record(self):
+        self.materialize(self.named_graph("A.xls"), "first")
+        (initial,) = self.store.entries()
+        path = self.store.download(initial["id"])
+        before = path.read_bytes()
+        for target in (
+            "report_workbench.report_sources.write_file_record",
+            "report_workbench.output_artifacts.ArtifactStore._register",
+        ):
+            with (
+                patch(target, side_effect=OSError("record failure")),
+                self.assertRaisesRegex(dg.Failure, "record failure"),
+            ):
+                self.materialize(self.named_graph("A.xls"), "next")
+            self.assertEqual(self.store.download(initial["id"]).read_bytes(), before)
+            self.assertFalse(self.store.type_record("next", "sources", "book").exists())
+            self.assertEqual(self.store.entries(), [initial])
 
     def test_single_registration_switches_formats_and_imports_equivalent_rows(self):
         registry = load_registry()

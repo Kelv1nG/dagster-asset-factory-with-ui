@@ -172,6 +172,25 @@ class SourceAddOnTest(unittest.TestCase):
         self.assertEqual(draft["configuration"]["steps"], {})
         workspace.save("feed", draft)
 
+    def test_destination_claim_race(self):
+        from report_workbench.publication import Publication
+
+        target = make_workspace(self.root)
+        path = target.source_path("feed", "feed.json")
+        protect = Publication.protect
+
+        def competing_writer(transaction, destination, **kwargs):
+            if destination == path:
+                path.write_bytes(b"theirs")
+            return protect(transaction, destination, **kwargs)
+
+        with (
+            patch.object(Publication, "protect", competing_writer),
+            self.assertRaises((FileExistsError, ValueError)),
+        ):
+            SourceAddOn(id="period_json").fetch(target, "feed", load_registry())
+        self.assertEqual(path.read_bytes(), b"theirs")
+
     def test_unowned_json_is_protected_before_publishing(self):
         target = make_workspace(self.root)
         policy = OutputPolicy(self.root / "output")

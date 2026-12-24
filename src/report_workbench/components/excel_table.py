@@ -298,7 +298,7 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
                 f"{asset_name}_source", f"{asset_name}_source{source.suffix.lower()}"
             )
             # Direct-path compatibility keeps the latest complete ingestion attempt.
-            copy_source(source, staged)
+            copy_source(source, staged, workspace, asset_name)
         if staged.suffix.lower() == ".xls" and self.table_name is not None:
             raise ValueError(
                 "Native Excel Table names require xlsx. Select headers for xls files."

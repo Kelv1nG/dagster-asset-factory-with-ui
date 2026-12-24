@@ -15,7 +15,9 @@ XLSX_TEXT_LIMIT = 32_767
 
 
 @contextmanager
-def atomic_output(path: Path, *, staging_dir: Path | None = None):
+def atomic_output(
+    path: Path, *, staging_dir: Path | None = None, create_only: bool = False
+):
     """Replace the destination only after its temporary file is complete."""
     path.parent.mkdir(parents=True, exist_ok=True)
     descriptor, filename = tempfile.mkstemp(
@@ -27,7 +29,7 @@ def atomic_output(path: Path, *, staging_dir: Path | None = None):
     temporary = Path(filename)
     try:
         yield temporary
-        protect_output(path, staged=temporary)
+        protect_output(path, staged=temporary, create_only=create_only)
     finally:
         temporary.unlink(missing_ok=True)
 
