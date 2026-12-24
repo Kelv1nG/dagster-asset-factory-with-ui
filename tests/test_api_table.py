@@ -1,5 +1,4 @@
 import json
-import os
 import tempfile
 import traceback
 import unittest
@@ -95,10 +94,14 @@ class ApiTableTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
-        self.enterContext(patch.dict(os.environ, LOCALAPPDATA=tmp.name))
-        self.local = root / "ReportWorkbench"
+        self.local = root / "checkout"
         self.local.mkdir()
-        (self.local / "authenticator.py").write_text("AUTH=('test','local')")
+        self.enterContext(
+            patch(
+                "report_workbench.api_auth.private_directory", return_value=self.local
+            )
+        )
+        (self.local / "api_authenticator.py").write_text("AUTH=('test','local')")
         self.workspace = ReportWorkspace(
             root,
             "sales",
@@ -135,7 +138,9 @@ class ApiTableTests(unittest.TestCase):
             with self.subTest(url=url):
                 self.step = self.step.model_copy(update={"url": url})
                 self.assertEqual(self.run_data(ORDERS)["row_count"], 2)
-        self.assertEqual(list(self.local.iterdir()), [self.local / "authenticator.py"])
+        self.assertEqual(
+            list(self.local.iterdir()), [self.local / "api_authenticator.py"]
+        )
 
     def test_nested_json_round_trip(self):
         meta = self.run_data(ORDERS)

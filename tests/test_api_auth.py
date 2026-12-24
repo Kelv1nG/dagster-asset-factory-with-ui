@@ -2,21 +2,62 @@ import os
 import tempfile
 import traceback
 import unittest
+from contextlib import chdir
 from pathlib import Path
 from unittest.mock import patch
 
 from requests.auth import HTTPBasicAuth
 
-from report_workbench.api_auth import authenticator_digest, load_authenticator
+from report_workbench.api_auth import (
+    authenticator_digest,
+    load_authenticator,
+    private_directory,
+)
 
 
 class ApiAuthTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.enterContext(patch.dict(os.environ, LOCALAPPDATA=tmp.name))
-        self.file = Path(tmp.name) / "ReportWorkbench" / "authenticator.py"
+        self.file = Path(tmp.name) / "checkout" / "api_authenticator.py"
         self.file.parent.mkdir()
+        self.enterContext(
+            patch(
+                "report_workbench.api_auth.__file__",
+                str(self.file.parent / "src/report_workbench/api_auth.py"),
+            )
+        )
+
+    def test_checkout_file_is_independent_of_worker_directory(self):
+        old = self.file.parent.parent / "ReportWorkbench"
+        old.mkdir()
+        (old / "authenticator.py").write_text("AUTH = ('old', 'old')")
+        (old / self.file.name).write_text("AUTH = ('report', 'report')")
+        with patch.dict(os.environ, LOCALAPPDATA=str(old.parent)), chdir(old):
+            self.assertEqual(private_directory(), self.file.parent)
+            self.assertIsNone(load_authenticator(authenticator_digest()))
+            self.file.write_text("AUTH = ('user', 'local')")
+            self.assertEqual(
+                load_authenticator(authenticator_digest()), ("user", "local")
+            )
+
+    def test_cached_release_uses_local_launcher_across_updates(self):
+        home = self.file.parent.parent
+        for version in ("abc", "def"):
+            release = home / "Cache" / version
+            release.mkdir(parents=True)
+            (release / "release.json").write_text('{"schema":1,"build_id":"example"}')
+            with (
+                patch("sys.executable", str(release / "python/python.exe")),
+                patch(
+                    "report_workbench.api_auth.__file__",
+                    str(
+                        release
+                        / "python/Lib/site-packages/report_workbench/api_auth.py"
+                    ),
+                ),
+            ):
+                self.assertEqual(private_directory(), home / "Launcher")
 
     def test_load_preserves_auth_identity(self):
         import requests.auth

@@ -30,12 +30,17 @@ class ApiExecutionTests(unittest.TestCase):
         self.enterContext(
             patch.dict(
                 os.environ,
-                LOCALAPPDATA=str(self.root),
                 REPORT_WORKSPACE_ROOT=str(self.root / "workspaces"),
             )
         )
-        self.auth = self.root / "ReportWorkbench/authenticator.py"
+        self.auth = self.root / "checkout/api_authenticator.py"
         self.auth.parent.mkdir()
+        self.enterContext(
+            patch(
+                "report_workbench.api_auth.private_directory",
+                return_value=self.auth.parent,
+            )
+        )
 
     def test_api_table_fans_out(self):
         self.auth.write_text("AUTH = ('test', 'test')")

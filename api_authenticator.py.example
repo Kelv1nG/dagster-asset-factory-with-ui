@@ -1,0 +1,4 @@
+# Copy to api_authenticator.py and replace the example with your existing Requests auth.
+from company_auth import CompanyAuth
+
+AUTH = CompanyAuth()

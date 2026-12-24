@@ -241,15 +241,22 @@ for timings, decisions and the remaining rollout checks.
 
 ## API imports
 
-For public APIs, leave `authenticator.py` absent. Workbench sends no API
+For public APIs, leave `api_authenticator.py` absent. Workbench sends no API
 credentials and skips Requests' automatic lookup of saved netrc credentials.
 
-For authenticated imports, provide one trusted, private Python file at
-`%LOCALAPPDATA%\ReportWorkbench\authenticator.py` for the account running Workbench.
-Keep it outside the checkout, reports, and release. The worker loads this
-file only during an API import. It executes Python with the worker's
-permissions, so restrict write access to trusted administrators and the
-local user. Use the object you would already pass as Requests' `auth=`.
+For authenticated imports from a checkout, copy
+[`api_authenticator.py.example`](../api_authenticator.py.example) to
+**`api_authenticator.py`** beside `pyproject.toml` and `launch-ui.bat`.
+Git ignores the private copy. Pulling changes leaves your local setup in place.
+If you used the earlier location, move your declaration to this file.
+Workbench no longer looks for the old filename in Local AppData.
+
+For a cached Windows installation, put the same file beside the local
+`Launcher\Open Workbench.cmd`. Keep it out of the shared feed and report
+folders. Workbench executes the file with the worker's permissions, so
+allow only trusted users to edit it.
+
+Use the object you would already pass as Requests' `auth=`.
 
 ```python
 from company_auth import CompanyAuth

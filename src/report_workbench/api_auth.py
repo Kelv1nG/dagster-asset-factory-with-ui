@@ -2,8 +2,8 @@
 
 import hashlib
 import inspect
-import os
 import stat
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
@@ -15,16 +15,24 @@ _UNAVAILABLE = "API authentication is unavailable. Check the local setup."
 
 
 def private_directory() -> Path:
-    root = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local"))
-    folder = root / "ReportWorkbench"
-    if not root.is_absolute() or folder.is_symlink() or folder.is_junction():
-        raise ValueError("Invalid local API settings directory.")
-    return folder
+    """Anchor lookup to the installed code, never a report or worker directory."""
+    package_parent = Path(__file__).resolve().parents[1]
+    if package_parent.name == "src":
+        return package_parent.parent
+
+    # The Windows launcher keeps releases in Cache/<version>/python.
+    release = Path(sys.executable).resolve().parent.parent
+    if release.parent.name == "Cache" and (release / "release.json").is_file():
+        launcher = release.parent.parent / "Launcher"
+        if launcher.is_symlink() or launcher.is_junction():
+            raise ValueError("Invalid local launcher directory.")
+        return launcher
+    return package_parent
 
 
 def _source() -> bytes | None:
     try:
-        file = private_directory() / "authenticator.py"
+        file = private_directory() / "api_authenticator.py"
         try:
             mode = file.lstat().st_mode
         except FileNotFoundError:
