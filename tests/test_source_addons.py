@@ -13,10 +13,12 @@ import yaml
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 
+from report_workbench import addons, report_sources
 from report_workbench.addons import CONFIG_ENV, HASH_ENV, load_registry
 from report_workbench.api.app import create_app
 from report_workbench.output_artifacts import ArtifactStore
 from report_workbench.output_layout import OutputPolicy
+from report_workbench.periods import ReportPeriod
 from report_workbench.report_sources import SourceAddOn
 from report_workbench.workspace import Workspace
 from tests.report_helpers import workspace as make_workspace
@@ -55,6 +57,99 @@ class SourceAddOnTest(unittest.TestCase):
                 },
             )
         )
+
+    def test_fetch_uses_resolved_source_name_once(self):
+        registry = load_registry()
+        entry = registry.get("period_json")
+        assert entry is not None
+        seen = []
+
+        def fetch(*, settings, staging_path, **kwargs):
+            seen.append(settings["object_ref"])
+            staging_path.write_text("{}")
+            return "json"
+
+        field = addons.Setting(key="object_ref", label="Object", kind="text")
+        descriptor = entry.descriptor.model_copy(update={"settings": (field,)})
+        registry = replace(
+            registry, entries=(replace(entry, descriptor=descriptor, provider=fetch),)
+        )
+        template = "incoming/{{ (reporting_period - 1M).calendar_start:MM }}/sales_{{ reporting_period.calendar_end:YYYYMMDD }}.json"
+        source = SourceAddOn(id="period_json", settings={"object_ref": template})
+        for month in (10, 11):
+            source.fetch(make_workspace(self.root, month), "feed", registry)
+        self.assertEqual(
+            seen, ["incoming/09/sales_20261031.json", "incoming/10/sales_20261130.json"]
+        )
+        self.assertEqual(source.settings["object_ref"], template)
+        source.settings["object_ref"] = "{{ reporting_period.invalid:MM }}"
+        with self.assertRaises(ValueError):
+            source.fetch(make_workspace(self.root), "feed", registry)
+        self.assertEqual(len(seen), 2)
+
+    def test_source_result_contract(self):
+        entry = load_registry().get("period_book")
+        assert entry is not None
+
+        def resolve(value):
+            return report_sources.normalize_source_result(
+                value, "book", entry.descriptor, period=ReportPeriod.parse("2026-10")
+            )
+
+        self.assertEqual(resolve("xls"), ("xls", "book.xls"))
+        self.assertEqual(resolve({"artifact_type": "xls"}), ("xls", "book.xls"))
+        self.assertEqual(
+            resolve(addons.source_file_result("Sales Q4.XLS")), ("xls", "Sales Q4.XLS")
+        )
+        self.assertEqual(
+            resolve(
+                {
+                    "artifact_type": "xls",
+                    "filename": "Sales_{{ reporting_period.calendar_end:YYYYMMDD }}.xls",
+                }
+            ),
+            ("xls", "Sales_20261031.xls"),
+        )
+        for invalid in (
+            {},
+            {"artifact_type": "json"},
+            {"artifact_type": "xls", "source_path": "fake.xls"},
+            None,
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                resolve(invalid)
+        for name in (
+            None,
+            "",
+            1,
+            "../bad.xls",
+            r"folder\book.xls",
+            "C:book.xls",
+            "NUL.xls",
+            "~$book.xls",
+            "book.xls.",
+            "book",
+            "book.xlsx",
+            "{{ reporting_period.calendar_end:YYYY/MM/DD }}.xls",
+        ):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                resolve({"artifact_type": "xls", "filename": name})
+
+    def test_excel_payload_must_match_type(self):
+        entry = load_registry().get("period_book")
+        assert entry is not None and entry.provider is not None
+        fetch = entry.provider
+
+        for kind, other in (("xls", "xlsx"), ("xlsx", "xls")):
+            path = self.root.parent / f"book.{kind}"
+            fetch(
+                settings={"key": f"sales.{other}", "region": "North"},
+                period=ReportPeriod.parse("2026-10"),
+                variant=None,
+                staging_path=path,
+            )
+            with self.assertRaisesRegex(ValueError, kind):
+                report_sources.validate_source_payload(path, kind)
 
     def test_source_only_yaml_can_omit_processing_steps(self):
         workspace = Workspace(self.root)

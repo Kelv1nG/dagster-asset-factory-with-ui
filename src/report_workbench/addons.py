@@ -12,11 +12,20 @@ from dataclasses import dataclass
 from functools import lru_cache
 from importlib import import_module
 from pathlib import Path
-from typing import Annotated, Literal, Protocol, get_args, get_origin
+from typing import (
+    Annotated,
+    Literal,
+    NotRequired,
+    Protocol,
+    TypedDict,
+    get_args,
+    get_origin,
+)
 
 import dagster as dg
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
+from report_workbench.output_layout import validate_source_filename
 from report_workbench.periods import ReportPeriod
 from report_workbench.report_workspace import ReportWorkspace
 
@@ -158,6 +167,17 @@ class Panel(ManifestModel):
         return self
 
 
+class SourceResult(TypedDict):
+    artifact_type: str
+    filename: NotRequired[str]
+
+
+def source_file_result(basename: str) -> SourceResult:
+    """Keep a fetched file's original basename without configuring it twice."""
+    validate_source_filename(basename)
+    return {"artifact_type": Path(basename).suffix[1:].lower(), "filename": basename}
+
+
 class SourceProvider(Protocol):
     def __call__(
         self,
@@ -166,7 +186,7 @@ class SourceProvider(Protocol):
         period: ReportPeriod,
         variant: str | None,
         staging_path: Path,
-    ) -> str: ...
+    ) -> str | SourceResult: ...
 
 
 class Registration(NodeTypes):

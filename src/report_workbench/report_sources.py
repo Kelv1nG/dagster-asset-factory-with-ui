@@ -9,6 +9,7 @@ from pathlib import Path, PureWindowsPath
 from typing import Annotated, Any, Literal, Self
 
 import dagster as dg
+from excel_data_reader import ExcelReader
 from pydantic import Field, field_validator, model_validator
 
 from report_workbench.addons import (
@@ -316,6 +317,45 @@ def copy_source(source: Path, destination: Path) -> None:
         shutil.copyfile(source, temporary)
 
 
+def normalize_source_result(
+    value: object,
+    name: str,
+    descriptor: Registration,
+    *,
+    period: ReportPeriod,
+    variant: str | None = None,
+) -> tuple[str, str]:
+    """Accept a type or a provider result, without accepting publication paths."""
+    result = value if isinstance(value, dict) else {"artifact_type": value}
+    if result.keys() - {"artifact_type", "filename"}:
+        raise ValueError(f"{descriptor.id!r} returned unexpected source result fields")
+    actual = result.get("artifact_type")
+    if not isinstance(actual, str) or actual not in descriptor.file_types:
+        raise ValueError(
+            f"{descriptor.id!r} reported {actual!r}, expected one of {list(descriptor.file_types)}"
+        )
+    filename = result.get("filename", f"{name}.{actual}")
+    if not isinstance(filename, str):
+        raise ValueError("Expected a source filename")
+    filename = validate_source_filename(
+        resolve_period_path(filename, period, variant=variant)
+    )
+    if Path(filename).suffix.lower() != f".{actual}":
+        raise ValueError(f"Source filename {filename!r} must have extension .{actual}")
+    return actual, filename
+
+
+def validate_source_payload(temporary: Path, actual: str) -> None:
+    if actual in {"xls", "xlsx"}:
+        try:
+            with ExcelReader.open(temporary):
+                pass
+        except Exception as error:
+            raise ValueError(
+                f"Provider did not produce a readable {actual} workbook"
+            ) from error
+
+
 def publish_file(
     workspace: ReportWorkspace,
     name: str,
@@ -406,6 +446,14 @@ class SourceAddOn(dg.Model, dg.Resolvable):
         if not bound:
             raise ValueError(unavailable_message(self.id))
         entry, settings = bound
+        settings = {
+            key: resolve_raw_period_path(
+                value, workspace.period, variant=workspace.variant
+            )
+            if isinstance(value, str)
+            else value
+            for key, value in settings.items()
+        }
         provider = entry.provider
         assert provider is not None
 
