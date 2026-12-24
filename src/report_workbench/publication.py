@@ -28,7 +28,12 @@ class Publication:
         self.rollback.callback(self._restore, backup, path)
 
     def protect(
-        self, path: Path, *, staged: Path | None = None, create_only: bool = False
+        self,
+        path: Path,
+        *,
+        staged: Path | None = None,
+        create_only: bool = False,
+        expected_digest: str | None = None,
     ) -> None:
         """Only undo an atomic replacement if the rename actually succeeded."""
         if create_only:
@@ -44,6 +49,10 @@ class Publication:
         if path.exists():
             backup = self._backup(path)
             shutil.copy2(path, backup)
+        if expected_digest is not None and (
+            backup is None or checksum(path) != expected_digest
+        ):
+            raise ValueError(f"Source file changed since publication: {path}")
         if staged is not None:
             staged.replace(path)
         if backup:
@@ -74,13 +83,7 @@ class Publication:
 _current: ContextVar[Publication | None] = ContextVar("publication", default=None)
 
 
-def protect_output(
-    path: Path, *, staged: Path | None = None, create_only: bool = False
-) -> None:
-    if create_only:
-        with publication_transaction() as transaction:
-            transaction.protect(path, staged=staged, create_only=True)
-        return
+def protect_output(path: Path, *, staged: Path | None = None) -> None:
     if publication := _current.get():
         publication.protect(path, staged=staged)
     elif staged is not None:

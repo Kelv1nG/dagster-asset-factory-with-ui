@@ -174,6 +174,72 @@ class SourceAddOnTest(unittest.TestCase):
         self.assertEqual(draft["configuration"]["steps"], {})
         workspace.save("feed", draft)
 
+    def test_generated_source_keeps_safe_non_excel_basename(self):
+        target = make_workspace(self.root)
+        policy = OutputPolicy(self.root / "output")
+        target = replace(
+            target, output_policy=policy, sandbox_path=self.root, launch_id="named"
+        )
+        target.create()
+        registry = load_registry()
+        entry = registry.get("period_json")
+        assert entry
+        name = "2026-10 Sales.v2.JSON"
+
+        def fetch(*, staging_path, **kwargs):
+            staging_path.write_text("[]")
+            return addons.source_file_result(name)
+
+        registry = replace(registry, entries=(replace(entry, provider=fetch),))
+        metadata = SourceAddOn(id="period_json").fetch(target, "feed", registry)
+        path = target.sources_dir / name
+        self.assertEqual(Path(str(metadata["source_path"])), path)
+        store = ArtifactStore(self.root)
+        (receipt,) = store.publish(
+            policy,
+            target.report_name,
+            target.period.key,
+            "local",
+            "source:feed",
+            "named",
+            [("sources", path)],
+        )
+        self.assertEqual(store.download(receipt["id"]), path)
+        for unsafe in (
+            "../feed.json",
+            ".hidden.json",
+            "bad:feed.json",
+            "AUX.JSON",
+            "~$temp.json",
+            "feed.json ",
+        ):
+            with self.subTest(unsafe=unsafe), self.assertRaises(ValueError):
+                addons.source_file_result(unsafe)
+
+    def test_refresh_does_not_replace_file_changed_during_staging(self):
+        from report_workbench.publication import Publication
+
+        target = make_workspace(self.root)
+        source = SourceAddOn(id="period_json")
+        source.fetch(target, "feed", load_registry())
+        path = target.source_path("feed", "feed.json")
+        record = report_sources.type_record(target, "feed", True)
+        before = record.read_bytes()
+        protect = Publication.protect
+
+        def competing_writer(transaction, destination, **kwargs):
+            if destination == path:
+                path.write_bytes(b"externally changed")
+            return protect(transaction, destination, **kwargs)
+
+        with (
+            patch.object(Publication, "protect", competing_writer),
+            self.assertRaisesRegex(ValueError, "changed"),
+        ):
+            source.fetch(target, "feed", load_registry())
+        self.assertEqual(path.read_bytes(), b"externally changed")
+        self.assertEqual(record.read_bytes(), before)
+
     def test_destination_claim_race(self):
         from report_workbench.publication import Publication
 

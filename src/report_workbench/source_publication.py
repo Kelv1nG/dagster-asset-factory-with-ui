@@ -8,7 +8,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from report_workbench.inspection_exports import atomic_output
+from report_workbench.inspection_exports import atomic_output, staged_output
 from report_workbench.output_layout import exact_path
 from report_workbench.publication import checksum, publication_transaction
 from report_workbench.report_workspace import ReportWorkspace
@@ -93,9 +93,16 @@ def source_output(
         raise ValueError("Invalid source destination")
     if addon and str(path).casefold() in workspace.reserved_source_paths:
         raise ValueError(f"{path.name!r} conflicts with a reserved report path")
-    with publication_transaction() as transaction:
+    exact_path(path)
+    with (
+        publication_transaction() as transaction,
+        staged_output(path, staging_dir=path.parent) as temporary,
+    ):
+        yield temporary
+        # Serialize only the final ownership decision, replacement and receipts.
         transaction.cleanup.enter_context(_source_lock(workspace))
         exact_path(path)
+        owner = None
         aliases = [
             p
             for p in path.parent.iterdir()
@@ -111,11 +118,13 @@ def source_output(
                 or aliases[0].name != path.name
             ):
                 raise ValueError(f"{path.name!r} conflicts with {owner.asset_id}")
-            if not path.is_file() or checksum(path) != owner.sha256:
-                raise ValueError(f"Source file changed since publication: {path}")
-        with atomic_output(path, create_only=not aliases) as temporary:
-            yield temporary
-            if not workspace.sandbox_path:
-                owner = SourceOwner(asset_id=asset_id, sha256=checksum(temporary))
-                with atomic_output(_local_owner_path(workspace, path)) as saved:
-                    saved.write_text(owner.model_dump_json(), encoding="utf-8")
+        transaction.protect(
+            path,
+            staged=temporary,
+            create_only=owner is None,
+            expected_digest=owner.sha256 if owner else None,
+        )
+        if not workspace.sandbox_path:
+            new_owner = SourceOwner(asset_id=asset_id, sha256=checksum(path))
+            with atomic_output(_local_owner_path(workspace, path)) as saved:
+                saved.write_text(new_owner.model_dump_json(), encoding="utf-8")

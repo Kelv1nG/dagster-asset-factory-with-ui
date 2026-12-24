@@ -68,14 +68,17 @@ def validate_workbook_filename(filename: str) -> str:
     return filename
 
 
-def validate_source_filename(filename: str) -> str:
-    if filename.lower().endswith(".xls") and not filename.startswith((".", "~$")):
-        validate_segment(filename)
-        return filename
-    if filename.lower().endswith(".xlsx"):
-        return validate_workbook_filename(filename)
+def validate_source_filename(filename: str, *, processed: bool = False) -> str:
+    """Validate one basename independently of the asset's logical identifier."""
     validate_segment(filename)
-    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*\.[a-z0-9]+", filename):
+    suffix = Path(filename).suffix
+    if filename.startswith((".", "~$")) or not re.fullmatch(r"\.[a-zA-Z0-9]+", suffix):
+        raise ValueError("Expected a plain source filename with a file extension")
+    if (
+        processed
+        and suffix.lower() not in {".xls", ".xlsx"}
+        and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*\.[a-z0-9]+", filename)
+    ):
         raise ValueError("Expected a source identifier and plain file extension")
     return filename
 
@@ -227,14 +230,8 @@ class OutputPolicy:
         *,
         variant: str | None = None,
     ) -> Path:
-        if stage == "sources" and filename.casefold().endswith(
-            (".msg", ".json", ".html")
-        ):
-            validate_segment(filename)
-            if filename.startswith((".", "~$")):
-                raise ValueError("Expected a plain mail output filename")
-        elif stage in {"sources", "processed"}:
-            validate_source_filename(filename)
+        if stage in {"sources", "processed"}:
+            validate_source_filename(filename, processed=stage == "processed")
         else:
             validate_workbook_filename(filename)
         path = (
