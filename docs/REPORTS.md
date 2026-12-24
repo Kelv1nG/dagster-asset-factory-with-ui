@@ -268,7 +268,7 @@ steps:
 Only the type, URL and destination are required. Put non-secret string query
 values in `params`. Use the restricted period and variant expressions there.
 Never put credentials in URLs or settings. See [private setup](PACKAGING.md#api-imports).
-Without a local `authenticator.py`, the node makes an anonymous request.
+Without a local `api_authenticator.py`, the node makes an anonymous request.
 When present, the file supplies authentication for every configured HTTPS
 URL. An invalid authenticator stops the import. Review URLs in shared
 reports before running them. Redirects are disabled.

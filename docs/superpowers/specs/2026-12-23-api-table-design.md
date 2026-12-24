@@ -101,7 +101,7 @@ Array expansion is opt-in and allows **one list per result**. Default to keeping
 
 Authentication is built into the backend execution path. The editor has no authentication field, selector, setup panel or anonymous switch. The workspace API exposes no authenticator metadata. A saved report cannot choose, supply or disable authentication.
 
-For authenticated APIs the deployment supplies a single isolated file at `%LOCALAPPDATA%\ReportWorkbench\authenticator.py`, outside the checkout and shared reports. It contains only the existing import and declaration. The example uses a placeholder library.
+For authenticated APIs the deployment supplies one Git-ignored `api_authenticator.py` beside `pyproject.toml` at the checkout root. Cached Windows installations use the local launcher folder. It contains only the existing import and declaration. The example uses a placeholder library.
 
 ```python
 from company_auth import authenticator

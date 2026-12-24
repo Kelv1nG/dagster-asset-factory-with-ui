@@ -154,6 +154,8 @@ sandbox/schedules/
 sandbox/logs/
 sandbox/.logs_queue/
 sandbox/.telemetry/
+# Private Requests authenticator for API imports
+/api_authenticator.py
 .env
 .envrc
 .venv

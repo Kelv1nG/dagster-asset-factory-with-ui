@@ -1,7 +1,6 @@
 """Submission journals must survive uncertain network replies and cancellation races."""
 
 import json
-import os
 import tempfile
 import threading
 import time
@@ -289,7 +288,13 @@ class ExecutionServiceTest(unittest.TestCase):
             self.service.launch("monthly_sales", "2026-10", asset_id="report")
 
     def test_api_authentication_is_private_and_changes_invalidate_saved_tables(self):
-        self.enterContext(patch.dict(os.environ, LOCALAPPDATA=str(self.workspace.root)))
+        auth = self.workspace.root / "checkout/api_authenticator.py"
+        auth.parent.mkdir()
+        self.enterContext(
+            patch(
+                "report_workbench.api_auth.private_directory", return_value=auth.parent
+            )
+        )
         draft = self.workspace.report("monthly_sales")
         steps = draft["configuration"]["steps"]
         steps["orders"] = {
@@ -303,8 +308,6 @@ class ExecutionServiceTest(unittest.TestCase):
         self.service.launch("monthly_sales", "2026-10", asset_id="summary")
         self.assertEqual(self.service.runs()[0]["status"], "SUCCESS")
 
-        auth = self.workspace.root / "ReportWorkbench/authenticator.py"
-        auth.parent.mkdir(exist_ok=True)
         auth.write_text("AUTH = ('user', 'sentinel-secret')")
         launch = self.service.launch("monthly_sales", "2026-10", asset_id="orders")
         self.api.events.return_value = EventPage(
