@@ -1,25 +1,23 @@
-"""Report definitions can live on a shared drive while execution stays local."""
+"""Coordinate access to the local and shared report catalogs."""
 
-import hashlib
 import json
 import os
 import shutil
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager, suppress
+from collections.abc import Callable
+from contextlib import suppress
 from copy import deepcopy
 from pathlib import Path
-from uuid import uuid4
-
-import yaml
 
 from report_workbench.addons import AddOnRegistry, load_registry
 from report_workbench.domain.identifiers import identifier
 from report_workbench.domain.periods import PeriodType
 from report_workbench.outputs.layout import DEFAULT_TEMPLATE
+from report_workbench.reports.bundles import copy_bundle
 from report_workbench.reports.configuration import (
     COMPONENT,
     SCHEMA_VERSION,
     Compatibility,
+    compatibility,
     configuration_yaml,
     inspect_definition,
     read_configuration,
@@ -36,11 +34,24 @@ from report_workbench.reports.dbt import (
     existing_model_keys,
     model_key,
     model_path,
+    plan_dbt_writes,
     sql_model_writes,
     without_workbench_destination,
 )
-from report_workbench.runtime.filesystem import atomic_text, reference_path
+from report_workbench.reports.transactions import (
+    IGNORED,
+    ReportConflict,
+    bundle_files,
+    check_revision,
+    report_lock,
+    report_read_lock,
+    revision,
+    write_reversible,
+    write_scaffold,
+)
+from report_workbench.runtime.filesystem import atomic_text
 
+# Existing callers can still import these helpers from the library.
 __all__ = [
     "COMPONENT",
     "IGNORED",
@@ -68,263 +79,6 @@ __all__ = [
     "write_reversible",
     "write_scaffold",
 ]
-
-
-IGNORED = {"target", "logs", "__pycache__", ".git"}
-
-
-class ReportConflict(ValueError):
-    """The report changed after it was opened or another writer is saving it."""
-
-
-@contextmanager
-def report_lock(folder: Path) -> Iterator[None]:
-    """Serialize app saves; the OS releases the lock if a process exits."""
-    with (folder / ".workbench-save.lock").open("a+b") as handle:
-        if handle.tell() == 0:
-            handle.write(b"0")
-            handle.flush()
-        handle.seek(0)
-        try:
-            if os.name == "nt":
-                import msvcrt
-
-                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as error:
-            raise ReportConflict(
-                "Another analyst is saving this report. Reload and try again."
-            ) from error
-        # Closing the handle releases its lock on both supported platforms.
-        yield
-
-
-@contextmanager
-def report_read_lock(folder: Path) -> Iterator[None]:
-    """Avoid opening a bundle halfway through a save, including on read-only shares."""
-    path = folder / ".workbench-save.lock"
-    if not path.exists():
-        yield
-        # The first save creates this permanent marker before editing any files.
-        if path.exists():
-            raise ReportConflict("The report is being saved. Reload and try again.")
-        return
-    with path.open("rb") as handle:
-        try:
-            if os.name == "nt":
-                import msvcrt
-
-                msvcrt.locking(handle.fileno(), msvcrt.LK_NBRLCK, 1)
-            else:
-                import fcntl
-
-                fcntl.flock(handle.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
-        except OSError as error:
-            raise ReportConflict(
-                "The report is being saved. Reload and try again."
-            ) from error
-        yield
-
-
-def bundle_files(folder: Path) -> Iterator[Path]:
-    """Skip runtime artifacts and editor lock files when copying a report."""
-
-    def walk(directory: Path, ancestors: set[Path]) -> Iterator[Path]:
-        resolved = directory.resolve()
-        if resolved in ancestors:
-            raise ValueError("Report dependencies contain a directory link cycle")
-        for path in sorted(directory.iterdir()):
-            relative = path.relative_to(folder)
-            if (
-                path.name in IGNORED
-                or path.name.startswith((".~", "~$", ".workbench-"))
-                or path.name.endswith(".tmp")
-            ):
-                continue
-            if (
-                not path.resolve().is_relative_to(folder.resolve())
-                and "dbt_packages" not in relative.parts
-            ):
-                raise ValueError(
-                    "Use configured external paths instead of symlinks out of a report folder"
-                )
-            if path.is_dir():
-                yield from walk(path, ancestors | {resolved})
-            elif path.is_file():
-                yield path
-
-    yield from walk(folder, set())
-
-
-def write_reversible(files: list[tuple[Path, str | None]]) -> None:
-    """Restore every prior byte when a multi-file report save fails."""
-    before = {path: path.read_bytes() if path.exists() else None for path, _ in files}
-    written = []
-    try:
-        for path, content in files:
-            if content is None:
-                path.unlink(missing_ok=True)
-            else:
-                atomic_text(path, content)
-            written.append(path)
-    except Exception:
-        for path in reversed(written):
-            previous = before[path]
-            if previous is None:
-                path.unlink(missing_ok=True)
-                continue
-            temporary = path.with_name(f".workbench-{uuid4().hex}.tmp")
-            try:
-                temporary.write_bytes(previous)
-                if path.exists():
-                    shutil.copymode(path, temporary)
-                temporary.replace(path)
-            finally:
-                temporary.unlink(missing_ok=True)
-        raise
-
-
-def write_scaffold(files: list[tuple[Path, str]]) -> None:
-    """Publish the new project pair, removing a partial pair after failure."""
-    created = []
-    try:
-        for path, content in files:
-            if path.exists():
-                raise ReportConflict(
-                    "The dbt project changed while this report was open"
-                )
-            atomic_text(path, content)
-            created.append(path)
-    except Exception:
-        for path in created:
-            path.unlink(missing_ok=True)
-        raise
-
-
-def revision(folder: Path) -> str:
-    """Fingerprint the bundle and any externally referenced templates/projects."""
-    files = {str(path.relative_to(folder)): path for path in bundle_files(folder)}
-    configuration = read_configuration(folder)
-    for step in configuration["steps"].values():
-        if step["type"] == "excel_report":
-            path = reference_path(folder, step["template_path"])
-            if not path.is_relative_to(folder.resolve()):
-                files[f"template:{path}"] = path
-        elif step["type"] == "dbt_table":
-            project = reference_path(folder, step.get("project_dir", "dbt"))
-            if not project.is_relative_to(folder.resolve()) and project.is_dir():
-                for path in bundle_files(project):
-                    files[f"project:{path}"] = path
-    digest = hashlib.sha256()
-    for name, path in sorted(files.items()):
-        digest.update(name.encode())
-        digest.update(b"\0")
-        if path.exists():
-            with path.open("rb") as stream:
-                while chunk := stream.read(1024 * 1024):
-                    digest.update(chunk)
-        else:
-            digest.update(b"missing")
-    return digest.hexdigest()
-
-
-def copy_bundle(
-    source: Path, destination: Path, data: dict, expected_revision: str | None = None
-) -> dict:
-    """Copy authored files and preserve the meaning of relative external paths."""
-    copied = False
-    try:
-        with report_read_lock(source):
-            result = _copy_bundle(source, destination, data, expected_revision)
-            copied = True
-        return result
-    except Exception:
-        if copied:
-            shutil.rmtree(destination)
-        raise
-
-
-def _copy_bundle(
-    source: Path, destination: Path, data: dict, expected_revision: str | None
-) -> dict:
-    if destination.resolve().is_relative_to(source.resolve()):
-        raise ValueError("A report folder cannot contain its sandbox run directory")
-    before = revision(source)
-    if expected_revision is not None and before != expected_revision:
-        raise ReportConflict(
-            "The report changed before the run started. Reload and try again."
-        )
-    destination.mkdir(parents=True, exist_ok=False)
-    try:
-        for path in bundle_files(source):
-            if path.name == "defs.yaml":
-                continue
-            target = destination / path.relative_to(source)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(path, target)
-        configuration = deepcopy(data["configuration"])
-        configuration["storage_path"] = None
-
-        def input_reference(settings: dict, key: str) -> None:
-            if settings.get(key):
-                path = reference_path(source, settings[key])
-                settings[key] = (
-                    str(path.relative_to(source.resolve()))
-                    if path.is_relative_to(source.resolve())
-                    else str(path)
-                )
-
-        for settings in configuration.get("sources", {}).values():
-            input_reference(settings, "path")
-        for name, step in configuration["steps"].items():
-            if step["type"] == "excel_table":
-                input_reference(step, "source_path")
-            elif step["type"] == "excel_report":
-                template = reference_path(source, step["template_path"])
-                if not template.is_relative_to(source.resolve()):
-                    local = destination / "_templates" / f"{name}.xlsx"
-                    local.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(template, local)
-                    step["template_path"] = str(local.relative_to(destination))
-                else:
-                    step["template_path"] = str(template.relative_to(source.resolve()))
-            elif step["type"] == "dbt_table":
-                project = reference_path(source, step.get("project_dir", "dbt"))
-                if not project.is_relative_to(source.resolve()):
-                    local = destination / "_dbt" / name
-                    for path in bundle_files(project):
-                        target = local / path.relative_to(project)
-                        target.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copy2(path, target)
-                    step["project_dir"] = str(local.relative_to(destination))
-                else:
-                    step["project_dir"] = str(project.relative_to(source.resolve()))
-        model_writes = sql_model_writes(
-            destination,
-            configuration,
-            data.get("sql", {}),
-            existing_model_keys(source, destination),
-        )
-        scaffold = default_dbt_scaffold(destination, configuration)
-        targets = dbt_target_writes(destination, configuration, scaffold)
-        write_scaffold(scaffold)
-        write_reversible(targets)
-        for path, content in model_writes:
-            atomic_text(path, content)
-        atomic_text(destination / ".ui-layout.json", json.dumps(data.get("layout", {})))
-        if revision(source) != before:
-            raise ReportConflict(
-                "The report changed while being copied. Reload and try again."
-            )
-        # Catalogs discover new reports only after the complete bundle is ready.
-        write_configuration(destination, configuration)
-        return configuration
-    except Exception:
-        shutil.rmtree(destination)
-        raise
 
 
 class ReportLibrary:
@@ -465,7 +219,7 @@ class ReportLibrary:
                             ),
                         }
                     )
-            except (OSError, ValueError, KeyError, yaml.YAMLError) as error:
+            except (OSError, ValueError, KeyError) as error:
                 warnings.append(str(error))
         return reports, warnings
 
@@ -585,14 +339,7 @@ class ReportLibrary:
         folder = self.folder(report_id, location)
         expected = data.get("revision")
         with report_lock(folder):
-
-            def check_revision() -> None:
-                if not expected or revision(folder) != expected:
-                    raise ReportConflict(
-                        "This report changed since you opened it. Reload it or save your draft as a local copy."
-                    )
-
-            check_revision()
+            check_revision(folder, expected)
             saved = read_configuration(folder)
             configuration = data["configuration"]
             validate_save(
@@ -608,25 +355,50 @@ class ReportLibrary:
                 for step in saved["steps"].values()
                 if step["type"] == "dbt_table"
             }
-            models = sql_model_writes(
-                folder, configuration, data.get("sql", {}), previous
-            )
-            scaffold = default_dbt_scaffold(folder, configuration)
-            targets = dbt_target_writes(folder, configuration, scaffold)
-            layout = json.dumps(data.get("layout", {}))
-            check_revision()
-            write_scaffold(scaffold)
-            try:
-                write_reversible(
-                    [
-                        *targets,
-                        *models,
-                        (folder / ".ui-layout.json", layout),
-                        (folder / "defs.yaml", configuration_yaml(configuration)),
-                    ]
-                )
-            except Exception:
-                for path, _ in scaffold:
-                    path.unlink(missing_ok=True)
-                raise
+            dbt = plan_dbt_writes(folder, configuration, data.get("sql", {}), previous)
+            changes = [
+                *dbt.changes,
+                (folder / ".ui-layout.json", json.dumps(data.get("layout", {}))),
+                (folder / "defs.yaml", configuration_yaml(configuration)),
+            ]
+            check_revision(folder, expected)
+            write_reversible(changes, create_only=dbt.scaffold)
             return self._read(report_id, location)
+
+    def duplicate(
+        self,
+        report_id: str,
+        copy_from: str,
+        copy_from_location: str,
+        location: str,
+        validate: Callable[[dict], None],
+        *,
+        draft: dict | None = None,
+    ) -> dict:
+        """Create an independent editable copy without inheriting delivery settings."""
+        identifier(report_id)
+        source = self.folder(copy_from, copy_from_location)
+        destination = self.root(location) / report_id
+        if destination.exists():
+            raise ValueError(
+                "A report with that ID already exists in the destination folder"
+            )
+        if draft is not None:
+            read_configuration(source)
+            compatibility(draft["configuration"]).require_current()
+        data = draft or self.read(copy_from, copy_from_location)
+        # Copy dictionaries without mutating the caller's unsaved draft.
+        data = deepcopy(data)
+        data["configuration"]["report_id"] = report_id
+        data["configuration"]["storage_path"] = None
+        for step in data["configuration"]["steps"].values():
+            if step["type"] == "excel_report":
+                step.pop("delivery_folder", None)
+        validate(data["configuration"])
+        try:
+            copy_bundle(source, destination, data)
+        except FileExistsError as error:
+            raise ValueError(
+                "A report with that ID already exists in the destination folder"
+            ) from error
+        return {"id": report_id, "location": location}

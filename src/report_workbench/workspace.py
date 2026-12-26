@@ -11,16 +11,11 @@ from uuid import uuid4
 from report_workbench.addons import load_registry
 from report_workbench.dagster_backend import legacy
 from report_workbench.dagster_backend.execution import ExecutionService
-from report_workbench.domain.identifiers import identifier
 from report_workbench.domain.periods import PeriodType
 from report_workbench.execution.batches import BatchRuns
 from report_workbench.outputs.artifacts import ArtifactStore
-from report_workbench.reports.configuration import compatibility, read_configuration
-from report_workbench.reports.library import (
-    ReportLibrary,
-    configuration_yaml,
-    copy_bundle,
-)
+from report_workbench.reports.configuration import configuration_yaml
+from report_workbench.reports.library import ReportLibrary
 from report_workbench.runtime.sandbox import (
     EXAMPLE,
     SINGLE_ROW_EXAMPLE,
@@ -184,32 +179,14 @@ class Workspace:
                 raise ValueError(
                     "Wait for the active run to finish before saving a copy"
                 )
-            identifier(report_id)
-            source = self.report_path(copy_from, copy_from_location)
-            destination = self.library.root(location) / report_id
-            if destination.exists():
-                raise ValueError(
-                    "A report with that ID already exists in the destination folder"
-                )
-            if draft is not None:
-                read_configuration(source)
-                compatibility(draft["configuration"]).require_current()
-            data = draft or self.report(copy_from, copy_from_location)
-            # Copy dictionaries without mutating the caller's unsaved draft.
-            data = json.loads(json.dumps(data))
-            data["configuration"]["report_id"] = report_id
-            data["configuration"]["storage_path"] = None
-            for step in data["configuration"]["steps"].values():
-                if step["type"] == "excel_report":
-                    step.pop("delivery_folder", None)
-            self.validate(data["configuration"])
-            try:
-                copy_bundle(source, destination, data)
-            except FileExistsError as error:
-                raise ValueError(
-                    "A report with that ID already exists in the destination folder"
-                ) from error
-            return {"id": report_id, "location": location}
+            return self.library.duplicate(
+                report_id,
+                copy_from,
+                copy_from_location,
+                location,
+                self.validate,
+                draft=draft,
+            )
 
     def launch(
         self,

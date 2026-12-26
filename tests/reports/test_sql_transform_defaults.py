@@ -400,7 +400,8 @@ class SqlTransformDefaultsTest(unittest.TestCase):
 
         with (
             patch(
-                "report_workbench.reports.library.atomic_text", side_effect=fail_model
+                "report_workbench.reports.transactions.atomic_text",
+                side_effect=fail_model,
             ),
             self.assertRaisesRegex(OSError, "model write failed"),
         ):
@@ -544,7 +545,8 @@ class SqlTransformDefaultsTest(unittest.TestCase):
 
         with (
             patch(
-                "report_workbench.reports.library.atomic_text", side_effect=fail_model
+                "report_workbench.reports.transactions.atomic_text",
+                side_effect=fail_model,
             ),
             self.assertRaisesRegex(OSError, "model write failed"),
         ):

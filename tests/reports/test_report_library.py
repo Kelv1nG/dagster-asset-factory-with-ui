@@ -263,7 +263,7 @@ class SharedReportTest(unittest.TestCase):
 
         with (
             patch(
-                "report_workbench.reports.library.write_configuration", start_first_save
+                "report_workbench.reports.bundles.write_configuration", start_first_save
             ),
             self.assertRaises(ReportConflict),
         ):
