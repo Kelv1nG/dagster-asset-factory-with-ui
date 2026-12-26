@@ -17,9 +17,10 @@ flowchart TD
 
 ## Repository map
 
-Start in [src/report_workbench/](../src/report_workbench/). The application starts in
-[ui.py](../src/report_workbench/ui.py). [Workspace](../src/report_workbench/workspace.py)
-connects the API to the report library, execution service and batch queue for one sandbox.
+For a first read, open [application.py](../src/report_workbench/application.py)
+and follow `run()` and `serve_workspace()`. Then open
+[Workspace](../src/report_workbench/workspace.py) to see how one sandbox
+connects the API to its report library, execution service and batch queue.
 
 | To change… | Start here |
 | --- | --- |
@@ -37,15 +38,41 @@ connects the API to the report library, execution service and batch queue for on
 | Examples and backend tests | [examples/](../src/report_workbench/examples/) and [tests/](../tests/), grouped by responsibility |
 | Editor and browser tests | [frontend/src/](../frontend/src/) and [frontend/tests/](../frontend/tests/). Built assets live in [ui_static/](../src/report_workbench/ui_static/). |
 
+## Application startup
+
+Run `uv run python -m report_workbench` from the checkout. The default source
+sandbox is `./analyst-sandbox` and the default port is 8765. Packaged Windows
+launches use a per-user sandbox and ask Windows for a free port.
+
+1. [__main__.py](../src/report_workbench/__main__.py) calls
+   [cli.main()](../src/report_workbench/cli.py) to parse options. Existing
+   launchers using `python -m report_workbench.ui` call the same function.
+2. [application.run()](../src/report_workbench/application.py) acquires the
+   [sandbox lock](../src/report_workbench/runtime/session.py) before constructing
+   a workspace. A duplicate launch checks the existing server's identity and
+   reopens it if ready. It leaves the owner's run history alone.
+3. [Workspace](../src/report_workbench/workspace.py) calls
+   [initialize_sandbox()](../src/report_workbench/runtime/sandbox.py) to prepare
+   storage. Its `_build_services()` connects the library, execution service and
+   batch queue. Legacy recovery marks abandoned older runs as interrupted.
+4. `serve_workspace()` applies folder settings, then calls `Workspace.start_engine()`.
+   [DagsterRuntime.start()](../src/report_workbench/dagster_backend/runtime.py)
+   starts an empty code location so even a broken report can be opened for editing.
+   The batch watcher starts once Dagster is ready.
+5. `_serve_http()` passes the workspace to [create_app()](../src/report_workbench/api/app.py).
+   Uvicorn publishes the endpoint once it accepts connections. On exit,
+   `Workspace.close()` stops the batch watcher and execution service before the
+   session removes the endpoint and releases the lock.
+
 ### Following a request
 
 - **Save a report** — `api/reports.py` calls `Workspace.save()`. The library checks
   the revision and writes the bundle. The validation callback invokes `ui_worker.py`
   in a separate process.
-- **Run selected assets** — `api/runs.py` calls `Workspace.launch()`. The execution
-  service resolves the selection and checks reusable inputs before submitting a snapshot.
-  In the worker, `ReportComponent.build_defs()` binds each step to the asset factory
-  in `execution/context.py`.
+- **Run selected assets** — `POST /api/runs/selection` in [api/runs.py](../src/report_workbench/api/runs.py)
+  calls `Workspace.launch()`. In [ExecutionService](../src/report_workbench/dagster_backend/execution.py),
+  `reserve()` checks the selection and reusable inputs. Follow `submit()` into
+  [snapshot loading](#how-dagster-loads-a-report) and the GraphQL launch.
 - **Find a published workbook** — start with `ArtifactStore` in `outputs/artifacts.py`.
   `outputs/delivery.py` tracks copies to other folders separately.
 
@@ -87,6 +114,32 @@ If valid, the files are saved. Saving does not run report assets.
 
 Shared report revisions protect against overwriting another analyst's changes.
 A conflict preserves your browser draft so you can reload or save a local copy.
+
+### How Dagster loads a report
+
+The project-level [definitions.py](../src/report_workbench/definitions.py) serves
+Dagster project discovery, including `dg check defs`. To debug a Workbench run,
+start in [dagster_backend/definitions.py](../src/report_workbench/dagster_backend/definitions.py).
+
+```mermaid
+flowchart TD
+    Submit["ExecutionService.submit()"] --> Changed{"New snapshot for this service?"}
+    Changed -->|Yes| Activate["SnapshotCatalog.activate()"]
+    Activate --> Reload["Reload code location"]
+    Reload --> Load["load_definitions()"]
+    Load --> Build["load_report() builds report assets"]
+    Build --> Job["Register workbench_report"]
+    Job --> Launch["Launch through GraphQL"]
+    Changed -->|No| Launch
+```
+
+[SnapshotCatalog.activate()](../src/report_workbench/dagster_backend/snapshots.py)
+writes `execution/active.json` and `execution/code_location.py` in the sandbox.
+The generated module calls `load_definitions()` with that descriptor.
+[load_report()](../src/report_workbench/dagster_backend/loader.py) loads the
+snapshot's `defs.yaml`. [ReportComponent.build_defs()](../src/report_workbench/components/report.py)
+binds steps to the [asset factory](../src/report_workbench/execution/context.py).
+Save-time validation uses the same loader in a separate process.
 
 ### When you run a report or one asset
 
@@ -204,7 +257,9 @@ analysts can also open a published or delivered workbook directly.
 | [outputs/ownership.py](../src/report_workbench/outputs/ownership.py) | Exclusive sandbox ownership of generated directories. |
 | [outputs/downloads.py](../src/report_workbench/outputs/downloads.py) | Opened-handle verification and workbook streaming. |
 | [components/report.py](../src/report_workbench/components/report.py) | Builds connected Dagster assets from configuration. |
-| [ui_worker.py](../src/report_workbench/ui_worker.py) | Short-lived validation and the legacy run entry point. |
+| [dagster_backend/loader.py](../src/report_workbench/dagster_backend/loader.py) | Loads report bundles for validation and execution. |
+| [ui_worker.py](../src/report_workbench/ui_worker.py) | Validates YAML in a subprocess and forwards older run commands. |
+| [dagster_backend/legacy.py](../src/report_workbench/dagster_backend/legacy.py) | Reads and recovers older run records and handles the original materialization command. |
 
 Start normally and add `/docs` to the app's address to explore our FastAPI routes.
 See the [Windows quick start](WINDOWS_QUICKSTART.md) for operating instructions.

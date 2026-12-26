@@ -13,16 +13,17 @@ For source development, use an existing Python environment. From the project
 folder, launch:
 
 ```bash
-uv run python -m report_workbench.ui --workspace ./analyst-sandbox
+uv run python -m report_workbench --workspace ./analyst-sandbox
 ```
 
+The older `python -m report_workbench.ui` command still accepts the same options.
 On Windows, `launch-ui.bat` starts the same app. Pass a workspace directory as its
 first argument, or use the default `analyst-sandbox` next to the launcher.
 For example, `launch-ui.bat "%USERPROFILE%\Documents\My Report Sandbox"` opens
 an analyst-owned folder outside the application directory.
 Python 3.12, uv, and the existing project dependencies must already be installed.
 The launcher does not install those prerequisites. Alternatively, use the
-environment's Python directly: `python -m report_workbench.ui --workspace <folder>`.
+environment's Python directly: `python -m report_workbench --workspace <folder>`.
 
 Source development opens at http://127.0.0.1:8765; packaged launches choose a free
 local port. The app defaults to a dark theme; the
@@ -44,7 +45,7 @@ directory to repeat the demo.
 
 ```powershell
 uv run --locked python tools/demo_configuration.py .cache/compatibility-demo
-uv run --locked python -m report_workbench.ui --workspace .cache/compatibility-demo
+uv run --locked python -m report_workbench --workspace .cache/compatibility-demo
 ```
 
 Open **Reports** to compare the five states.
@@ -274,7 +275,7 @@ you are opening. These preferences belong to each analyst's sandbox.
 You can also set the shared default at launch on Windows:
 
 ```powershell
-uv run python -m report_workbench.ui --workspace "$env:LOCALAPPDATA\ReportWorkbench" --shared-reports "\\server\TeamReports"
+uv run python -m report_workbench --workspace "$env:LOCALAPPDATA\ReportWorkbench" --shared-reports "\\server\TeamReports"
 ```
 
 **Save shared report** updates the opened shared bundle directly. **Save local
