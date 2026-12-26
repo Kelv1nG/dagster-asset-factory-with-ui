@@ -6,8 +6,8 @@ from fastapi import APIRouter
 
 from report_workbench.api.dependencies import WorkspaceDependency
 from report_workbench.api.schemas import FolderSettings, OutputPreview
-from report_workbench.output_settings import preview
-from report_workbench.report_delivery import resolve_delivery_path
+from report_workbench.outputs.delivery import resolve_delivery_path
+from report_workbench.outputs.settings import preview
 
 router = APIRouter(prefix="/api", tags=["Workspace"])
 

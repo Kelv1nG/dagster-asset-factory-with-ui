@@ -13,7 +13,7 @@ import uvicorn
 
 from report_workbench.addons import BUNDLED_UI, bundled_addons
 from report_workbench.api.app import create_app
-from report_workbench.app_runtime import (
+from report_workbench.runtime.session import (
     RuntimeSession,
     SandboxBusy,
     find_running,

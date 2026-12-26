@@ -11,7 +11,7 @@ from pathlib import Path
 import dagster as dg
 
 from report_workbench.addons import allow_unavailable_addons, load_registry
-from report_workbench.periods import ReportPeriod
+from report_workbench.domain.periods import ReportPeriod
 
 
 def load_report(folder: Path, *, allow_unavailable: bool = False) -> dg.Definitions:

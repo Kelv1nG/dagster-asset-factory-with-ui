@@ -561,7 +561,7 @@ API and file requests to Python.
 ## Verification
 
 ```bash
-uv run python -m unittest tests.test_api tests.test_api_runtime tests.test_ui tests.test_report_library -v
+uv run python -m unittest tests.api.test_api tests.api.test_api_runtime tests.runtime.test_ui tests.reports.test_report_library -v
 npm test --prefix frontend
 ```
 

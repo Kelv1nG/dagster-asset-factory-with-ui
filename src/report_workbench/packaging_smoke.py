@@ -8,7 +8,7 @@ import platform
 import sys
 from pathlib import Path
 
-from report_workbench.release_artifacts import file_hash
+from report_workbench.distribution.artifacts import file_hash
 
 
 def payload_hashes(root: Path) -> dict[str, str]:

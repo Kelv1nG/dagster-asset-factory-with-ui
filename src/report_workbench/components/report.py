@@ -30,7 +30,6 @@ from report_workbench.addons import (
     load_registry,
     unavailable_message,
 )
-from report_workbench.artifact_records import read_file_record
 from report_workbench.components.api_table import ApiTableStep
 from report_workbench.components.dbt_table import (
     DbtTableStep,
@@ -40,33 +39,36 @@ from report_workbench.components.dbt_table import (
 from report_workbench.components.email_table import EmailTableStep
 from report_workbench.components.excel_report import ExcelReportStep, template_table
 from report_workbench.components.excel_table import ExcelTableStep
-from report_workbench.configuration import SCHEMA_VERSION, compatibility
-from report_workbench.outlook_publication import (
+from report_workbench.domain.artifacts import Artifact
+from report_workbench.domain.identifiers import identifier, table_identifier
+from report_workbench.domain.periods import PeriodType
+from report_workbench.domain.variants import validate_variants
+from report_workbench.execution.context import (
+    ReportWorkspace,
+    ValidatedPaths,
+    component_definitions,
+)
+from report_workbench.ingestion.outlook.publication import (
     fetch_attachment,
     fetch_outlook_mail,
     fetched_attachment,
     saved_mail_body,
 )
-from report_workbench.period_headers import resolve_period_path, resolve_report_filename
-from report_workbench.periods import PeriodType
-from report_workbench.publication import checksum
-from report_workbench.report_publication import (
+from report_workbench.ingestion.sources import ReportSource, publish_file, type_record
+from report_workbench.outputs.records import read_file_record
+from report_workbench.outputs.transactions import checksum
+from report_workbench.reports.configuration import SCHEMA_VERSION, compatibility
+from report_workbench.reports.period_headers import (
+    resolve_period_path,
+    resolve_report_filename,
+)
+from report_workbench.reports.publication import (
     PublicationSettings,
     available,
     partial_filename,
 )
-from report_workbench.report_sources import ReportSource, publish_file, type_record
-from report_workbench.report_workspace import (
-    Artifact,
-    ReportWorkspace,
-    ValidatedPaths,
-    component_definitions,
-    identifier,
-    project_path,
-    table_identifier,
-)
-from report_workbench.report_yaml import validate_mapping_names
-from report_workbench.variants import validate_variants
+from report_workbench.reports.yaml import validate_mapping_names
+from report_workbench.runtime.filesystem import project_path
 
 ReportStep = (
     ApiTableStep
@@ -153,7 +155,7 @@ def _run_addon(
     if registration.descriptor.file_types:
         return publish_file(workspace, asset_name, registration.descriptor, invoke)
     if registration.descriptor.output == "processed_workbook":
-        from report_workbench.publication import protect_output
+        from report_workbench.outputs.transactions import protect_output
 
         protect_output(workspace.processed_dir / f"{asset_name}.xlsx")
     metadata = invoke()
@@ -331,8 +333,8 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 raise ValueError(
                     f"Original workbook conflicts with a generated path: {original}"
                 )
-        from report_workbench.output_layout import exact_path
-        from report_workbench.report_sources import mail_input_names
+        from report_workbench.ingestion.sources import mail_input_names
+        from report_workbench.outputs.layout import exact_path
 
         declared = {
             exact_path(workspace.sources_dir / name)
@@ -424,7 +426,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
             else "processed"
         )
         if workspace.sandbox_path:
-            from report_workbench.output_artifacts import ArtifactStore
+            from report_workbench.outputs.artifacts import ArtifactStore
 
             return ArtifactStore(workspace.sandbox_path).published_file(
                 workspace, parent, stage

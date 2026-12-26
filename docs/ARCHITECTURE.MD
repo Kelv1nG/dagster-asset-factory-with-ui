@@ -17,18 +17,40 @@ flowchart TD
 
 ## Repository map
 
-| Area | Responsibility |
-| --- | --- |
-| [`frontend/src/`](../frontend/src/) | Angular views, workflow canvas, and settings panels. `lib/` holds editor state, graph rules, API calls, and polling. |
-| [`src/report_workbench/api/`](../src/report_workbench/api/) | FastAPI routes and request models for report editing, launches, history, and workbook access. |
-| [`ui.py`](../src/report_workbench/ui.py) and [`app_runtime.py`](../src/report_workbench/app_runtime.py) | Local app startup, sandbox ownership, discovery of an existing session, and shutdown. |
-| [`workspace.py`](../src/report_workbench/workspace.py) and [`report_library.py`](../src/report_workbench/report_library.py) | Connect the API to report files, validation, settings, output access, and execution. |
-| [`src/report_workbench/dagster_backend/`](../src/report_workbench/dagster_backend/) | Manages Dagster's local services, report snapshots, run submission, status, and cancellation. [`batch_runs.py`](../src/report_workbench/batch_runs.py) coordinates multiple report runs. |
-| [`src/report_workbench/components/`](../src/report_workbench/components/) | Turns report definitions into Dagster assets and implements the built-in Excel and dbt steps. [`addons.py`](../src/report_workbench/addons.py) registers optional workplace step types. |
-| [`ui_static/`](../src/report_workbench/ui_static/), [`tools/`](../tools/), and [`packaging/`](../packaging/) | Built browser assets, release tooling, and the Windows launcher. Browser source lives under `frontend/`. |
-| [`examples/`](../src/report_workbench/examples/), [`tests/`](../tests/), and [`frontend/tests/`](../frontend/tests/) | Runnable report bundles and backend and frontend tests. |
+Start in [src/report_workbench/](../src/report_workbench/). The application starts in
+[ui.py](../src/report_workbench/ui.py). [Workspace](../src/report_workbench/workspace.py)
+connects the API to the report library, execution service and batch queue for one sandbox.
 
-The Python implementation lives under `src/report_workbench/`. The Excel reader and template writer are separate Python libraries used by the Workbench steps. [Development guide](DEVELOPMENT.md)
+| To change… | Start here |
+| --- | --- |
+| The HTTP API used by the editor | [api/](../src/report_workbench/api/) for FastAPI routes, request models and app setup |
+| Report periods, variants, names or artifact values | [domain/](../src/report_workbench/domain/) for rules independent of Dagster, storage and HTTP |
+| Saving, copying or validating a report | [reports/library.py](../src/report_workbench/reports/library.py) and [reports/configuration.py](../src/report_workbench/reports/configuration.py) |
+| Built-in steps and their dependencies | [components/report.py](../src/report_workbench/components/report.py) and its sibling step modules |
+| Workplace step and source registration | [addons.py](../src/report_workbench/addons.py) |
+| Source files, incoming tables, Outlook or external HTTP requests | [ingestion/](../src/report_workbench/ingestion/) including [http/](../src/report_workbench/ingestion/http/) for outbound calls |
+| Per-period paths, asset construction or batch coordination | [execution/context.py](../src/report_workbench/execution/context.py) for `ReportWorkspace` and `component_definitions()`, [execution/batches.py](../src/report_workbench/execution/batches.py) for the queue |
+| Launching and tracking a Dagster run | [dagster_backend/execution.py](../src/report_workbench/dagster_backend/execution.py), [selection.py](../src/report_workbench/dagster_backend/selection.py) and [freshness.py](../src/report_workbench/dagster_backend/freshness.py) |
+| Output paths, transactions, receipts, downloads or delivery | [outputs/](../src/report_workbench/outputs/) |
+| Session ownership, shared filesystem operations or Windows paths | [runtime/](../src/report_workbench/runtime/) |
+| Release builds, wheel checks and the launcher | [tools/](../tools/), [distribution/](../src/report_workbench/distribution/) and [packaging/](../packaging/) |
+| Examples and backend tests | [examples/](../src/report_workbench/examples/) and [tests/](../tests/), grouped by responsibility |
+| Editor and browser tests | [frontend/src/](../frontend/src/) and [frontend/tests/](../frontend/tests/). Built assets live in [ui_static/](../src/report_workbench/ui_static/). |
+
+### Following a request
+
+- **Save a report** — `api/reports.py` calls `Workspace.save()`. The library checks
+  the revision and writes the bundle. The validation callback invokes `ui_worker.py`
+  in a separate process.
+- **Run selected assets** — `api/runs.py` calls `Workspace.launch()`. The execution
+  service resolves the selection and checks reusable inputs before submitting a snapshot.
+  In the worker, `ReportComponent.build_defs()` binds each step to the asset factory
+  in `execution/context.py`.
+- **Find a published workbook** — start with `ArtifactStore` in `outputs/artifacts.py`.
+  `outputs/delivery.py` tracks copies to other folders separately.
+
+The Excel reader and template writer are separate Python libraries.
+See the [development guide](DEVELOPMENT.md) for import conventions and checks.
 
 ## Report model and data flow
 
@@ -176,11 +198,11 @@ analysts can also open a published or delivered workbook directly.
 | [dagster_backend/snapshots.py](../src/report_workbench/dagster_backend/snapshots.py) | Cached immutable report revisions. |
 | [dagster_backend/definitions.py](../src/report_workbench/dagster_backend/definitions.py) | Loads a snapshot as the native `workbench_report` job. |
 | [dagster_backend/history.py](../src/report_workbench/dagster_backend/history.py) | Per-period status and invalid-input projection. |
-| [output_layout.py](../src/report_workbench/output_layout.py) | Shared output-template and Windows path validation. |
-| [output_settings.py](../src/report_workbench/output_settings.py) | Preview, report-original protection and output collision checks. |
-| [output_artifacts.py](../src/report_workbench/output_artifacts.py) | Publication receipts, legacy files, downloads and source reuse. |
-| [output_ownership.py](../src/report_workbench/output_ownership.py) | Exclusive sandbox ownership of generated directories. |
-| [output_downloads.py](../src/report_workbench/output_downloads.py) | Opened-handle verification and workbook streaming. |
+| [outputs/layout.py](../src/report_workbench/outputs/layout.py) | Shared output-template and Windows path validation. |
+| [outputs/settings.py](../src/report_workbench/outputs/settings.py) | Preview, report-original protection and output collision checks. |
+| [outputs/artifacts.py](../src/report_workbench/outputs/artifacts.py) | Publication receipts, legacy files, downloads and source reuse. |
+| [outputs/ownership.py](../src/report_workbench/outputs/ownership.py) | Exclusive sandbox ownership of generated directories. |
+| [outputs/downloads.py](../src/report_workbench/outputs/downloads.py) | Opened-handle verification and workbook streaming. |
 | [components/report.py](../src/report_workbench/components/report.py) | Builds connected Dagster assets from configuration. |
 | [ui_worker.py](../src/report_workbench/ui_worker.py) | Short-lived validation and the legacy run entry point. |
 

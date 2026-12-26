@@ -13,17 +13,42 @@ import psutil
 import yaml
 
 from report_workbench.addons import AddOnRegistry
-from report_workbench.app_runtime import read_build, runtime_environment
 from report_workbench.dagster_backend.graphql import DagsterApi
 from report_workbench.dagster_backend.models import EngineUnavailable
 from report_workbench.dagster_backend.owned_process import OwnedProcessTree
-from report_workbench.report_library import atomic_text
+from report_workbench.runtime.filesystem import atomic_text
+from report_workbench.runtime.session import read_build, runtime_environment
 
 # Start with an empty repository even if the last report now references
 # unavailable components. SnapshotCatalog.activate installs the report loader.
 BOOTSTRAP = """import dagster as dg
 defs = dg.Definitions()
 """
+
+
+def dagster_environment(
+    state: Path, addons: AddOnRegistry | None = None
+) -> dict[str, str]:
+    """Build the private service environment without changing the app's settings."""
+    env = {
+        **runtime_environment(addons=addons),
+        "DAGSTER_HOME": str(state),
+        "PYTHONUTF8": "1",
+    }
+    # Native code locations use local gRPC as well as HTTP. Preserve proxy
+    # settings for external data, but never proxy this private deployment.
+    for name in ("no_proxy", "no_grpc_proxy"):
+        existing = [value for key, value in env.items() if key.lower() == name]
+        env = {key: value for key, value in env.items() if key.lower() != name}
+        env[name] = ",".join([*existing, "127.0.0.1", "localhost", "::1"])
+    if os.name == "nt":
+        env["PYTHONLEGACYWINDOWSSTDIO"] = "1"
+        # grpcio's Windows event engine can crash the webserver with
+        # STATUS_INVALID_HANDLE during local code-location calls.
+        env.setdefault(
+            "GRPC_EXPERIMENTS", "-event_engine_client,-event_engine_listener"
+        )
+    return env
 
 
 class DagsterRuntime:
@@ -107,20 +132,8 @@ class DagsterRuntime:
         with socket.create_server(("127.0.0.1", 0)) as listener:
             port = listener.getsockname()[1]
         flags = ["-I", "-B", "-X", "utf8"] if read_build()["packaged"] else []
-        env = {
-            **runtime_environment(addons=self.addons),
-            "DAGSTER_HOME": str(state),
-            "PYTHONUTF8": "1",
-        }
-        # Native code locations use local gRPC as well as HTTP. Preserve proxy
-        # settings for external data, but never proxy this private deployment.
-        for name in ("no_proxy", "no_grpc_proxy"):
-            existing = [value for key, value in env.items() if key.lower() == name]
-            env = {key: value for key, value in env.items() if key.lower() != name}
-            env[name] = ",".join([*existing, "127.0.0.1", "localhost", "::1"])
+        env = dagster_environment(state, self.addons)
         private_prefix = "/engine-" + uuid4().hex
-        if os.name == "nt":
-            env["PYTHONLEGACYWINDOWSSTDIO"] = "1"
         self.log = (folder / "service.log").open("a", encoding="utf-8")
         try:
             self.process = OwnedProcessTree.start(

@@ -11,25 +11,21 @@ import duckdb
 from excel_template_writer.xlsx import render_workbook
 from pydantic import Field
 
-from report_workbench.period_headers import (
+from report_workbench.domain.artifacts import validate_single_row
+from report_workbench.domain.identifiers import identifier, table_identifier
+from report_workbench.execution.context import ReportWorkspace
+from report_workbench.outputs.transactions import protect_output
+from report_workbench.reports.period_headers import (
     resolve_path_template,
     resolve_report_filename,
 )
-from report_workbench.publication import protect_output
-from report_workbench.report_publication import (
+from report_workbench.reports.publication import (
     PublicationSettings,
     available,
     blocked_inputs,
     partial_filename,
 )
-from report_workbench.report_workspace import (
-    PROJECT_ROOT,
-    ReportWorkspace,
-    identifier,
-    project_path,
-    table_identifier,
-    validate_single_row,
-)
+from report_workbench.runtime.filesystem import PROJECT_ROOT, project_path
 
 
 def template_table(table: str) -> tuple[str, str]:

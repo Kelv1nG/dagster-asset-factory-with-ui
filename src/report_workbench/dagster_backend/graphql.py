@@ -12,7 +12,7 @@ from report_workbench.dagster_backend.models import (
     NativeRun,
     PreparedReport,
 )
-from report_workbench.report_workspace import native_partition_tags
+from report_workbench.execution.context import native_partition_tags
 
 REPOSITORIES = """{
   repositoriesOrError {

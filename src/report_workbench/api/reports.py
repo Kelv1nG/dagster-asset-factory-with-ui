@@ -14,9 +14,9 @@ from report_workbench.api.schemas import (
     ReportDraft,
 )
 from report_workbench.components.email_table import preview_tables
-from report_workbench.outlook_publication import saved_mail_body
-from report_workbench.periods import ReportPeriod
-from report_workbench.report_workspace import ReportWorkspace
+from report_workbench.domain.periods import ReportPeriod
+from report_workbench.execution.context import ReportWorkspace
+from report_workbench.ingestion.outlook.publication import saved_mail_body
 
 router = APIRouter(prefix="/api", tags=["Reports"])
 

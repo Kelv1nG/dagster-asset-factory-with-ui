@@ -5,7 +5,7 @@ import shutil
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 from uuid import uuid4
 
 import dagster as dg
@@ -13,17 +13,18 @@ import duckdb
 from pydantic import Field
 
 from report_workbench.dbt_cli import parse_project, run_model
-from report_workbench.inspection_exports import export_table
-from report_workbench.publication import protect_output, publication_transaction
-from report_workbench.report_library import WORKBENCH_SCHEMA_MACRO, bundle_files
-from report_workbench.report_workspace import (
-    PROJECT_ROOT,
-    ReportWorkspace,
-    identifier,
-    project_path,
-    table_identifier,
-    validate_single_row,
+from report_workbench.domain.artifacts import validate_single_row
+from report_workbench.domain.identifiers import identifier, table_identifier
+from report_workbench.outputs.inspection import export_table
+from report_workbench.outputs.transactions import (
+    protect_output,
+    publication_transaction,
 )
+from report_workbench.reports.library import WORKBENCH_SCHEMA_MACRO, bundle_files
+from report_workbench.runtime.filesystem import PROJECT_ROOT, project_path
+
+if TYPE_CHECKING:
+    from report_workbench.execution.context import ReportWorkspace
 
 
 def _selected_model(manifest: dict, name: str) -> tuple[dict, str]:
@@ -41,7 +42,7 @@ def _selected_model(manifest: dict, name: str) -> tuple[dict, str]:
     return node, table
 
 
-def dbt_variables(workspace: ReportWorkspace) -> dict[str, str]:
+def dbt_variables(workspace: "ReportWorkspace") -> dict[str, str]:
     """Use the same database and period bounds for parse and materialization."""
     return {
         "duckdb_path": str(workspace.database_path),
@@ -122,7 +123,7 @@ def dbt_preflight_resource() -> DbtPreflight:
     return DbtPreflight()
 
 
-def _artifact_directory(workspace: ReportWorkspace) -> Path:
+def _artifact_directory(workspace: "ReportWorkspace") -> Path:
     """Isolate each dbt invocation within the selected report workspace."""
     directory = workspace.directory / "dbt" / uuid4().hex
     if not directory.resolve().is_relative_to(workspace.directory.resolve()):
@@ -132,7 +133,7 @@ def _artifact_directory(workspace: ReportWorkspace) -> Path:
 
 
 def planned_model_relations(
-    workspace: ReportWorkspace,
+    workspace: "ReportWorkspace",
     base_path: Path,
     models: dict[str, tuple[str, str, str | None]],
     artifacts: Path | None = None,
@@ -158,7 +159,7 @@ def planned_model_relations(
 
 
 def assert_target_does_not_replace_dbt(
-    workspace: ReportWorkspace,
+    workspace: "ReportWorkspace",
     base_path: Path,
     models: dict[str, tuple[str, str, str | None]],
     target_table: str,
@@ -238,7 +239,7 @@ class DbtTableStep(dg.Model, dg.Resolvable):
 
     def run(
         self,
-        workspace: ReportWorkspace,
+        workspace: "ReportWorkspace",
         asset_name: str,
         base_path: Path = PROJECT_ROOT,
         protected_tables: dict[str, str] | None = None,

@@ -9,8 +9,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from report_workbench.api_auth import authenticator_digest
-from report_workbench.app_runtime import read_build
 from report_workbench.dagster_backend.freshness import (
     input_plan,
     node_revisions,
@@ -30,14 +28,17 @@ from report_workbench.dagster_backend.selection import (
     resolve_selection,
 )
 from report_workbench.dagster_backend.snapshots import SnapshotCatalog
-from report_workbench.output_artifacts import ArtifactStore
-from report_workbench.output_settings import validate_policy
-from report_workbench.periods import PeriodType, ReportPeriod
-from report_workbench.report_delivery import DeliveryStore, delivery_destinations
-from report_workbench.report_library import ReportConflict, ReportLibrary, atomic_text
-from report_workbench.report_publication import blocked_inputs, publication_settings
-from report_workbench.report_workspace import PERIOD_PARTITIONS, native_partition_tags
-from report_workbench.variants import validate_run_variant
+from report_workbench.domain.periods import PeriodType, ReportPeriod
+from report_workbench.domain.variants import validate_run_variant
+from report_workbench.execution.context import PERIOD_PARTITIONS, native_partition_tags
+from report_workbench.ingestion.http.authentication import authenticator_digest
+from report_workbench.outputs.artifacts import ArtifactStore
+from report_workbench.outputs.delivery import DeliveryStore, delivery_destinations
+from report_workbench.outputs.settings import validate_policy
+from report_workbench.reports.library import ReportConflict, ReportLibrary
+from report_workbench.reports.publication import blocked_inputs, publication_settings
+from report_workbench.runtime.filesystem import write_runtime_state
+from report_workbench.runtime.session import read_build
 
 TERMINAL = {"SUCCESS", "FAILURE", "CANCELED", "INTERRUPTED"}
 STATUS = {
@@ -121,17 +122,7 @@ class ExecutionService:
                 for flag in ("cancel_requested", "cancel_sent"):
                     if previous.get(flag):
                         entry[flag] = True
-            # Dagster workers read the input plan in a different process. On
-            # Windows an open reader can briefly prevent atomic replacement.
-            content = json.dumps(entry, indent=2)
-            for delay in (0.01, 0.02, 0.04, 0.08, 0.16, 0):
-                try:
-                    atomic_text(path, content)
-                    return
-                except PermissionError as error:
-                    if not delay or getattr(error, "winerror", None) not in {5, 32}:
-                        raise
-                    time.sleep(delay)
+            write_runtime_state(path, json.dumps(entry, indent=2))
 
     def busy(self) -> bool:
         with self.lock:
