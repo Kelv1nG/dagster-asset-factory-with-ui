@@ -46,7 +46,7 @@ These items have no assigned phase. Check them when planning the relevant featur
 | API imports | [Select nested fields and expand a list](api-table-unnesting.md) with bounded row and cell counts. |
 | Report catalog | [Save reusable groups, search configuration fields and evaluate pinned or recent shortcuts](../history/plans/2026-12-09-reports-and-batch-runs.md#follow-ups-to-iterate-on). |
 | Step definitions | [Review the built-in step catalog](../history/plans/2026-12-12-workbench-structure.md) and unify lookup, settings and output classification where they still diverge. |
-| Validation | Evaluate basic asset checks for required values, row counts, uniqueness and reconciliations. Decide how a failed check affects publication. |
+| Validation | [SQL asset checks](../REPORTS.md#sql-asset-checks) support warning and blocking rules. Consider key and tolerance controls for the [comparison examples](sql-asset-checks.md). |
 | Diagnostics | Identify errors that still need consistent messages across the worker, API and editor. |
 | Delivery | Decide whether to offer application-wide delivery defaults. Keep delivery opt-in per workbook meanwhile. |
 | Shared reports | Evaluate approval and publication of shared definitions separately from workbook delivery. Revisit cross-machine coordination and failover if needed. |
