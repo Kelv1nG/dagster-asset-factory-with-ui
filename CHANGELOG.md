@@ -1,0 +1,70 @@
+# Report Workbench changelog
+
+Selected changes merged into `main`. Dates are merge or commit dates.
+See the [upgrade guide](docs/WORKBENCH-MIGRATION.md) before opening older
+reports and the [roadmap](docs/todo/README.md) for planned work.
+
+## 2026-12-24
+
+- **Provider filenames (PR #16).** Source providers can return the final
+  filename. Workbench checks ownership, type and contents before replacing
+  a file. Refresh [older local source records](docs/WORKBENCH-MIGRATION.md#provider-filenames)
+  once before rerunning consumers.
+- **API imports (PRs #14–15).** Import selected JSON records into DuckDB
+  with an Excel preview. Nested values remain JSON. Public APIs work without
+  credentials. The optional [private authenticator](docs/PACKAGING.md#api-imports)
+  now lives at the checkout root or beside the cached launcher.
+
+## 2026-12-23
+
+- **Email tables (PR #13).** Preview stored HTML and import tables with
+  multi-row headers from captured Outlook messages or manual MSG files.
+
+## 2026-12-22
+
+### Phase 2.1 — Configuration versioning
+
+**Breaking change (PR #12).** Reports require a quoted
+`attributes.schema_version: "0.1"`. The library checks local and shared
+definitions independently before editing, copying or execution. Incompatible
+reports remain inspectable with prior runs and outputs available. Opening
+the library leaves definitions unchanged. See the [five compatibility states](docs/UI.md#configuration-compatibility-demo)
+and [manual updates](docs/REPORTS.md#configuration-versions).
+
+### Phase 2 — Partial publication and freshness
+
+**PR #11.** Workbench tracks attempts separately from validated results and
+checks input versions, configuration, location, period and variant before
+reuse. Empty successful tables remain eligible. A failed producer cannot
+silently supply its previous table. Eligible branches can still render
+a separate `.partial.xlsx` workbook. The previous complete workbook stays
+intact. Delivery defaults to complete workbooks only. See
+[publication and freshness](docs/REPORTS.md#publication-and-freshness).
+
+### Phase 1 — Connected tables
+
+**Breaking change (PR #10).** Excel templates read directly connected
+tables. Move legacy SQL bindings into transforms. Single-row outputs
+must contain exactly one row. Follow the [binding migration](docs/WORKBENCH-MIGRATION.md#excel-bindings)
+and run the complete report to establish fresh input versions.
+
+Other changes included optional consecutive Excel headers, clearer header
+diagnostics and dynamic Outlook attachment filenames.
+
+## Earlier changes
+
+- **Outlook and historical runs (PRs #7–9).** Workbench tracks file
+  ownership and checksums, distinguishes a failed refresh from an earlier
+  publication, captures mail metadata and HTML, and supports manual MSG
+  overrides. Attachment fallback requires a completed search with no match.
+- **Typed nodes.** Workbench validates the types consumed and produced
+  by connected steps. [Migrate older add-on registrations](docs/REPORTS.md#migrate-saved-reports)
+  before rebuilding their outputs.
+- **Report authoring.** Added the Angular workbench, shared definitions,
+  variants, batch runs, named sources, date-aware workbook paths and headers,
+  configurable Excel extraction, SQL destinations and workbook delivery.
+- **dbt performance.** Eligible steps share a preflight manifest within
+  a run. See the [Windows benchmark](docs/DBT.md#preflight-reuse-and-benchmark).
+- **Windows packaging.** The Python package changed from `my_project` to
+  `report_workbench`. Upgrade the [component and launcher](docs/WORKBENCH-MIGRATION.md#package-name)
+  together.

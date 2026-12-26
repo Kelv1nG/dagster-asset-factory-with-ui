@@ -7,16 +7,17 @@ cycle. Allow a manual cycle before adding a scheduler.
 
 ## Work
 
-- [ ] Apply the [Phase 2.1 compatibility check](02.1-configuration-versioning.md)
+- [ ] Apply the [Phase 2.1 compatibility check](../REPORTS.md#configuration-versions)
   before starting or resuming a cycle. Surface incompatible configurations for
   manual correction and exclude them from automatic retries.
 - [ ] Persist the cycle ID, report revision, location, period, variant, window,
   policy snapshot, attempts, eligible input versions and publications. Reconcile
   interrupted or ambiguous attempts before resubmitting. Never retry a cancelled
   cycle automatically.
-- [ ] Introduce **Run from node**, **Run up to node** and **Retry failed** alongside
-  full and single-node runs. Retry failed branches and their affected descendants,
-  including previously partial reports. Reuse verified independent results.
+- [ ] Reuse the [Phase 2.2 selection rules](02.2-selective-asset-execution.md)
+  for automatic retries. Apply cycle policy to failed branches and affected
+  descendants, including previously partial reports. Reuse verified independent
+  results and retain the original cycle scope.
 - [ ] Put retry defaults in **Report settings → Execution**. Let each node inherit,
   disable or override interval, maximum attempts and eligible failure types.
   Retry temporary unavailability. Surface invalid SQL, invalid templates and

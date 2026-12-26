@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python 3.12, uv, Hatchling, Dagster, FastAPI, Svelte, Windows PowerShell.
 
-**Spec:** `docs/superpowers/specs/2026-12-02-report-workbench-package-design.md`
+**Spec:** `docs/history/specs/2026-12-02-report-workbench-package-design.md`
 
 ## Global Constraints
 

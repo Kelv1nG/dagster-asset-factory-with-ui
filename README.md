@@ -1,12 +1,14 @@
-# Monthly sales report demo
+# Report Workbench
 
-## Local analyst UI prototype
+Build and run recurring Excel reports locally. Start with the monthly sales
+demo below or open the [analyst guide](docs/UI.md) to create a report.
+
+[Architecture](docs/ARCHITECTURE.MD) · [Upgrade guide](docs/WORKBENCH-MIGRATION.md) · [Roadmap](docs/todo/README.md) · [Changelog](CHANGELOG.md)
+
+## Start Workbench
 
 See the [Windows quick start](docs/WINDOWS_QUICKSTART.md) for starting the app,
 publishing an update, rollback, and offline launch.
-
-For the relationship between the UI, backend, API, and Dagster, see
-[how the app works](docs/HOW_IT_WORKS.md).
 
 For the packaged Windows app, use **Open Workbench.cmd** from the deployment
 share, then the local desktop shortcut. The package includes Python and its
@@ -78,8 +80,8 @@ available. Delivery defaults to complete workbooks only. Use **Report settings**
 to require all tables or change the missing-value and delivery policies.
 
 See [publication and freshness](docs/REPORTS.md#publication-and-freshness),
-[the binding migration](docs/TABLE-BINDING-MIGRATION.md) and the
-[roadmap for configuration versioning, retries, scheduling and schema v1.0](docs/todo/README.md).
+[the binding migration](docs/WORKBENCH-MIGRATION.md#excel-bindings) and the
+[roadmap for selective execution, retries, scheduling and schema v1.0](docs/todo/README.md).
 
 For a smaller workflow with one native Excel Table, a SQL step that keeps one
 row, and three report values, see the

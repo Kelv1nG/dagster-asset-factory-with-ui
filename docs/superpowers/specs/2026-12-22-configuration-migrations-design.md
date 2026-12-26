@@ -1,6 +1,6 @@
 # Configuration migrations — deferred design notes
 
-[Phase 2.1](../../todo/02.1-configuration-versioning.md) covers versioning
+[Phase 2.1](../../REPORTS.md#configuration-versions) covers versioning
 and compatibility detection. Experimental schemas remain at 0.x through
 Phases 3 and 4. The [stable configuration baseline](../../todo/stable-configuration-baseline.md)
 defines when migration support becomes a release requirement.

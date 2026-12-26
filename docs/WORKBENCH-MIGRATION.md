@@ -1,34 +1,92 @@
-# Report Workbench migration handoff
+# Upgrade Report Workbench and saved reports
 
-The application now ships only the `report_workbench` Python package. Plan the
-report and Windows launcher updates together. Older launchers cannot start this
-release, and Dagster cannot import the former component path.
+Start with a backup. Stop active runs, close Workbench and coordinate with
+anyone editing a shared folder. Back up the report folders, external SQL
+models, templates and launcher files. Leave sandbox history, snapshots and
+`execution/active.json` intact. Workbench loads the saved definition on the
+next run.
 
-This guide covers the Python package rename. For reports with manual SQL
-bindings, also follow the [table binding migration](TABLE-BINDING-MIGRATION.md)
-before running a report in the updated application.
+| What you have | What to change |
+| --- | --- |
+| Old `my_project` component or launcher | [Package name](#package-name) and [Windows deployment](#windows-deployment-and-scripts) |
+| Manual table, row or scalar bindings | [Excel bindings](#excel-bindings) |
+| One add-on registration per file format | [Typed sources and steps](REPORTS.md#migrate-saved-reports) |
+| Local provider records containing only a file type | [Provider filenames](#provider-filenames) |
+| Missing or incompatible schema version | [Check the version](#check-the-version) after the applicable changes |
 
-## Report owners
+## Package name
 
-1. Wait for runs to finish, close Workbench, and back up the affected report
-   folders. Coordinate the change with anyone using the same shared folder.
-2. Check each local sandbox's `reports/<report_id>/defs.yaml` and each shared
-   report folder, including copies of the bundled examples. Replace the top-level
-   `type: my_project.components.report.ReportComponent` line with
+Check `reports/<report_id>/defs.yaml` in every local and shared folder,
+including copies of bundled examples. Replace the top-level
+`type: my_project.components.report.ReportComponent` with
 
-   ```yaml
-   type: report_workbench.components.report.ReportComponent
-   ```
+```yaml
+type: report_workbench.components.report.ReportComponent
+```
 
-   This rename alone leaves `attributes` and `settings.json` unchanged. New reports and saves already use the new path.
-3. Leave `execution/active.json`, `execution/snapshots/` and `runs/` intact.
-   Workbench starts without loading the previous report. On the next run it
-   builds a new snapshot for the current component format. Use the original
-   release if you need to load an old snapshot directly.
-4. Review the [configuration version](REPORTS.md#configuration-versions).
-   After updating the settings, add `schema_version: "0.1"` under `attributes`
-   in `defs.yaml`. Refresh the library and verify the report is ready. Run a
-   known test period in a separate sandbox and check the generated workbook.
+The rename leaves `attributes` and `settings.json` unchanged. The new
+package requires a matching launcher. Use the original release to load
+an older snapshot directly.
+
+## Provider filenames
+
+Existing managed publication receipts remain usable. Older local runs
+may have saved only the provider's file type. Refresh each affected
+source once before a downstream-only rerun so Workbench records its actual
+filename, type and checksum. Workbench does not migrate type-only records.
+
+## Excel bindings
+
+Remove `table_bindings`, `row_bindings` and `scalar_bindings` from every
+`excel_report`, including empty maps. Update the corresponding Excel templates
+manually. For a source checkout, use a sibling `../excel-template-writer`
+that supports preserving missing repeat blocks. Refresh the installation
+with `uv sync --locked --reinstall-package excel-template-writer`. Packaged
+users need a build that includes that writer.
+
+### Replace each query
+
+| Old binding | Action | New workbook expression |
+| --- | --- | --- |
+| Table selecting a whole import | Connect the import directly to the report | `{% for row in inputs.sales %}` ... `{{ row.region }}` ... `{% endfor %}` |
+| Table filtering, sorting or joining | Create a SQL transform with each input connected and `expected_output: table` | `{% for row in processed.regional_sales %}` ... `{% endfor %}` |
+| Row selecting one region | Set `expected_output: single_row` on the filtered transform | `{{ processed.selected_region.actual_sales }}` |
+| Scalar summing sales | Give the aggregate a column alias and set `expected_output: single_row` | `{{ processed.totals.total_sales }}` |
+
+For example, move the query for `{{ total_sales }}` to `dbt/models/totals.sql`.
+
+```sql
+select coalesce(sum(sales_amount), 0) as total_sales
+from processed.regional_sales
+```
+
+If `summary` produces `processed.regional_sales` and the report needs the rows
+as well as their total, include both direct dependencies under `attributes.steps`.
+
+```yaml
+totals:
+  type: dbt_table
+  dbt_model: totals
+  target_table: processed.totals
+  depends_on: [summary]
+  expected_output: single_row
+
+report:
+  type: excel_report
+  depends_on: [summary, totals]
+  template_path: template.xlsx
+  output_filename: monthly_sales.xlsx
+  missing_output: preserve
+```
+
+Remove all three old binding keys. Dependencies use step IDs. Excel expressions
+use the exact destination names, including the schema. Only direct inputs are
+visible. If separate consumers need different shapes, use separate transforms.
+For lookups, avoid `LIMIT 1` when duplicates should fail validation. SQL models
+use dbt variables `partition_start`, `partition_end` and, for a configured variant,
+`variant` in place of `$partition_start`, `$partition_end` and `$variant`.
+See [the dbt profile and model setup](DBT.md). Excel retains `{{ report_name }}`,
+`{{ partition }}` and, for variants, `{{ run.variant }}`.
 
 ## Windows deployment and scripts
 
@@ -48,6 +106,33 @@ before running a report in the updated application.
 - The [delivery test](PACKAGING.md#maintainer-publication-and-rollback) expects
   both archives to support the Workbench module paths. Its JSON receipt now
   reports `saved_report_type` in place of `saved_report_compatible`.
+
+## Check the version
+
+Review the [report configuration](REPORTS.md#configuration-versions).
+After updating the definition, set `schema_version: "0.1"` under `attributes`
+in `defs.yaml`. Verify the report opens after **Reports → Refresh reports**.
+Workbench leaves unversioned reports read-only. Test in a separate sandbox.
+
+## Verify before delivery
+
+- Run the complete graph in a test copy with delivery disabled. Expand
+  **Available tables** in the report node and compare the columns with each
+  workbook sheet. Try `missing_output: error` to catch leftover names.
+- Compare row counts, order, totals and Excel types with a known good period.
+  The updated [monthly example](../src/report_workbench/examples/monthly_sales)
+  produces nine workbooks including the source copy and previews. October 2026
+  totals 1400 and November totals 200.
+- Check zero and duplicate matches for single-row lookups. Both fail the SQL
+  node and skip dependent transforms. Workbench can still publish a partial
+  workbook. Staging and rollback can temporarily require space for two extra
+  copies of the period database.
+- Choose the missing-output policy before enabling delivery. The default
+  `preserve` leaves unresolved output tags and repeat blocks in the workbook.
+  `blank` clears them and `error` fails the render. Check the
+  [publication defaults](REPORTS.md#publication-and-freshness). Workbench
+  reserves `.partial.xlsx` for incomplete reports and delivers complete files
+  only by default. Rebuild old tables with a full run to record their versions.
 
 ## Rollback
 

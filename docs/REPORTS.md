@@ -4,7 +4,7 @@ Each report folder contains one `defs.yaml` using `ReportComponent`. The report
 owns its stable identity; its steps contain processing settings and local
 dependencies. The same shape lets a future UI supply report identity once.
 Use the Workbench component path below for new and existing reports.
-See the [migration handoff](WORKBENCH-MIGRATION.md) for older definitions.
+See the [upgrade guide](WORKBENCH-MIGRATION.md) for older definitions.
 
 ```yaml
 # One report identity, named steps, and one DuckDB database per month.
@@ -102,8 +102,8 @@ Viewing a report leaves the definition unchanged.
    use a Workbench release that supports it. Never lower the version to bypass
    the check.
 2. For older or unversioned reports, compare the file with the current example
-   above. Check the [component path](WORKBENCH-MIGRATION.md) and
-   [replace legacy SQL binding maps](TABLE-BINDING-MIGRATION.md), including
+   above. Check the [component path](WORKBENCH-MIGRATION.md#package-name) and
+   [replace legacy SQL binding maps](WORKBENCH-MIGRATION.md#excel-bindings), including
    empty maps. Review template expressions and publication settings.
 3. Once the report conforms, set `schema_version: "0.1"` under `attributes`.
    Save the YAML externally and choose **Reports → Refresh reports**. Run a
@@ -768,7 +768,7 @@ workbook as a complete result.
   directly still follows Dagster's normal dependency rules. There is no automatic
   retry of failed producers or scheduled publication in this phase.
 
-See [migrating SQL bindings](TABLE-BINDING-MIGRATION.md) and
+See [migrating SQL bindings](WORKBENCH-MIGRATION.md#excel-bindings) and
 [report settings and run details](UI.md#publication-settings).
 
 ## Migrating standalone component configuration

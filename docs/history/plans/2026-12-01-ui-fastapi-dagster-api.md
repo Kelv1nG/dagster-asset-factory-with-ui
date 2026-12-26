@@ -342,7 +342,7 @@ while report editing/running controls are busy. Retain selected-node inspection.
 **Files:** modify `packaging_smoke.py`, `release_artifacts.py`, `tools/build_release.py`
 only if needed, `packaging/launcher/Workbench.psm1`, `packaging/tests/launcher.tests.ps1`,
 `tests/test_api_runtime.py`, `tests/test_release_build.py`, and
-`docs/{HOW_IT_WORKS,UI,PACKAGING,WINDOWS_QUICKSTART}.md`.
+`docs/ARCHITECTURE.MD` and `docs/{UI,PACKAGING,WINDOWS_QUICKSTART}.md`.
 
 **Interfaces:** existing launcher entry points, bundled imports and app identity
 remain; source and packaged launches default to native Dagster after these gates.

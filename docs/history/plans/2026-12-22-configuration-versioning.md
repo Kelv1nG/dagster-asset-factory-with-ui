@@ -6,7 +6,7 @@
 
 **Stack** Python, PyYAML, FastAPI, Dagster, Angular, unittest and Node tests.
 
-**Spec** [Phase 2.1](../../todo/02.1-configuration-versioning.md)
+**Spec** [Phase 2.1](../../REPORTS.md#configuration-versions)
 
 ## Constraints
 
