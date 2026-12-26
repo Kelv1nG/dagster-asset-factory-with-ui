@@ -63,4 +63,5 @@ preserve prior results and suggest fewer fields, aggregation or keeping JSON.
 - Test each limit and one unit beyond, including a changed API response after preview.
 - Verify existing definitions stay nested without edits and previews make no requests.
 
-See [implementation tasks 6 and 7](../superpowers/plans/2026-12-23-api-table.md#6-later--project-selected-object-fields).
+See the [design and examples](../superpowers/specs/2026-12-23-api-table-design.md)
+and [implementation tasks 6 and 7](../history/plans/2026-12-23-api-table.md#6-later--project-selected-object-fields).

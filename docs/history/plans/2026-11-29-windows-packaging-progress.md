@@ -1,7 +1,7 @@
 # Packaging execution ledger
 
-Plan: `docs/superpowers/plans/2026-11-29-windows-packaging.md`.
-Spec: `docs/superpowers/specs/2026-11-29-windows-packaging-design.md`.
+Plan: `docs/history/plans/2026-11-29-windows-packaging.md`.
+Spec: `docs/history/specs/2026-11-29-windows-packaging-design.md`.
 Goal: implement the full Windows packaging, launch, update, and publication flow.
 
 ## Current status

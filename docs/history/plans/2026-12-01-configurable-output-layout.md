@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python 3.12, pathlib, atomic JSON receipts, FastAPI, Dagster 1.13.30, Svelte 5; no new dependencies.
 
-**Spec:** `docs/superpowers/specs/2026-12-01-configurable-output-layout-design.md`
+**Spec:** `docs/history/specs/2026-12-01-configurable-output-layout-design.md`
 
 ## Global Constraints
 

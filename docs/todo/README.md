@@ -1,31 +1,65 @@
 # Reporting roadmap
 
-Phase 1 connected tables directly to Excel templates. [Phase 2](02-partial-publication.md)
-added [partial publication and freshness checks](../REPORTS.md#publication-and-freshness).
+**Next up is [Phase 2.2 — Selective asset execution](02.2-selective-asset-execution.md).**
+Start with **Run selected** so an analyst can rebuild several nodes in one
+launch. The [implementation plan](../superpowers/plans/2026-12-26-selective-asset-execution.md)
+covers acceptance tests, then upstream, downstream and manual failure retries.
 
-## Development period — experimental schemas (0.x)
+See the [changelog](../../CHANGELOG.md) for completed milestones and
+[upgrade guide](../WORKBENCH-MIGRATION.md) for changes to saved reports.
 
-1. [Phase 2.1 — Configuration versioning](02.1-configuration-versioning.md) (implemented)
+## Execution milestones
+
+1. [Phase 2.2 — Selective asset execution](02.2-selective-asset-execution.md)
 2. [Phase 3 — Report cycles, retries and revisions](03-report-cycles.md)
 3. [Phase 4 — Scheduling and unattended execution](04-scheduling.md)
+4. [Stable configuration baseline](stable-configuration-baseline.md) after Phase 4
 
-During development, breaking configuration changes may require manual updates.
-Document each change and update examples and compatibility tests. Schema versions
-advance when the report format changes, independently of phase numbers and
-Workbench releases.
+Manual and scheduled runs should share the same execution rules. Reports
+supply defaults, nodes can override applicable settings and schedules supply
+the time window. Show effective values beside inherited settings.
 
-Use the same execution rules for manual and scheduled work. The report owns
-defaults, a node can override applicable defaults, and a schedule supplies the
-time window. Show effective values beside inherited settings.
+## Decisions for report cycles
 
-## After Phase 4 — stable configuration baseline (v1.0)
+- [ ] Decide which inputs each workbook requires. Partial mode currently treats
+  every direct input as optional. Two workbooks may depend on the same producer
+  with different requirements.
+- [ ] Decide whether a deadline can waive a required input. Record any waiver
+  on the publication. Define what happens to a running attempt at cutoff.
+- [ ] Set retention rules for revisions, execution snapshots and cached releases.
+  Protect active work, downloadable revisions and rollback targets.
 
-The [stable configuration baseline](stable-configuration-baseline.md) is a
-separate milestone after scheduling is complete. Review the full report format
-and publish schema v1.0 as the first supported baseline.
+## Deferred work
 
-## Future releases — migration support required
+These items have no assigned phase. Check them when planning the relevant feature.
 
-Every incompatible change after v1.0 must ship with a documented, tested
-migration path for reports using earlier stable schemas. This commitment
-starts with v1.0 and excludes experimental 0.x and unversioned reports.
+| Area | Next decision or test |
+| --- | --- |
+| API imports | [Select nested fields and expand a list](api-table-unnesting.md) with bounded row and cell counts. |
+| Report catalog | [Save reusable groups, search configuration fields and evaluate pinned or recent shortcuts](../history/plans/2026-12-09-reports-and-batch-runs.md#follow-ups-to-iterate-on). |
+| Step definitions | [Review the built-in step catalog](../history/plans/2026-12-12-workbench-structure.md) and unify lookup, settings and output classification where they still diverge. |
+| Validation | Evaluate basic asset checks for required values, row counts, uniqueness and reconciliations. Decide how a failed check affects publication. |
+| Diagnostics | Identify errors that still need consistent messages across the worker, API and editor. |
+| Delivery | Decide whether to offer application-wide delivery defaults. Keep delivery opt-in per workbook meanwhile. |
+| Shared reports | Evaluate approval and publication of shared definitions separately from workbook delivery. Revisit cross-machine coordination and failover if needed. |
+| Performance | Measure large inspection exports before changing the Excel export path. |
+
+## Deployment checks
+
+- [ ] Verify [workplace package approval and Excel opening](../history/plans/2026-12-12-angular-migration.md) on the deployment share.
+- [ ] Complete [Windows rollout checks](../PACKAGING.md) on a clean standard-user
+  machine. Test UNC/SMB permissions, locking, offline reopening, updates and
+  rollback. Record evidence separately from local test results.
+
+## Configuration support
+
+During 0.x, document breaking changes and update examples and compatibility
+tests. Manual updates may be required. Report schema versions advance
+independently of Workbench releases and roadmap phases.
+
+After Phase 4, review the full format before publishing schema v1.0 as the
+first supported baseline. Every incompatible change after v1.0 needs a tested,
+documented migration path for earlier stable reports. Experimental 0.x and
+unversioned reports are outside that commitment. Revisit
+[migration design options](../superpowers/specs/2026-12-22-configuration-migrations-design.md)
+for upgrade previews, backups, rollback and bulk migration tools.

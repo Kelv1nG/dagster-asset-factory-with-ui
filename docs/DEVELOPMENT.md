@@ -14,6 +14,29 @@ Document a public behavior change before implementing it. Keep examples, tests,
 and the specification consistent with the final behavior. Historical plans record
 the decisions that produced a change; they do not supersede the current contract.
 
+## Documentation lifecycle
+
+| Location | What belongs here |
+| --- | --- |
+| [README](../README.md) and `docs/` | Current behavior, setup, [architecture](ARCHITECTURE.MD), contracts and [upgrade instructions](WORKBENCH-MIGRATION.md) |
+| [Roadmap](todo/README.md) | Open decisions, acceptance criteria and deferred work |
+| `docs/superpowers/plans/` | Active implementation tasks |
+| `docs/superpowers/specs/` | Active designs and explicitly deferred designs linked from the roadmap |
+| [Changelog](../CHANGELOG.md) | Shipped features, breaking changes, migration links and relevant commit or PR IDs |
+
+Before implementation, mark proposed behavior as planned. When a feature
+ships, update the applicable guides, examples and tests. Record the change
+in the changelog and transfer unfinished decisions to the roadmap. Remove
+completed plans and superseded specs once their useful details are preserved.
+Check links and references in scripts before removing files. Git retains
+committed versions. Preserve any unique local notes before removing a draft.
+
+The [historical records](history/) retained from the initial cleanup include
+deployment evidence and earlier design decisions. Their checklists describe
+the work at the time. Use the roadmap to decide what remains open.
+To inspect a removed tracked file, run `git log --all -- path/to/file.md`
+and `git show <commit>:path/to/file.md` with a commit that contains it.
+
 ## Workflow
 
 1. Read the relevant specifications and repository instructions. Use the applicable

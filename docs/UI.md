@@ -1,7 +1,7 @@
-# Analyst sandbox prototype
+# Report Workbench analyst guide
 
 For an explanation of how the browser, API, report workers, and Dagster interact,
-see [how the app works](HOW_IT_WORKS.md).
+see [how the app works](ARCHITECTURE.MD).
 
 The app runs locally with a compiled Angular UI. The packaged Windows entry point
 is **Open Workbench.cmd**, followed by its local desktop shortcut; Python and app
@@ -468,7 +468,7 @@ must contain all required months; folder naming does not aggregate data.
 - **Missing template values** defaults to **Preserve template text**. Choose
   **Leave blank** or **Fail report** as needed. See [publication settings](#publication-settings).
   Move existing report queries into SQL transforms
-  using the [migration guide](TABLE-BINDING-MIGRATION.md).
+  using the [migration guide](WORKBENCH-MIGRATION.md#excel-bindings).
 - Select a node and choose **Rename** to change its asset name after creation.
   Source links and step dependencies follow the new name. Its workbook filename,
   destination table, SQL model name, and report output filename stay as configured.

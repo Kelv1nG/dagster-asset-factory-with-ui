@@ -198,7 +198,9 @@ cannot turn a Linux test run into Windows acceptance evidence.
 Before rollout, verify a standard-user Windows run without installed development
 tools or internet, then UNC publication/launch, offline reopening, duplicate
 launches, concurrent old/new releases, and rollback using the completed bootstrap.
-The full design and execution ledger are under `docs/superpowers/`.
+See the original [packaging design](history/specs/2026-11-29-windows-packaging-design.md)
+and [verification ledger](history/plans/2026-11-29-windows-packaging-progress.md)
+for historical results. Use the checks below for the current release.
 
 Run the authored Windows checks from built-in Windows PowerShell:
 
@@ -236,7 +238,7 @@ Build `0.1.0-20261201.6` passed relocated full-report, single-asset, cancellatio
 and rerun acceptance, verified six workbooks and total 1400, retained run build
 identity and left the runtime unchanged. Its ZIP is 230,201,743 bytes (219.54 MiB).
 Native and delivery receipts are beside that archive under `dist/releases/`.
-See the [integration verification record](superpowers/plans/2026-12-01-ui-fastapi-dagster-api-progress.md)
+See the [integration verification record](history/plans/2026-12-01-ui-fastapi-dagster-api-progress.md)
 for timings, decisions and the remaining rollout checks.
 
 ## API imports
