@@ -46,5 +46,5 @@ if __name__ == "__main__":
     except FileExistsError:
         parser.error("Choose a new folder. The destination already exists.")
     print(
-        f'Open the demo with uv run python -m report_workbench.ui --workspace "{args.directory.resolve()}"'
+        f'Open the demo with uv run python -m report_workbench --workspace "{args.directory.resolve()}"'
     )

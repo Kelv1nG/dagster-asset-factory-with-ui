@@ -16,10 +16,11 @@ dependencies. See [Windows packaging](docs/PACKAGING.md) for build, publication,
 and native acceptance instructions. Local Windows automation has passed;
 UNC/SMB and manual desktop/browser acceptance remain pending.
 
-For source development:
-
-Run `uv run python -m report_workbench.ui --workspace ./analyst-sandbox` to open the
-custom report editor. On Windows, double-click `launch-ui.bat` after installing
+From a source checkout, run `uv run python -m report_workbench` to open the
+editor in `./analyst-sandbox`. Use `--workspace <folder>` to choose another sandbox
+or `--help` for all options. The [startup guide](docs/ARCHITECTURE.MD#application-startup)
+traces the Python entry point through to the first report run.
+On Windows, double-click `launch-ui.bat` after installing
 the project dependencies. Copy an archived example into your workspace to try it.
 Workbench supports editable nodes and dependencies and runs reports with progress,
 asset outputs, and persistent history. **Run report** runs the graph; select a node

@@ -457,7 +457,7 @@ New-Item -ItemType Directory -Force -Path $reports | Out-Null
 if (!(Test-Path "$reports\source_demo")) {
     Copy-Item "$examples\source_demo" $reports -Recurse
 }
-uv run --no-sync --with "$examples\json_source" --with "$examples\workbook_source" python -m report_workbench.ui --workspace .\.cache\source-demo
+uv run --no-sync --with "$examples\json_source" --with "$examples\workbook_source" python -m report_workbench --workspace .\.cache\source-demo
 ```
 
 Open **source_demo** and select **feed** → **Run this asset** to download
