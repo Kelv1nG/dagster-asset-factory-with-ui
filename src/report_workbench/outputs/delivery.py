@@ -31,7 +31,7 @@ from report_workbench.reports.period_headers import (
     resolve_raw_period_path,
     resolve_report_filename,
 )
-from report_workbench.runtime.filesystem import atomic_text, reference_path
+from report_workbench.runtime.filesystem import reference_path, write_runtime_state
 from report_workbench.runtime.windows_dfs import cached_dfs_targets
 
 
@@ -323,7 +323,7 @@ class DeliveryStore:
             return None
 
     def _write(self, receipt: dict) -> None:
-        atomic_text(
+        write_runtime_state(
             self._receipt_path(receipt["run_id"], receipt["asset_id"]),
             json.dumps(receipt),
         )

@@ -45,7 +45,7 @@ class ExecutionServiceTest(unittest.TestCase):
         entry["status"] = "SUCCESS"
         conflict = PermissionError("Journal open by another process")
         conflict.winerror = 5
-        target = "report_workbench.dagster_backend.execution.atomic_text"
+        target = "report_workbench.runtime.filesystem.atomic_text"
 
         attempts = [conflict]
 

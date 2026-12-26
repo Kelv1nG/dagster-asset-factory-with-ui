@@ -1,6 +1,7 @@
 """Resolve authored paths and replace individual text files atomically."""
 
 import shutil
+import time
 from pathlib import Path
 from uuid import uuid4
 
@@ -35,3 +36,16 @@ def atomic_text(path: Path, content: str, *, create_parent: bool = True) -> None
         temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def write_runtime_state(path: Path, content: str) -> None:
+    """Replace a journal or receipt that another process may be polling."""
+    # An open Windows reader can briefly prevent atomic replacement.
+    for delay in (0.01, 0.02, 0.04, 0.08, 0.16, 0):
+        try:
+            atomic_text(path, content)
+            return
+        except PermissionError as error:
+            if not delay or getattr(error, "winerror", None) not in {5, 32}:
+                raise
+            time.sleep(delay)

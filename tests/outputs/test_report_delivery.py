@@ -17,6 +17,33 @@ from report_workbench.reports.library import write_configuration
 
 
 class ReportDeliveryTest(unittest.TestCase):
+    def test_reader_cannot_leave_a_completed_delivery_marked_interrupted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = DeliveryStore(Path(directory))
+            run_id = "a" * 32
+            receipt = {
+                "run_id": run_id,
+                "asset_id": "report",
+                "path": str(Path(directory) / "sales.xlsx"),
+                "status": "copying",
+            }
+            store._write(receipt)
+            path = store._receipt_path(run_id, "report")
+            replace = Path.replace
+            with path.open("rb") as reader:
+
+                def replace_during_poll(source, target):
+                    try:
+                        return replace(source, target)
+                    finally:
+                        # Release the reader after the first replacement attempt.
+                        reader.close()
+
+                with patch.object(Path, "replace", replace_during_poll):
+                    store._write({**receipt, "status": "delivered"})
+            results = store.statuses(run_id, {"report": {}}, terminal=True)
+            self.assertEqual([item["status"] for item in results], ["delivered"])
+
     @unittest.skipUnless(os.name == "nt", "Windows network paths")
     def test_network_alias_verified_by_directory_identity_without_dfs_cache(self):
         configured_folder = Path(r"\\namespace\team\Accounts")
