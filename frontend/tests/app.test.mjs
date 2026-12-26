@@ -960,6 +960,7 @@ test('SQL checks keep their own run action, comparison input and dotted card', a
   const app = await openApp();
   try {
     await app.click('[aria-label="Configure raw"]');
+    assert.equal(app.document.querySelector('.inspector-content > wb-sql-checks:last-child #asset-checks')?.open, false);
     await app.click('#asset-checks summary');
     await editInput(app, '#asset-checks input', 'sales_tie');
     await editInput(app, '#asset-checks select', 'value', 'change');
@@ -971,6 +972,7 @@ test('SQL checks keep their own run action, comparison input and dotted card', a
     await app.click('[aria-label="Configure summary"]');
     await app.click('[data-node="raw"] .check-card');
     await waitFor(() => app.byId('asset-checks')?.open);
+    assert.equal(app.document.activeElement, app.document.querySelector('#asset-checks summary'));
     assert.equal(app.document.querySelectorAll('.edges path[stroke-dasharray]').length, 1);
     assert.equal(app.byId('run-selected').disabled, true);
     await app.click('#asset-checks .actions .primary');
