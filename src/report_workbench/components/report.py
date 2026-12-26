@@ -1,6 +1,5 @@
 """Build a report's asset graph from named steps sharing one report identity."""
 
-import hashlib
 import json
 import os
 from dataclasses import replace
@@ -39,6 +38,11 @@ from report_workbench.components.dbt_table import (
 from report_workbench.components.email_table import EmailTableStep
 from report_workbench.components.excel_report import ExcelReportStep, template_table
 from report_workbench.components.excel_table import ExcelTableStep
+from report_workbench.components.sql_check import (
+    Checks,
+    build_check,
+    check_dependencies,
+)
 from report_workbench.domain.artifacts import Artifact
 from report_workbench.domain.identifiers import identifier, table_identifier
 from report_workbench.domain.periods import PeriodType
@@ -48,6 +52,7 @@ from report_workbench.execution.context import (
     ValidatedPaths,
     component_definitions,
 )
+from report_workbench.execution.sql_checks import table_signature
 from report_workbench.ingestion.outlook.publication import (
     fetch_attachment,
     fetch_outlook_mail,
@@ -179,18 +184,6 @@ def _run_addon(
     return metadata
 
 
-def table_signature(connection, table: str) -> tuple[list[str], str]:
-    """Fingerprint ordered, typed rows without keeping a second table in memory."""
-    result = connection.execute(f"SELECT * FROM {table_identifier(table)}")
-    columns = [column[0] for column in result.description]
-    digest = hashlib.sha256(
-        repr([(c[0], str(c[1])) for c in result.description]).encode()
-    )
-    while rows := result.fetchmany(2048):
-        digest.update(repr(rows).encode())
-    return columns, digest.hexdigest()
-
-
 class ReportOutputStorage(dg.Model, dg.Resolvable):
     root: str | None = None
     layout: str | None = None
@@ -225,6 +218,14 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
     output_storage: ReportOutputStorage | None = None
     publication: PublicationSettings = Field(default_factory=PublicationSettings)
     sources: dict[str, ReportSource] = Field(default_factory=dict)
+    checks: Annotated[
+        Checks,
+        dg.Resolver(
+            lambda _context, value: value,
+            model_field_type=Checks,
+            inject_before_resolve=False,
+        ),
+    ] = Field(default_factory=dict)
     steps: Annotated[
         dict[str, ReportStep],
         dg.Resolver(
@@ -671,7 +672,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
         # Check the whole graph before creating assets; YAML order is immaterial.
         graph = {name: step.depends_on for name, step in self.steps.items()}
         try:
-            tuple(TopologicalSorter(graph).static_order())
+            ordered = tuple(TopologicalSorter(graph).static_order())
         except CycleError as error:
             raise ValueError(
                 f"Report dependencies contain a cycle: {error.args[1]}"
@@ -722,7 +723,27 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
         validate_paths = partial(
             self._validate_paths, base_path=context.path, registry=registry
         )
+        gates = check_dependencies(self.checks, declared_tables, graph, ordered)
         definitions = []
+        if self.checks:
+            definitions.append(
+                dg.Definitions(
+                    asset_checks=[
+                        build_check(
+                            self.report_id,
+                            target,
+                            name,
+                            rule,
+                            declared_tables,
+                            self.period_type,
+                            self.variants,
+                            storage,
+                        )
+                        for target, rules in self.checks.items()
+                        for name, rule in rules.items()
+                    ]
+                )
+            )
         for name, source in self.sources.items():
             dependencies = []
             if source.addon:
@@ -781,6 +802,10 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 else dg.AssetKey([self.report_id, upstream])
                 for upstream in parents[name]
             ]
+            dependencies.extend(
+                dg.AssetKey([self.report_id, key])
+                for key in sorted(gates[name].difference(parents[name]))
+            )
             run_kwargs: dict[str, Any] = {
                 "asset_name": name,
                 "base_path": context.path,
