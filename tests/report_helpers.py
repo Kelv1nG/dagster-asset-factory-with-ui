@@ -2,7 +2,8 @@ import os
 from datetime import UTC, datetime
 from pathlib import Path
 
-from report_workbench.report_workspace import PROJECT_ROOT, ReportWorkspace
+from report_workbench.execution.context import ReportWorkspace
+from report_workbench.runtime.filesystem import PROJECT_ROOT
 from report_workbench.workspace import Workspace
 
 
