@@ -1,11 +1,8 @@
 """Real local Dagster test services with owned process cleanup and bounded waits."""
 
 import json
-import os
 import shutil
-import signal
 import socket
-import subprocess
 import sys
 import tempfile
 import time
@@ -15,6 +12,9 @@ from urllib.request import ProxyHandler, Request, build_opener
 import psutil
 import yaml
 from dagster_graphql import DagsterGraphQLClient
+
+from report_workbench.dagster_backend.owned_process import OwnedProcessTree
+from report_workbench.dagster_backend.runtime import dagster_environment
 
 REPOSITORY = "__repository__"
 SELECTOR = '{repositoryLocationName:"workbench",repositoryName:"__repository__",pipelineName:"workbench_report"}'
@@ -84,7 +84,7 @@ class DagsterHarness:
             self.url = f"http://127.0.0.1:{self.port}"
             self.log = (self.root / "service.log").open("w", encoding="utf-8")
             started = time.monotonic()
-            self.process = subprocess.Popen(
+            self.process = OwnedProcessTree.start(
                 [
                     sys.executable,
                     "-m",
@@ -96,18 +96,9 @@ class DagsterHarness:
                     "-w",
                     str(config),
                 ],
-                env={
-                    **os.environ,
-                    "DAGSTER_HOME": str(state),
-                    "PYTHONLEGACYWINDOWSSTDIO": "1",
-                    "PYTHONUTF8": "1",
-                },
+                cwd=Path.cwd(),
+                env=dagster_environment(state),
                 stdout=self.log,
-                stderr=subprocess.STDOUT,
-                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP
-                if os.name == "nt"
-                else 0,
-                start_new_session=os.name != "nt",
             )
             deadline = time.monotonic() + 75
             while time.monotonic() < deadline:
@@ -272,16 +263,8 @@ class DagsterHarness:
         )
 
     def __exit__(self, *_):
-        if self.process and self.process.poll() is None:
-            if os.name == "nt":
-                subprocess.run(
-                    ["taskkill", "/PID", str(self.process.pid), "/T", "/F"],
-                    check=False,
-                    capture_output=True,
-                )
-            else:
-                os.killpg(self.process.pid, signal.SIGTERM)
-            self.process.wait(timeout=15)
+        if self.process:
+            self.process.close()
         if self.log:
             self.log.close()
             destination = Path.cwd() / ".cache/dagster-feasibility-service.log"

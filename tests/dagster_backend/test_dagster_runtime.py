@@ -1,6 +1,7 @@
 """Native services keep loopback identity and clean up independently."""
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,10 +12,28 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 import yaml
 
-from report_workbench.dagster_backend.runtime import DagsterRuntime
+from report_workbench.dagster_backend.runtime import DagsterRuntime, dagster_environment
 
 
 class DagsterRuntimeTest(unittest.TestCase):
+    def test_grpc_defaults_are_local_to_the_windows_service_and_allow_overrides(self):
+        with patch.dict(os.environ):
+            os.environ.pop("GRPC_EXPERIMENTS", None)
+            env = dagster_environment(Path("state"))
+            self.assertNotIn("GRPC_EXPERIMENTS", os.environ)
+            if os.name == "nt":
+                self.assertEqual(
+                    env["GRPC_EXPERIMENTS"],
+                    "-event_engine_client,-event_engine_listener",
+                )
+            else:
+                self.assertNotIn("GRPC_EXPERIMENTS", env)
+            os.environ["GRPC_EXPERIMENTS"] = "event_engine_client"
+            self.assertEqual(
+                dagster_environment(Path("state"))["GRPC_EXPERIMENTS"],
+                "event_engine_client",
+            )
+
     def test_independent_services_bootstrap_and_close_owned_trees(self):
         with tempfile.TemporaryDirectory(prefix="native runtimes ñ ") as directory:
             first = DagsterRuntime(Path(directory) / "first")

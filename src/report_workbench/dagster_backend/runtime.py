@@ -26,6 +26,31 @@ defs = dg.Definitions()
 """
 
 
+def dagster_environment(
+    state: Path, addons: AddOnRegistry | None = None
+) -> dict[str, str]:
+    """Build the private service environment without changing the app's settings."""
+    env = {
+        **runtime_environment(addons=addons),
+        "DAGSTER_HOME": str(state),
+        "PYTHONUTF8": "1",
+    }
+    # Native code locations use local gRPC as well as HTTP. Preserve proxy
+    # settings for external data, but never proxy this private deployment.
+    for name in ("no_proxy", "no_grpc_proxy"):
+        existing = [value for key, value in env.items() if key.lower() == name]
+        env = {key: value for key, value in env.items() if key.lower() != name}
+        env[name] = ",".join([*existing, "127.0.0.1", "localhost", "::1"])
+    if os.name == "nt":
+        env["PYTHONLEGACYWINDOWSSTDIO"] = "1"
+        # grpcio's Windows event engine can crash the webserver with
+        # STATUS_INVALID_HANDLE during local code-location calls.
+        env.setdefault(
+            "GRPC_EXPERIMENTS", "-event_engine_client,-event_engine_listener"
+        )
+    return env
+
+
 class DagsterRuntime:
     def __init__(
         self,
@@ -107,20 +132,8 @@ class DagsterRuntime:
         with socket.create_server(("127.0.0.1", 0)) as listener:
             port = listener.getsockname()[1]
         flags = ["-I", "-B", "-X", "utf8"] if read_build()["packaged"] else []
-        env = {
-            **runtime_environment(addons=self.addons),
-            "DAGSTER_HOME": str(state),
-            "PYTHONUTF8": "1",
-        }
-        # Native code locations use local gRPC as well as HTTP. Preserve proxy
-        # settings for external data, but never proxy this private deployment.
-        for name in ("no_proxy", "no_grpc_proxy"):
-            existing = [value for key, value in env.items() if key.lower() == name]
-            env = {key: value for key, value in env.items() if key.lower() != name}
-            env[name] = ",".join([*existing, "127.0.0.1", "localhost", "::1"])
+        env = dagster_environment(state, self.addons)
         private_prefix = "/engine-" + uuid4().hex
-        if os.name == "nt":
-            env["PYTHONLEGACYWINDOWSSTDIO"] = "1"
         self.log = (folder / "service.log").open("a", encoding="utf-8")
         try:
             self.process = OwnedProcessTree.start(

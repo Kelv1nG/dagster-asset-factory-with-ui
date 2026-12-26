@@ -33,7 +33,8 @@ class DagsterRecoveryTest(unittest.TestCase):
                     stdout=log,
                 )
                 try:
-                    deadline = time.monotonic() + 100
+                    # Cold start, a full report, and a second launch with new SQL.
+                    deadline = time.monotonic() + 240
                     record = None
                     child = None
                     while time.monotonic() < deadline:

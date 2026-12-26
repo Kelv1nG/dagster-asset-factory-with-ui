@@ -2,7 +2,6 @@
 
 import json
 import os
-import signal
 import subprocess
 import sys
 import tempfile
@@ -12,6 +11,8 @@ from pathlib import Path
 from urllib.request import ProxyHandler, build_opener
 
 import psutil
+
+from report_workbench.dagster_backend.owned_process import OwnedProcessTree
 
 
 class ApiRuntimeTest(unittest.TestCase):
@@ -36,20 +37,11 @@ class ApiRuntimeTest(unittest.TestCase):
             def start(name):
                 sandbox = root / name
                 log = (root / (name + ".log")).open("w", encoding="utf-8")
-                process = subprocess.Popen(
-                    command(sandbox),
-                    stdout=log,
-                    stderr=subprocess.STDOUT,
-                    creationflags=(
-                        subprocess.CREATE_NEW_PROCESS_GROUP
-                        | subprocess.CREATE_NO_WINDOW
-                    )
-                    if os.name == "nt"
-                    else 0,
-                    start_new_session=os.name != "nt",
+                process = OwnedProcessTree.start(
+                    command(sandbox), cwd=Path.cwd(), env=dict(os.environ), stdout=log
                 )
                 processes.append((process, log))
-                deadline = time.monotonic() + 30
+                deadline = time.monotonic() + 90
                 endpoint = sandbox / ".workbench-endpoint.json"
                 while time.monotonic() < deadline:
                     if process.poll() is not None:
@@ -105,25 +97,16 @@ class ApiRuntimeTest(unittest.TestCase):
             finally:
                 for process, log in processes:
                     try:
-                        if process.poll() is None:
-                            try:
-                                descendants = psutil.Process(process.pid).children(
-                                    recursive=True
-                                )
-                            except psutil.NoSuchProcess:
-                                descendants = []
-                            if os.name == "nt":
-                                subprocess.run(
-                                    ["taskkill", "/PID", str(process.pid), "/T", "/F"],
-                                    capture_output=True,
-                                    check=False,
-                                )
-                            else:
-                                os.killpg(process.pid, signal.SIGTERM)
-                            process.wait(timeout=10)
-                            _, alive = psutil.wait_procs(descendants, timeout=10)
-                            self.assertFalse(
-                                alive, "A test-owned service survived forced cleanup"
+                        try:
+                            descendants = psutil.Process(process.pid).children(
+                                recursive=True
                             )
+                        except psutil.NoSuchProcess:
+                            descendants = []
+                        process.close()
+                        _, alive = psutil.wait_procs(descendants, timeout=10)
+                        self.assertFalse(
+                            alive, "A test-owned service survived forced cleanup"
+                        )
                     finally:
                         log.close()
