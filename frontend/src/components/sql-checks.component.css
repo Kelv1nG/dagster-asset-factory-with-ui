@@ -1,0 +1,17 @@
+:host { display: block; min-width: 0; margin: 8px 0 16px; }
+#asset-checks { border: 1px dashed var(--node-border); border-radius: 6px; background: var(--surface-raised); }
+summary { padding: 10px 12px; cursor: pointer; font-size: 13px; font-weight: 600; }
+summary span { float: right; color: var(--muted); }
+.body, section { display: grid; gap: 10px; min-width: 0; padding: 0 12px 12px; }
+section { padding: 12px 0; border-block: 1px solid var(--border); }
+header, .actions { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+p, small, label, b, th, td { font-size: 12px; line-height: 1.5; margin: 0; }
+small, p { color: var(--muted); }
+.failed { color: var(--danger); }
+strong, small, p { overflow-wrap: anywhere; }
+.inputs summary { padding: 0; font-size: 12px; }
+.inputs label { display: block; margin-top: 6px; overflow-wrap: anywhere; }
+textarea { font: 12px/1.5 Consolas, monospace; resize: vertical; min-height: 90px; }
+.sample { overflow: auto; max-height: 220px; }
+table { border-collapse: collapse; }
+th, td { border: 1px solid var(--border); padding: 4px 6px; white-space: nowrap; text-align: left; }

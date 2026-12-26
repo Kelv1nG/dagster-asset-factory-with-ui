@@ -10,6 +10,19 @@ const registry = nodeTypes([
   { id: 'consume', input_types: ['xlsx'] },
   { id: 'parse', input_types: ['json'], output_types: ['json'] },
 ]);
+test('checks follow renamed steps and cannot be orphaned by deletion', () => {
+  const config = sample();
+  config.checks = { summary: { totals: { compare_with: ['raw'], sql: 'select 1' } } };
+  const before = graph.edgesFor(config);
+  graph.renameNode(config, 'raw', 'data');
+  graph.renameNode(config, 'summary', 'totals');
+  assert.deepEqual(config.checks.totals.totals.compare_with, ['data']);
+  assert.equal(graph.edgesFor(config).length, before.length);
+  assert.throws(() => graph.removeNode(config, 'data'), /totals/);
+  graph.removeNode(config, 'totals');
+  assert.equal(config.checks?.totals, undefined);
+});
+
 const connect = (config, source, target) => graph.connect(config, source, target, registry);
 const { disconnect, edgesFor, layoutFor, nodesFor, removeNode } = graph;
 

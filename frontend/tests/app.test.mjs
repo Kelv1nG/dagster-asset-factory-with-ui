@@ -956,6 +956,32 @@ async function toggleRunNode(app, id, modifier = 'ctrlKey', target = '.node-sele
   await tick();
 }
 
+test('SQL checks keep their own run action, comparison input and dotted card', async () => {
+  const app = await openApp();
+  try {
+    await app.click('[aria-label="Configure raw"]');
+    await app.click('#asset-checks summary');
+    await editInput(app, '#asset-checks input', 'sales_tie');
+    await editInput(app, '#asset-checks select', 'value', 'change');
+    await editInput(app, '#asset-checks .field:last-of-type select', 'targets', 'change');
+    await app.click('#asset-checks button');
+    const sql = app.document.querySelector('#asset-checks textarea').value;
+    assert.match(sql, /count\(\*\) FROM inputs.sales/);
+    assert.match(sql, /count\(\*\) FROM inputs.targets/);
+    await app.click('[aria-label="Configure summary"]');
+    await app.click('[data-node="raw"] .check-card');
+    await waitFor(() => app.byId('asset-checks')?.open);
+    assert.equal(app.document.querySelectorAll('.edges path[stroke-dasharray]').length, 1);
+    assert.equal(app.byId('run-selected').disabled, true);
+    await app.click('#asset-checks .actions .primary');
+    await waitFor(() => app.calls.some(c => c.url === '/api/runs' && c.options.method === 'POST'));
+    const launch = app.calls.find(c => c.url === '/api/runs' && c.options.method === 'POST');
+    assert.equal(JSON.parse(launch.options.body).check_name, 'sales_tie');
+    assert.equal(JSON.parse(launch.options.body).asset_id, 'raw');
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
 test('Run selected uses the node itself, including keyboard and Cmd+click', async () => {
   const app = await openApp();
   try {

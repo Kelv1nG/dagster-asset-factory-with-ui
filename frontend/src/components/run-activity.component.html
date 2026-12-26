@@ -62,6 +62,12 @@
   >
     @if (open && run) {
       <div id="run-detail" class="activity-content">
+        @for (check of checks; track check.target + ':' + check.name) {
+          <div class="file-note">Check {{ check.target }} · {{ check.name }} — {{ check.status }}
+            @if (check.count != null) { · {{ check.count }} discrepancies }
+            · {{ check.blocking ? 'Block downstream' : 'Warn' }}
+          </div>
+        }
         <header class="run-detail-header">
           <strong>{{ run.report_id }}</strong>
           @if (run.resolved_asset_ids?.length) {

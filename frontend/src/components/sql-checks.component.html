@@ -1,0 +1,86 @@
+<details id="asset-checks">
+  <summary>SQL asset checks <span>{{ names.length }}</span></summary>
+  <div class="body">
+    <p>Return only discrepancies. Zero rows pass. Each row returned is a failure.</p>
+    @for (name of names; track name) {
+      @let rule = rules[name];
+      @let result = results[target + ':' + name];
+      <section>
+        <header><strong>{{ name }}</strong>
+          <button type="button" class="link-button" [disabled]="busy" (click)="remove(name)">Remove</button>
+        </header>
+        <b [class.failed]="result?.status === 'FAILED' || result?.status === 'ERROR'">
+          {{ result?.status || 'Not run' }}
+          @if (result?.count != null) { · {{ result.count }} discrepancies }
+        </b>
+        <small>Target · {{ config.steps[target].target_table }}</small>
+        @if (tables.length) {
+          <details class="inputs">
+            <summary>Comparison inputs ({{ rule.compare_with?.length || 0 }})</summary>
+            @for (id of tables; track id) {
+              <label><input type="checkbox" [disabled]="busy" [checked]="rule.compare_with?.includes(id)"
+                (change)="toggle(rule, id, $any($event.target).checked)" />
+                {{ id }} · {{ config.steps[id].target_table }}</label>
+            }
+          </details>
+        }
+        <label class="field">Discrepancy SQL
+          <textarea spellcheck="false" rows="9" required [disabled]="busy" [value]="rule.sql"
+            (input)="rule.sql = $any($event.target).value; change()"></textarea>
+        </label>
+        <label class="field">On failure
+          <select [disabled]="busy" [value]="rule.on_failure || 'warn'"
+            (change)="rule.on_failure = $any($event.target).value; change()">
+            <option value="warn">Warn and continue</option>
+            <option value="block">Block downstream</option>
+          </select>
+        </label>
+        <div class="actions">
+          <button type="button" class="button small secondary" [disabled]="busy || !canCheck || dirty || loading"
+            title="Preview the saved SQL against current verified inputs" (click)="inspect(name)">Preview</button>
+          <button type="button" class="button small primary" [disabled]="busy || !canCheck || !rule.sql.trim() || loading"
+            (click)="oncheck(target, name)">Run check</button>
+        </div>
+        @if (!canCheck) { <small>Choose the displayed variant to run its checks.</small> }
+        @else if (dirty) { <small>Save to preview. Run check saves changes first.</small> }
+        @if (preview?.name === name) {
+          <small>Current data · {{ month }} {{ variant }} · {{ preview.count }} discrepancies</small>
+          @if (preview.count) {
+            <div class="sample">
+              <table><thead><tr>
+                @for (column of preview.columns; track $index) { <th>{{ column }}</th> }
+              </tr></thead><tbody>
+                @for (row of preview.rows; track $index) {
+                  <tr>@for (cell of row; track $index) { <td>{{ cell ?? 'NULL' }}</td> }</tr>
+                }
+              </tbody></table>
+            </div>
+            <small>Up to 20 rows and 32 columns. Long values are shortened.</small>
+          }
+        }
+      </section>
+    }
+    <label class="field">New check name
+      <input [disabled]="busy" [value]="newName" placeholder="totals_match"
+        (input)="newName = $any($event.target).value" />
+    </label>
+    <label class="field">SQL starter
+      <select [disabled]="busy" [value]="starter" (change)="starter = $any($event.target).value">
+        <option value="custom">Custom SQL</option>
+        <option value="value">Compare two values</option>
+        <option value="rows">Compare all rows</option>
+      </select>
+    </label>
+    @if (starter !== 'custom') {
+      <label class="field">Compare with
+        <select [disabled]="busy" [value]="other" (change)="other = $any($event.target).value">
+          <option value="">{{ starter === 'value' ? 'A constant' : 'Choose a table' }}</option>
+          @for (id of tables; track id) { <option [value]="id">{{ config.steps[id].target_table }}</option> }
+        </select>
+      </label>
+      <small>{{ starter === 'value' ? 'Starts with counts. Edit each subquery or the constant.' : 'Uses both directions including duplicate rows. Match column order and types.' }}</small>
+    }
+    <button type="button" class="button small secondary" [disabled]="busy || !newName.trim()" (click)="add()">Add check</button>
+    @if (message) { <p class="failed" role="alert">{{ message }}</p> }
+  </div>
+</details>

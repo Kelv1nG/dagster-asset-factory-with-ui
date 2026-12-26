@@ -167,6 +167,12 @@ export function removeNode(config, id) {
       if (step.depends_on?.includes(id)) step.depends_on = step.depends_on.filter(name => name !== id);
     }
   } else {
+    for (const [target, checks] of Object.entries(config.checks || {})) {
+      for (const [name, rule] of Object.entries(checks)) {
+        if (rule.compare_with?.includes(id)) throw new Error(`Remove ${id} from check ${target}.${name} first.`);
+      }
+    }
+    if (config.checks) delete config.checks[id];
     delete config.steps[id];
     for (const step of Object.values(config.steps)) step.depends_on = (step.depends_on || []).filter(name => name !== id);
   }
@@ -204,6 +210,14 @@ export function renameNode(config, oldId, newName) {
     return `source:${newName}`;
   }
   config.steps = renamed;
+  if (config.checks) {
+    config.checks = Object.fromEntries(Object.entries(config.checks).map(([target, checks]) => {
+      for (const rule of Object.values(checks)) {
+        if (rule.compare_with) rule.compare_with = rule.compare_with.map(key => key === oldId ? newName : key);
+      }
+      return [target === oldId ? newName : target, checks];
+    }));
+  }
   for (const step of Object.values(config.steps)) {
     if (step.depends_on) step.depends_on = step.depends_on.map((name) => name === node.name ? newName : name);
   }
