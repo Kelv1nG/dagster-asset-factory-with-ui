@@ -22,11 +22,11 @@ class ApiRuntimeTest(unittest.TestCase):
             root = Path(directory)
             processes = []
 
-            def command(sandbox):
+            def command(sandbox, module="report_workbench.ui"):
                 return [
                     sys.executable,
                     "-m",
-                    "report_workbench.ui",
+                    module,
                     "--workspace",
                     str(sandbox),
                     "--port",
@@ -34,11 +34,14 @@ class ApiRuntimeTest(unittest.TestCase):
                     "--no-browser",
                 ]
 
-            def start(name):
+            def start(name, module):
                 sandbox = root / name
                 log = (root / (name + ".log")).open("w", encoding="utf-8")
                 process = OwnedProcessTree.start(
-                    command(sandbox), cwd=Path.cwd(), env=dict(os.environ), stdout=log
+                    command(sandbox, module),
+                    cwd=Path.cwd(),
+                    env=dict(os.environ),
+                    stdout=log,
                 )
                 processes.append((process, log))
                 deadline = time.monotonic() + 90
@@ -59,7 +62,7 @@ class ApiRuntimeTest(unittest.TestCase):
                 self.fail("The Uvicorn server did not publish readiness")
 
             try:
-                sandbox, url, first = start("first sandbox")
+                sandbox, url, first = start("first sandbox", "report_workbench")
                 with opener.open(url + "/docs", timeout=5) as response:
                     self.assertIn(b"/docs-assets/swagger-ui-bundle.js", response.read())
                 # Use the real HTTP parser: some TestClient/httpx combinations
@@ -91,7 +94,7 @@ class ApiRuntimeTest(unittest.TestCase):
                     self.assertEqual(
                         json.loads(response.read())["instance_id"], first["instance_id"]
                     )
-                _, other_url, other = start("second sandbox")
+                _, other_url, other = start("second sandbox", "report_workbench.ui")
                 self.assertNotEqual(url, other_url)
                 self.assertNotEqual(first["pid"], other["pid"])
             finally:
