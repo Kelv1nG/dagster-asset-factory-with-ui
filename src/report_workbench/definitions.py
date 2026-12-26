@@ -1,3 +1,5 @@
+"""Dagster project discovery for dg commands. Workbench loads snapshots in dagster_backend."""
+
 from pathlib import Path
 
 from dagster import definitions, load_from_defs_folder

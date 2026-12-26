@@ -28,6 +28,24 @@ class AppRuntimeTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name) / "sandbox with spaces"
 
+    def test_worker_and_code_location_use_the_same_report_loader(self):
+        from report_workbench import ui_worker
+        from report_workbench.dagster_backend import definitions, loader
+
+        self.assertIs(ui_worker.load_report, loader.load_report)
+        self.assertIs(definitions.load_report, loader.load_report)
+
+    def test_legacy_recovery_leaves_native_running_records_for_reconciliation(self):
+        runs = self.root / "runs"
+        runs.mkdir(parents=True)
+        native = runs / "native.json"
+        original = json.dumps({"backend": "dagster-api", "status": "RUNNING"})
+        native.write_text(original)
+        workspace = Workspace(self.root)
+        self.addCleanup(workspace.close)
+        self.assertEqual(native.read_text(), original)
+        self.assertIsNone(workspace.execution.api)
+
     def test_startup_failure_writes_diagnostics_and_releases_ownership(self):
         log = self.root.parent / "startup logs/failure.log"
         with (

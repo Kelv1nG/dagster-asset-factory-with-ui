@@ -3,26 +3,28 @@
 import json
 import os
 import re
-import shutil
 import subprocess
 import threading
 from pathlib import Path
 from uuid import uuid4
 
-import dagster as dg
-
 from report_workbench.addons import load_registry
+from report_workbench.dagster_backend import legacy
 from report_workbench.dagster_backend.execution import ExecutionService
 from report_workbench.domain.identifiers import identifier
 from report_workbench.domain.periods import PeriodType
 from report_workbench.execution.batches import BatchRuns
 from report_workbench.outputs.artifacts import ArtifactStore
-from report_workbench.outputs.ownership import sandbox_owner
 from report_workbench.reports.configuration import compatibility, read_configuration
 from report_workbench.reports.library import (
     ReportLibrary,
     configuration_yaml,
     copy_bundle,
+)
+from report_workbench.runtime.sandbox import (
+    EXAMPLE,
+    SINGLE_ROW_EXAMPLE,
+    initialize_sandbox,
 )
 from report_workbench.runtime.session import (
     RuntimeSession,
@@ -30,14 +32,13 @@ from report_workbench.runtime.session import (
     runtime_environment,
     worker_command,
 )
-from report_workbench.ui_worker import write_json
 
-EXAMPLE = Path(__file__).parent / "examples/monthly_sales"
-SINGLE_ROW_EXAMPLE = Path(__file__).parent / "examples/single_row_report"
-ACTIVE = {"QUEUED", "RUNNING"}
+__all__ = ["EXAMPLE", "SINGLE_ROW_EXAMPLE", "Workspace"]
 
 
 class Workspace:
+    """Expose one sandbox to API routes. Construction leaves the engine stopped."""
+
     def __init__(
         self,
         root: Path,
@@ -53,35 +54,31 @@ class Workspace:
         self.startup_warnings: list[str] = []
         self.lock = threading.RLock()
         self.closed = False
-        for name in ("reports", "output", "workspaces", "state", "runs"):
-            (self.root / name).mkdir(parents=True, exist_ok=True)
-        config = self.root / "state/dagster.yaml"
-        if not config.exists():
-            config.write_text("telemetry:\n  enabled: false\n", encoding="utf-8")
-        if seed_examples and not list((self.root / "reports").glob("*/defs.yaml")):
-            shutil.copytree(
-                EXAMPLE,
-                self.root / "reports/monthly_sales",
-                ignore=shutil.ignore_patterns("__pycache__", "target", "logs"),
-            )
-        single_row = self.root / "reports/single_row_report"
-        if seed_examples and not single_row.exists():
-            shutil.copytree(
-                SINGLE_ROW_EXAMPLE,
-                single_row,
-                ignore=shutil.ignore_patterns("__pycache__", "target", "logs"),
-            )
+        initialize_sandbox(self.root, seed_examples=seed_examples)
+        self._build_services()
+        legacy.recover_interrupted_runs(self.root)
+
+    def _build_services(self) -> None:
+        """Share the same library, mutation lock and execution service across runs."""
         self.library = ReportLibrary(self.root, addons=self.addons)
-        sandbox_owner(self.root)
         self.execution = ExecutionService(
             self.root, self.library, build_id=self.build_id, mutation_lock=self.lock
         )
         self.batch_runs = BatchRuns(self.root, self.execution)
-        for path in (self.root / "runs").glob("*.json"):
-            entry = json.loads(path.read_text(encoding="utf-8"))
-            if entry.get("backend") != "dagster-api" and entry["status"] in ACTIVE:
-                entry["status"] = "INTERRUPTED"
-                write_json(path, entry)
+
+    def start_engine(self):
+        """Start the private Dagster service before watching the batch queue."""
+        service = self.execution.start()
+        self.batch_runs.start(watch_manual=True)
+        return service
+
+    def close(self) -> None:
+        with self.lock:
+            if self.closed:
+                return
+            self.closed = True
+        self.batch_runs.close()
+        self.execution.close()
 
     def report_path(self, report_id: str, location: str = "local") -> Path:
         return self.library.folder(report_id, location)
@@ -241,11 +238,6 @@ class Workspace:
             # An ambiguous submission must also be reconciled.
             self.batch_runs.wake.set()
 
-    def start_engine(self):
-        service = self.execution.start()
-        self.batch_runs.start(watch_manual=True)
-        return service
-
     def cancel(self, launch_id: str) -> dict:
         if re.fullmatch(r"[a-f0-9]{32}", launch_id):
             historical = self._legacy_runs(launch_id)
@@ -280,104 +272,7 @@ class Workspace:
 
     def _legacy_runs(self, launch_id: str | None = None) -> list[dict]:
         with self.lock:
-            folder = self.root / "runs"
-            paths = (
-                [folder / (launch_id + ".json")]
-                if launch_id is not None
-                else folder.glob("*.json")
-            )
-            entries = [
-                json.loads(path.read_text(encoding="utf-8"))
-                for path in paths
-                if path.is_file()
-            ]
-            entries = [
-                entry for entry in entries if entry.get("backend") != "dagster-api"
-            ]
-            if not entries:
-                return []
-            entries.sort(key=lambda entry: entry["created_at"], reverse=True)
-            with dg.DagsterInstance.from_config(str(self.root / "state")) as instance:
-                records = {
-                    record.dagster_run.tags.get("analyst_launch"): record
-                    for record in instance.get_run_records(limit=100)
-                }
-                for entry in entries[:30]:
-                    record = records.get(entry["id"])
-                    statuses, logs = {}, []
-                    if record:
-                        entry["dagster_run_id"] = record.dagster_run.run_id
-                        if entry["status"] != "INTERRUPTED":
-                            status = record.dagster_run.status.value
-                            entry["status"] = {
-                                "STARTED": "RUNNING",
-                                "STARTING": "RUNNING",
-                                "NOT_STARTED": "QUEUED",
-                                "CANCELED": "INTERRUPTED",
-                            }.get(status, status)
-                        events = instance.all_logs(record.dagster_run.run_id)
-                        for event in events:
-                            dagster_event = event.dagster_event
-                            if dagster_event and dagster_event.step_key:
-                                status = {
-                                    "STEP_START": "RUNNING",
-                                    "STEP_SUCCESS": "SUCCESS",
-                                    "STEP_FAILURE": "FAILURE",
-                                    "STEP_SKIPPED": "SKIPPED",
-                                }.get(dagster_event.event_type_value)
-                                if status:
-                                    key = dagster_event.step_key.removeprefix(
-                                        entry["report_id"] + "__"
-                                    )
-                                    statuses[key.replace("sources__", "source:", 1)] = (
-                                        status
-                                    )
-                            logs.append(
-                                {
-                                    "message": event.message,
-                                    "time": event.timestamp,
-                                    "level": event.level,
-                                }
-                            )
-                        if record.end_time:
-                            entry["duration"] = round(
-                                record.end_time
-                                - (
-                                    record.start_time
-                                    or record.create_timestamp.timestamp()
-                                ),
-                                1,
-                            )
-                    if entry["status"] == "FAILURE":
-                        # Dagster abandons steps blocked by failures without a
-                        # STEP_SKIPPED event. Derive those from this run's graph.
-                        steps = entry["configuration"]["steps"]
-                        for _ in steps:
-                            for name, step in steps.items():
-                                parents = list(step.get("depends_on", []))
-                                if step["type"] == "excel_table" and step.get("source"):
-                                    parents.append("source:" + step["source"])
-                                if name not in statuses and any(
-                                    statuses.get(parent) in {"FAILURE", "SKIPPED"}
-                                    for parent in parents
-                                ):
-                                    statuses[name] = "SKIPPED"
-                    if entry["status"] in ACTIVE and not self.busy():
-                        entry["status"] = "INTERRUPTED"
-                    if entry["status"] == "INTERRUPTED":
-                        statuses = {
-                            key: "INTERRUPTED" if value == "RUNNING" else value
-                            for key, value in statuses.items()
-                        }
-                    entry["nodes"], entry["logs"] = statuses, logs[-100:]
-                    log_path = self.root / "runs" / (entry["id"] + ".log")
-                    entry["console"] = (
-                        log_path.read_text(encoding="utf-8", errors="replace")[-24000:]
-                        if log_path.exists()
-                        else ""
-                    )
-                    entry.pop("configuration", None)
-            return entries[:30]
+            return legacy.read_runs(self.root, launch_id, busy=self.busy)
 
     def outputs(
         self,
@@ -420,11 +315,3 @@ class Workspace:
                 directory = directory / variant_segment(variant)
             annotate_mail_outputs(directory, files)
         return files
-
-    def close(self) -> None:
-        with self.lock:
-            if self.closed:
-                return
-            self.closed = True
-        self.batch_runs.close()
-        self.execution.close()

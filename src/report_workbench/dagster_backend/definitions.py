@@ -8,7 +8,7 @@ from pathlib import Path
 import dagster as dg
 
 from report_workbench.addons import load_registry
-from report_workbench.ui_worker import load_report
+from report_workbench.dagster_backend.loader import load_report
 
 
 def load_definitions(descriptor_path: Path) -> dg.Definitions:
