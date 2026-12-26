@@ -73,6 +73,71 @@ class ExecutionServiceTest(unittest.TestCase):
             (("monthly_sales", "summary"),),
         )
 
+    def test_one_native_selection(self):
+        ids = ("summary", "raw", "source:sales_pack")
+        run = self.service.launch("monthly_sales", "2026-10", asset_ids=ids)
+        self.assertEqual(self.api.launch.call_count, 1)
+        self.assertEqual(
+            self.api.launch.call_args.args[-1],
+            (
+                ("monthly_sales", "sources", "sales_pack"),
+                ("monthly_sales", "raw"),
+                ("monthly_sales", "summary"),
+            ),
+        )
+        self.assertEqual(run["resolved_asset_ids"], list(reversed(ids)))
+        self.assertEqual(run["requested_asset_ids"], list(ids))
+        self.assertEqual(run["selection_mode"], "selected")
+        self.assertNotIn("input_plans", run)
+        self.assertTrue(
+            (self.workspace.root / "runs" / (run["id"] + ".json")).is_file()
+        )
+
+    def test_selection_retains_scope_during_ambiguous_launch_and_cancel(self):
+        ids = ("source:sales_pack", "raw")
+        self.api.launch.side_effect = EngineUnavailable("Lost launch response")
+        with self.assertRaises(EngineUnavailable):
+            self.service.launch("monthly_sales", "2026-10", asset_ids=ids)
+        pending = self.service.runs()[0]
+        self.assertEqual(pending["submission_state"], "unknown")
+        self.assertEqual(pending["resolved_asset_ids"], list(ids))
+        with self.assertRaisesRegex(ValueError, "running|submission"):
+            self.service.launch("monthly_sales", "2026-10", asset_ids=ids)
+        self.assertEqual(self.service.cancel(pending["id"])["status"], "CANCELING")
+        self.api.find_launch.return_value = [self.native()]
+        self.api.get_run.return_value = self.native()
+        self.assertEqual(self.service.runs()[0]["dagster_run_id"], "native-id")
+        self.api.terminate.assert_called_once_with("native-id")
+        self.api.launch.assert_called_once()
+
+    def test_selection_checks_revision_variant_and_strict_workbooks(self):
+        draft = self.workspace.report("monthly_sales")
+        old = draft["revision"]
+        draft["configuration"]["variants"] = ["North", "South"]
+        draft["configuration"]["steps"]["report"]["publication_mode"] = "strict"
+        self.workspace.save("monthly_sales", draft)
+        with self.assertRaisesRegex(ValueError, "changed"):
+            self.service.launch(
+                "monthly_sales", "2026-10", revision=old, asset_ids=("report",)
+            )
+        with self.assertRaisesRegex(ValueError, "variant"):
+            self.service.launch("monthly_sales", "2026-10", asset_ids=("report",))
+        with self.assertRaises(UpstreamRebuildRequired):
+            self.service.launch(
+                "monthly_sales", "2026-10", variant="North", asset_ids=("report",)
+            )
+        self.api.launch.assert_not_called()
+        self.assertFalse(self.service.busy())
+
+    def test_missing_boundary_prevents_submission_and_releases_slot(self):
+        with self.assertRaises(UpstreamRebuildRequired) as raised:
+            self.service.launch(
+                "monthly_sales", "2026-10", asset_ids=("raw", "summary")
+            )
+        self.assertEqual(raised.exception.asset_ids, ["source:sales_pack"])
+        self.api.launch.assert_not_called()
+        self.assertFalse(self.service.busy())
+
     def test_single_asset_launch_is_journaled_and_unknown_asset_does_not_submit(self):
         with self.assertRaisesRegex(ValueError, "asset"):
             self.service.launch("monthly_sales", "2026-10", asset_id="missing")
@@ -438,6 +503,47 @@ class ExecutionServiceTest(unittest.TestCase):
             self.assertEqual(final["nodes"]["report"], "SUCCESS")
             self.assertEqual(final["nodes"]["summary"], "FAILURE")
             self.assertEqual(self.api.launch.call_count, 2)
+
+    def test_unselected_skipped_report_is_never_rendered(self):
+        self.service.launch(
+            "monthly_sales", "2026-10", asset_ids=("source:sales_pack", "raw")
+        )
+        self.api.get_run.return_value = self.native("FAILURE")
+        self.api.events.return_value = EventPage(
+            [
+                {
+                    "step_key": "monthly_sales__raw",
+                    "event_type": "STEP_FAILURE",
+                    "time": 1,
+                },
+                {
+                    "step_key": "monthly_sales__report",
+                    "event_type": "STEP_SKIPPED",
+                    "time": 2,
+                },
+            ],
+            "final",
+            False,
+        )
+        result = self.service.runs()[0]
+        self.assertEqual(self.api.launch.call_count, 1)
+        self.assertNotIn("render_attempt", result)
+        self.assertNotIn("report", result["nodes"])
+        self.assertNotIn("report", result["asset_nodes"])
+        self.assertEqual(result["status"], "FAILURE")
+
+    def test_worker_input_status_supersedes_launch_plan(self):
+        self.service.launch("monthly_sales", "2026-10", asset_ids=("report",))
+        entry = self.service.entries()[0]
+        entry["input_plans"] = {"report": {"summary": {"status": "reused"}}}
+        entry["publications"] = {
+            "report": {
+                "inputs": {"summary": {"status": "stale", "reason": "Table changed"}}
+            }
+        }
+        item = self.service.public(entry)["selection_inputs"][0]
+        self.assertEqual(item["status"], "stale")
+        self.assertEqual(item["reason"], "Table changed")
 
     def test_strict_override_does_not_start_another_run(self):
         draft = self.workspace.report("monthly_sales")

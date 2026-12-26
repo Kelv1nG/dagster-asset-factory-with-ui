@@ -64,6 +64,9 @@
       <div id="run-detail" class="activity-content">
         <header class="run-detail-header">
           <strong>{{ run.report_id }}</strong>
+          @if (run.resolved_asset_ids?.length) {
+            <span>Selected ({{ run.resolved_asset_ids.length }})</span>
+          }
           @if (run.asset_id) {
             <span>Asset: {{ run.asset_id }}</span>
           }
@@ -77,6 +80,17 @@
             <span>{{ run.duration }}s</span>
           }
         </header>
+        @if (run.resolved_asset_ids?.length) {
+          <details class="file-note" open>
+            <summary>Selected assets</summary>
+            @for (id of run.resolved_asset_ids; track id) {
+              <div>{{ id }} · {{ run.nodes?.[id] || 'Not run' }}</div>
+            }
+            @for (item of run.selection_inputs || []; track $index) {
+              <div>{{ item.consumer }} input {{ item.asset_id }}{{ item.planned ? ' (planned)' : '' }} · {{ item.status }} {{ item.reason || '' }}</div>
+            }
+          </details>
+        }
         @for (source of missedMail; track source) {
           <p class="file-note"><wb-status-badge status="NO_MATCH"></wb-status-badge>
             {{ source }} found no email. Each selected attachment checks its own fallback.</p>

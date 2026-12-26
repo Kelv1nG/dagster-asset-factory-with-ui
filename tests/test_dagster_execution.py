@@ -5,12 +5,66 @@ import time
 import unittest
 from pathlib import Path
 
+from openpyxl import Workbook, load_workbook
+
 from report_workbench.dagster_backend.runtime import DagsterRuntime
 from report_workbench.dagster_backend.snapshots import SnapshotCatalog
 from tests.report_helpers import SeededWorkspace as Workspace
 
 
 class NativeReportTest(unittest.TestCase):
+    def test_native_multi_selection(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        app = Workspace(root)
+        self.addCleanup(app.close)
+        name = "single_row_report"
+        report = app.report(name)
+        folder = Path(report["path"])
+        source = root / "metrics.xlsx"
+        source.write_bytes((folder / "source.xlsx").read_bytes())
+        config = report["configuration"]
+        config["sources"]["region_metrics"]["path"] = str(source)
+        config["steps"]["report"]["depends_on"] = ["raw"]
+        template = Workbook()
+        template.active["A1"] = (
+            "{% for row in inputs.region_metrics %}{{ row.region }}{% endfor %}"
+        )
+        template.save(folder / "template.xlsx")
+        template.close()
+        app.save(name, {**report, "revision": app.report(name)["revision"]})
+        revision = app.report(name)["revision"]
+        for region in ("North", "Updated"):
+            if region == "Updated":
+                book = load_workbook(source)
+                book.active["B6"] = region
+                book.save(source)
+                book.close()
+            run = app.launch(
+                name,
+                "2026-10",
+                revision=revision,
+                asset_ids=("report", "raw", "source:region_metrics"),
+            )
+            result = app.wait_for_run(run["id"])
+            self.assertEqual(result["status"], "SUCCESS", result["console"])
+            self.assertEqual(
+                [
+                    tuple(event["asset_key"])
+                    for event in result["logs"]
+                    if event.get("asset_key")
+                ],
+                [(name, "sources", "region_metrics"), (name, "raw"), (name, "report")],
+            )
+            self.assertNotIn("selected_region", result["nodes"])
+            output = (
+                root / "output/single_row_report/2026-10/reports/region_snapshot.xlsx"
+            )
+            rendered = load_workbook(output, data_only=True)
+            try:
+                self.assertEqual(rendered.active["A1"].value, region)
+            finally:
+                rendered.close()
+
     def test_full_report_and_summary_only_rerun_use_graphql_and_the_saved_snapshot(
         self,
     ):

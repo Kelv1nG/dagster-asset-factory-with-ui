@@ -7,6 +7,7 @@ import {
   NgZone,
   OnDestroy,
   OnInit,
+  output,
   ViewChild,
 } from '@angular/core';
 import { TYPES, OUTLOOK_APPEARANCE, OUTLOOK_CHOICE, ATTACHMENT_APPEARANCE, ATTACHMENT_CHOICE, attachmentFilename, isNetworkSource, nodesFor, edgesFor, layoutFor } from '../lib/graph.mjs';
@@ -37,6 +38,15 @@ export class WorkflowCanvasComponent implements DoCheck, OnInit, OnDestroy {
   @Input() layout: any;
 
   @Input() selected: any;
+  @Input() selectedAssetIds: string[] = [];
+  @Input() missingAssetIds: string[] = [];
+  @Input() runDisabled = false;
+  @Input() needsVariant = false;
+
+  readonly toggleAsset = output<string>();
+  readonly clearSelection = output<void>();
+  readonly runSelected = output<void>();
+  readonly addMissingAssets = output<void>();
 
   @Input() statuses: any;
 
@@ -129,7 +139,24 @@ export class WorkflowCanvasComponent implements DoCheck, OnInit, OnDestroy {
     return `M ${start} ${from.y + 53} C ${start + curve} ${from.y + 53}, ${end - curve} ${to.y + 53}, ${end} ${to.y + 53}`;
   }
 
+  nodeClick(event: MouseEvent, id: string) {
+    const target = event.target as Element;
+    if (target.closest('.port')) return;
+    if (event.ctrlKey || event.metaKey) {
+      if (!this.busy) this.toggleAsset.emit(id);
+    } else if (target.closest('.node-select')) {
+      this.onselect(id);
+    }
+  }
+
+  toggleWithSpace(event: Event, id: string) {
+    // Suppress the button's default click so Space leaves Settings unchanged.
+    event.preventDefault();
+    if (!this.busy && !(event as KeyboardEvent).repeat) this.toggleAsset.emit(id);
+  }
+
   startDrag(event: PointerEvent, node: { id: string }) {
+    if (event.ctrlKey || event.metaKey) return;
     this.onselect(node.id);
     if (this.busy || event.button !== 0) return;
     this.drag = {

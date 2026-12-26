@@ -36,6 +36,8 @@ export function createWorkbench() {
     sql: {},
     layout: {},
     selected: null,
+    selectedAssetIds: [],
+    missingAssetIds: [],
     month: currentMonth(),
     variantScope: null,
     browseVariant: null,
@@ -79,6 +81,27 @@ export function createWorkbench() {
     clearTimeout(toastTimer);
     model.toast = message;
     toastTimer = setTimeout(() => { model.toast = ''; }, 3500);
+  }
+
+  function clearSelection() {
+    if (model.missingAssetIds.length) notify();
+    model.selectedAssetIds = [];
+    model.missingAssetIds = [];
+  }
+
+  function toggleAsset(id) {
+    if (model.working || activeRun()) return;
+    if (model.missingAssetIds.length) notify();
+    const ids = model.selectedAssetIds;
+    model.selectedAssetIds = ids.includes(id) ? ids.filter(key => key !== id) : [...ids, id];
+    model.missingAssetIds = [];
+  }
+
+  function addMissingAssets() {
+    if (model.working || activeRun()) return;
+    model.selectedAssetIds = [...new Set([...model.selectedAssetIds, ...model.missingAssetIds])];
+    model.missingAssetIds = [];
+    notify();
   }
 
   function changed() {
@@ -135,6 +158,7 @@ export function createWorkbench() {
     model.conflict = false;
     model.workspace = workspace;
     model.config = report.configuration;
+    clearSelection();
     model.variantScope = null;
     model.browseVariant = model.config.variants?.[0] || null;
     model.variantError = '';
@@ -406,6 +430,7 @@ export function createWorkbench() {
     const draftKey = `${node.id}:${key}`;
     const [group, field] = key.split('.');
     if (['outlook', 'attachment'].includes(group) && node.settings[group] && field) {
+      if (group === 'attachment' && field === 'mail') clearSelection();
       const settings = node.settings[group];
       const value = ['subject', 'exact_match', 'require_match', 'manual_overrides'].includes(field) ? text : String(text);
       if (['sender', 'date_from', 'date_to', 'output_filename', 'fallback_path', 'mail'].includes(field) && !value.trim()) delete settings[field];
@@ -447,6 +472,7 @@ export function createWorkbench() {
           delete node.settings.source;
           delete node.settings.depends_on;
         }
+        clearSelection();
       } else if (node.type === 'api_table' && (
         (key === 'records_path' && !value.trim()) ||
         (['params', 'fields'].includes(key) && !Object.keys(value).length)
@@ -508,6 +534,7 @@ export function createWorkbench() {
     try {
       if (enabled) connect(model.config, source, target, model.workspace.node_types);
       else disconnect(model.config, source, target);
+      clearSelection();
       notify();
       changed();
       return true;
@@ -518,6 +545,7 @@ export function createWorkbench() {
   }
 
   function addNode(name, type) {
+    clearSelection();
     const config = model.config;
     const firstInput = type === 'dbt_table'
       ? Object.entries(config.steps).find(([, step]) => imports.includes(step.type) && step.target_table)
@@ -562,15 +590,22 @@ export function createWorkbench() {
     changed();
   }
 
-  function startRun(assetId, refreshMail = false) {
+  function startRun(assetId, refreshMail = false, selection = null) {
+    if (selection && (!selection.length || activeRun())) return;
     const { reportId, month, reportLocation, variantScope } = model;
     const allVariants = model.config.variants?.length && !variantScope;
-    if (assetId && allVariants) {
-      notify('Choose a variant before running a single asset.', 'info');
+    if ((assetId || selection) && allVariants) {
+      notify('Choose a variant before running individual assets.', 'info');
       return;
     }
     return perform(async () => {
       if (model.dirty) await saveReport();
+      if (selection) {
+        const ids = new Set(nodesFor(model.config).map(node => node.id));
+        if (selection !== model.selectedAssetIds || selection.some(id => !ids.has(id))) {
+          throw new Error('The workflow changed. Review your selection and try again.');
+        }
+      }
       if (allVariants) {
         const scope = JSON.stringify([reportId, reportLocation, month, model.revision]);
         if (pendingVariantBatch?.scope !== scope) {
@@ -585,21 +620,27 @@ export function createWorkbench() {
       }
       let run;
       try {
-        run = await api('/api/runs', 'POST', {
+        run = await api(selection ? '/api/runs/selection' : '/api/runs', 'POST', {
+          ...(selection ? { mode: 'selected', asset_ids: selection } : {}),
           report_id: reportId, month, location: reportLocation, revision: model.revision,
           ...(assetId ? { asset_id: assetId } : {}),
           ...(refreshMail ? { refresh_mail: true } : {}),
           ...(variantScope ? { variant: variantScope } : {}),
         });
       } catch (error) {
-        if (error.status === 503) await refreshRuns().catch(() => {});
+        if (selection && error.code === 'upstream_rebuild_required') {
+          model.missingAssetIds = error.assetIds || [];
+        }
+        if (error.status === 503 || (selection && !error.status)) await refreshRuns().catch(() => {});
         throw error;
       }
+      if (selection) clearSelection();
       model.runs.unshift({ ...run, nodes: {}, logs: [] });
       model.selectedRun = run.id;
       model.historyOutputs = [];
       model.activityOpen = true;
-      toast(assetId ? `${assetId} started. Follow its progress below.` : 'Report started. Follow its progress below.');
+      if (selection) toast('Selected assets started. Follow their progress below.');
+      else toast(assetId ? `${assetId} started. Follow its progress below.` : 'Report started. Follow its progress below.');
     });
   }
 
@@ -613,6 +654,7 @@ export function createWorkbench() {
   }
 
   function updateVariants(variants) {
+    clearSelection();
     if (variants.length) model.config.variants = variants;
     else delete model.config.variants;
     if (!variants.includes(model.variantScope)) model.variantScope = null;
@@ -730,12 +772,14 @@ export function createWorkbench() {
     async selectMonth(month) {
       if (!month || model.working) return;
       model.month = month;
+      clearSelection();
       model.selectedRun = null;
       try { await refreshRuns(); } catch (error) { notify(error.message); }
     },
     browseVariant,
     selectVariant(variant) {
       model.variantScope = variant || null;
+      clearSelection();
       if (variant) return browseVariant(variant);
     },
     addVariant(value) {
@@ -777,6 +821,12 @@ export function createWorkbench() {
     },
     run() {
       return startRun();
+    },
+    clearSelection,
+    toggleAsset,
+    addMissingAssets,
+    runSelected() {
+      return startRun(null, false, model.selectedAssetIds);
     },
     runAsset(assetId, refreshMail = false) {
       return startRun(assetId, refreshMail);
@@ -832,6 +882,7 @@ export function createWorkbench() {
             }
           }
           model.selected = newId;
+          clearSelection();
           model.dialog = null;
           notify();
           changed();
@@ -867,6 +918,7 @@ export function createWorkbench() {
     remove(node) {
       if (!confirm(`Remove ${node.name} and its connections?`)) return;
       removeNode(model.config, node.id);
+      clearSelection();
       delete model.sql[node.id];
       delete model.layout[node.id];
       for (const key of Object.keys(model.invalidValues)) {

@@ -1,7 +1,17 @@
 <section class="canvas-panel" aria-label="Workflow canvas">
   <header class="canvas-toolbar">
-    <div><strong>Workflow canvas</strong><small>Connect steps to set their dependencies</small></div>
+    <div>
+      <strong>Workflow canvas</strong>
+      <small><kbd>Ctrl</kbd> + click to select nodes</small>
+    </div>
     <div class="canvas-actions">
+      @if (selectedAssetIds.length) {
+        <button id="clear-selection" class="link-button" [disabled]="busy" (click)="clearSelection.emit()">Clear</button>
+      }
+      <button id="run-selected" class="button small primary"
+        [disabled]="busy || runDisabled || !selectedAssetIds.length || needsVariant"
+        [title]="needsVariant ? 'Choose a variant first' : 'Run only the selected nodes'"
+        (click)="runSelected.emit()">Run selected ({{ selectedAssetIds.length }})</button>
       <button
         class="icon-button"
         [disabled]="busy"
@@ -40,6 +50,15 @@
     </div>
   </header>
 
+  @if (missingAssetIds.length) {
+    <div class="connection-hint" role="status">
+      Required inputs: {{ missingAssetIds.join(', ') }}
+      <button id="add-missing-assets" class="link-button" [disabled]="busy"
+        (click)="addMissingAssets.emit()">Add missing nodes</button>
+    </div>
+  } @else if (needsVariant && selectedAssetIds.length) {
+    <p class="connection-hint" role="status">Choose one variant before selecting nodes to run.</p>
+  }
   @if (connection) {
     <p class="connection-hint" role="status"
       >Connect {{ connection }} to an input port. Press Escape to cancel.</p
@@ -84,18 +103,22 @@
         <article
           class="node"
           [class.selected]="selected === node.id"
+          [class.marked]="selectedAssetIds.includes(node.id)"
           [class.running]="status === 'RUNNING'"
           [class.failed]="status === 'FAILURE'"
           [attr.data-node]="node.id"
+          (click)="nodeClick($event, node.id)"
           [style.left]="`${positions[node.id].x}px`"
           [style.top]="`${positions[node.id].y}px`"
         >
           <button
             class="node-select"
             [attr.aria-label]="`Configure ${node.name}`"
-            [attr.aria-describedby]="`node-tags-${node.id}`"
+            [attr.aria-describedby]="`node-tags-${node.id} run-hint-${node.id}`"
+            aria-keyshortcuts="Space"
+            [title]="selectedAssetIds.includes(node.id) ? 'Ctrl+click or press Space to remove from run' : 'Ctrl+click or press Space to select for run'"
+            (keydown.space)="toggleWithSpace($event, node.id)"
             (pointerdown)="startDrag($any($event), node)"
-            (click)="onselect(node.id)"
           >
             <span class="type-icon {{ type.color }}"
               ><wb-icon [name]="type.symbol" [size]="16"></wb-icon
@@ -110,6 +133,10 @@
               <strong>{{ node.name }}</strong>
             </span>
           </button>
+          <span hidden [id]="`run-hint-${node.id}`">
+            {{ selectedAssetIds.includes(node.id) ? 'Selected for run.' : 'Not selected for run.' }}
+            Press Space to toggle selection. Press Enter to configure.
+          </span>
           <div class="node-subtitle">
             <span [title]="subtitle(node)">{{ subtitle(node) }}</span>
             <span class="node-state" [attr.data-status]="status?.toLowerCase()">

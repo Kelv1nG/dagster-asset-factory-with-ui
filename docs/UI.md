@@ -307,7 +307,7 @@ On the **Workflow** tab, open **Configure variants**. Enter a key and click
 it from the list, then save the report. An empty list runs once per period.
 Choose the reporting period separately from **Variant**. The default
 **All variants** queues one run per key and opens **Run history**. Choose
-an individual key to run one combination or to run a single asset.
+an individual key to run one combination, one asset or a selection.
 
 When **All variants** is selected, use **View variant** to inspect a
 particular variant's current asset statuses and files. Run history shows
@@ -485,6 +485,16 @@ must contain all required months; folder naming does not aggregate data.
   available above the lower panel tabs while execution is busy. One run is allowed
   at a time per workspace. **Run Activity** shows progress, errors, and published
   files; **Diagnostics** shows raw process output and engine warnings.
+- To run several nodes together, choose a period and, if applicable, one variant.
+  Hold **Ctrl** (Cmd on Mac) and click each node to add or remove it. Selected
+  nodes are highlighted and the button shows how many will run. With a keyboard,
+  Tab to a node and press **Space** to toggle it. Click the node title or press
+  **Enter** to open Settings. **Clear** removes the whole selection.
+  **Run selected (N)** saves the draft and starts one run for exactly those nodes.
+  If a required input is missing, review **Add missing nodes** and click
+  **Run selected** again to confirm. You can also change or clear the selection.
+  Run Activity shows each selected node and the inputs it reused or could not use.
+  See [Run selected](REPORTS.md#run-selected) for an example.
 - To run several reports with the same period type, open **Reports** in the sidebar.
   Search by report name or ID, or filter by **Local** or **Shared**. Check the
   reports you need or choose **Select visible**. Selected reports stay checked

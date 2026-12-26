@@ -31,6 +31,9 @@
                 @if (run.variant) {
                   <div>Variant {{ run.variant }}</div>
                 }
+                @if (run.resolved_asset_ids?.length) {
+                  <div>Selected ({{ run.resolved_asset_ids.length }}) · {{ run.resolved_asset_ids.join(', ') }}</div>
+                }
                 @if (run.asset_id) {
                   <div>Asset: {{ run.asset_id }}</div>
                 }

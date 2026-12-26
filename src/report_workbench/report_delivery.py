@@ -63,7 +63,12 @@ def resolve_delivery_path(
 
 
 def delivery_destinations(
-    config: dict, period: str, asset_id: str | None, *, variant: str | None = None
+    config: dict,
+    period: str,
+    asset_id: str | None,
+    *,
+    variant: str | None = None,
+    asset_ids: tuple[str, ...] | None = None,
 ) -> dict:
     from report_workbench.report_publication import (
         partial_filename,
@@ -72,7 +77,9 @@ def delivery_destinations(
 
     paths = {}
     for name, step in config["steps"].items():
-        if asset_id is not None and name != asset_id:
+        if (asset_id is not None and name != asset_id) or (
+            asset_ids is not None and name not in asset_ids
+        ):
             continue
         folder = step.get("delivery_folder")
         if step["type"] != "excel_report" or not folder or not folder.strip():

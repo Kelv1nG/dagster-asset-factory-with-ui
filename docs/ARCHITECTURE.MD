@@ -95,8 +95,16 @@ invalid prerequisites before running a dependent transform. A strict workbook
 requires every direct table. A partial workbook can show eligible tables
 and flag missing data. See [publication and freshness](REPORTS.md#publication-and-freshness).
 
-If an upstream failure skips a partial workbook during a full run, Workbench
-can submit a render-only attempt after collecting the primary results.
+**Run selected** uses a separate [selection request](REPORTS.md#run-selected).
+Workbench resolves the saved dependency graph and rejects omitted steps between
+chosen nodes. It journals requested IDs, resolved IDs and native asset keys
+before one primary Dagster submission. A selected dependency must succeed in
+that run. External inputs use the scoped history and are checked again when
+read. The run has one cancellation action and follows the workspace run limit.
+
+If a failure skips a partial workbook during a full or selected run, Workbench
+can submit one render-only attempt after collecting the primary results.
+For a selection, only chosen workbooks are eligible for recovery and delivery.
 The launch retains the original failure. The canvas shows the latest status
 of each node for the selected scope. Run activity shows one launch.
 

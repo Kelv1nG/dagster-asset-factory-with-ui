@@ -9,6 +9,7 @@
 }
 
 .canvas-toolbar {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -29,7 +30,17 @@
   font-size: 12px;
 }
 
+.canvas-toolbar kbd {
+  padding: 1px 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-raised);
+  color: var(--text);
+  font: inherit;
+}
+
 .canvas-actions {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -129,6 +140,15 @@
 .node.selected {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.node.marked {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.node.marked .node-select {
+  background: var(--accent-soft);
 }
 
 .node.running {

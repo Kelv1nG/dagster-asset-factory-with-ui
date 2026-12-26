@@ -255,9 +255,10 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
       result.status = 'QUEUED';
     } else if (url.startsWith('/api/run-batches/')) {
       result = batches.find(({ id }) => id === url.split('/')[3]);
-    } else if (url === '/api/runs' && options.method === 'POST') {
+    } else if (['/api/runs', '/api/runs/selection'].includes(url) && options.method === 'POST') {
       if (blockUpstream) return { ok: false, status: 409, json: async () => ({ error: 'Rerun these input assets successfully first: raw', code: 'upstream_rebuild_required', asset_ids: ['raw'] }) };
       result = { id: 'launch-one', backend: 'dagster-api', ...JSON.parse(options.body), status: 'QUEUED', created_at: new Date().toISOString() };
+      if (url === '/api/runs/selection') result.resolved_asset_ids = result.asset_ids;
       result.report_location = result.location || 'local';
       runs.unshift({ ...result, nodes: {}, logs: [] });
     } else if (url === '/api/runs/launch-one/cancel' && options.method === 'POST') {
@@ -667,9 +668,10 @@ test('node labels describe actions while canvas tags classify unchanged asset na
     await editSetting(app, 'path', String.raw`\\server\share\source.xlsx`, 'input');
     assert.equal(app.document.querySelector('[data-node="source:sales_pack"] [data-tag="network"]').textContent, 'Network');
     const sourceButton = app.document.querySelector('[data-node="source:sales_pack"] .node-select');
-    const tagId = sourceButton.getAttribute('aria-describedby');
-    assert.ok(tagId);
-    assert.match(app.document.getElementById(tagId).textContent, /Sources.*Network/);
+    const description = sourceButton.getAttribute('aria-describedby').split(/\s+/)
+      .map(id => app.document.getElementById(id).textContent).join(' ');
+    assert.match(description, /Sources.*Network/);
+    assert.match(description, /Press Space to toggle selection/);
     assert.equal(app.document.querySelector('[data-node="source:sales_pack"] .node-heading strong').textContent, 'sales_pack');
     await editSetting(app, 'path', 'source.xlsx', 'input');
     assert.equal(app.document.querySelector('[data-node="source:sales_pack"] [data-tag="network"]'), null);
@@ -941,6 +943,114 @@ for (const condition of ['failInitialReport', 'emptyReports']) {
     } finally { app.close(); }
   });
 }
+
+function runNode(app, id) {
+  return app.document.querySelector(`[data-node="${id}"]`);
+}
+
+async function toggleRunNode(app, id, modifier = 'ctrlKey', target = '.node-select') {
+  const element = runNode(app, id).querySelector(target);
+  for (const type of ['pointerdown', 'pointerup', 'click']) {
+    element.dispatchEvent(new app.window.MouseEvent(type, { bubbles: true, [modifier]: true }));
+  }
+  await tick();
+}
+
+test('Run selected uses the node itself, including keyboard and Cmd+click', async () => {
+  const app = await openApp();
+  try {
+    assert.equal(app.document.querySelector('.node input[type="checkbox"]'), null);
+    assert.match(app.document.querySelector('.canvas-toolbar').textContent, /Ctrl.*click/i);
+    await app.click('[aria-label="Configure summary"]');
+    const raw = runNode(app, 'raw');
+    const button = raw.querySelector('.node-select');
+    await toggleRunNode(app, 'raw', 'metaKey', '.node-subtitle');
+    assert.ok(raw.classList.contains('marked'));
+    await toggleRunNode(app, 'raw');
+    assert.equal(raw.classList.contains('marked'), false);
+    button.focus();
+    for (const repeat of [false, true]) {
+      const key = new app.window.KeyboardEvent('keydown', { key: ' ', code: 'Space', repeat, cancelable: true, bubbles: true });
+      button.dispatchEvent(key);
+      assert.equal(key.defaultPrevented, true);
+    }
+    await tick();
+    assert.ok(raw.classList.contains('marked'));
+    assert.ok(app.byId('model-sql'));
+    assert.match(app.byId('run-selected').textContent, /Run selected \(1\)/);
+    await app.click('[aria-label="Configure raw"]');
+    assert.ok(raw.classList.contains('marked'));
+    assert.equal(app.byId('model-sql'), null);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('Run selected keeps settings focus, saves once and submits one exact selection', async () => {
+  const app = await openApp();
+  try {
+    await app.click('[aria-label="Configure summary"]');
+    await editInput(app, '#model-sql', 'select 42 as total');
+    assert.equal(app.byId('run-selected').disabled, true);
+    await toggleRunNode(app, 'raw');
+    assert.ok(app.byId('model-sql'));
+    assert.equal(runNode(app, 'raw').classList.contains('marked'), true);
+    await toggleRunNode(app, 'source:sales_pack');
+    await toggleRunNode(app, 'summary');
+    assert.match(app.byId('run-selected').textContent, /Run selected \(3\)/);
+    await app.click('#run-selected');
+    await waitFor(() => app.byId('run-detail'));
+    const calls = app.calls.filter(c => c.options.method === 'POST');
+    assert.deepEqual(calls.map(c => c.url), ['/api/runs/selection']);
+    const body = JSON.parse(calls[0].options.body);
+    assert.deepEqual(body.asset_ids, ['raw', 'source:sales_pack', 'summary']);
+    assert.equal(body.revision, 'local-saved');
+    assert.equal(body.mode, 'selected');
+    assert.match(app.byId('run-detail').textContent, /source:sales_pack/);
+    assert.equal(runNode(app, 'raw').classList.contains('marked'), false);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('Run selected offers missing nodes without resubmitting and supports Clear', async () => {
+  const app = await openApp(undefined, undefined, undefined, { upstreamError: true });
+  try {
+    await toggleRunNode(app, 'summary');
+    await app.click('#run-selected');
+    await app.click('#add-missing-assets');
+    assert.equal(runNode(app, 'raw').classList.contains('marked'), true);
+    assert.equal(runNode(app, 'summary').classList.contains('marked'), true);
+    assert.equal(app.calls.filter(c => c.url === '/api/runs/selection').length, 1);
+    await app.click('#clear-selection');
+    assert.equal(app.byId('run-selected').disabled, true);
+  } finally { app.close(); }
+});
+
+test('Run selected requires a specific variant and never falls back to a batch', async () => {
+  const app = await openApp(undefined, undefined, undefined, { variants: ['A', 'B'] });
+  try {
+    await toggleRunNode(app, 'raw');
+    assert.equal(app.byId('run-selected').disabled, true);
+    await editInput(app, '#run-variant', 'B', 'change');
+    assert.equal(runNode(app, 'raw').classList.contains('marked'), false);
+    await toggleRunNode(app, 'raw');
+    await app.click('#run-selected');
+    const posts = app.calls.filter(c => c.options.method === 'POST');
+    assert.deepEqual(posts.map(c => c.url), ['/api/runs/selection']);
+    assert.equal(JSON.parse(posts[0].options.body).variant, 'B');
+  } finally { app.close(); }
+});
+
+test('Run selected retains choices on a shared save conflict', async () => {
+  const app = await openApp(undefined, undefined, undefined, { shared: true, conflictOnSave: true });
+  try {
+    await app.click('[aria-label="Configure summary"]');
+    await editInput(app, '#model-sql', 'select 42 as total');
+    await toggleRunNode(app, 'summary');
+    await app.click('#run-selected');
+    assert.equal(app.calls.some(c => c.options.method === 'POST'), false);
+    assert.equal(runNode(app, 'summary').classList.contains('marked'), true);
+  } finally { app.close(); }
+});
 
 test('running one asset saves its SQL draft and submits only that asset', async () => {
   const app = await openApp();

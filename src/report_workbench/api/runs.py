@@ -8,7 +8,12 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from report_workbench.api.dependencies import WorkspaceDependency, require_local_page
-from report_workbench.api.schemas import BatchRunRequest, Location, RunRequest
+from report_workbench.api.schemas import (
+    BatchRunRequest,
+    Location,
+    RunRequest,
+    SelectionRequest,
+)
 from report_workbench.batch_runs import BatchConflict
 from report_workbench.output_artifacts import ArtifactStore
 from report_workbench.output_downloads import workbook_response
@@ -67,6 +72,20 @@ def start_run(request: RunRequest, workspace: WorkspaceDependency) -> dict[str, 
         request.revision,
         asset_id=request.asset_id,
         refresh_mail=request.refresh_mail,
+        variant=request.variant,
+    )
+
+
+@router.post("/api/runs/selection", summary="Run exactly the chosen assets together")
+def start_selection(
+    request: SelectionRequest, workspace: WorkspaceDependency
+) -> dict[str, Any]:
+    return workspace.launch(
+        request.report_id,
+        request.month,
+        request.location,
+        request.revision,
+        asset_ids=tuple(request.asset_ids),
         variant=request.variant,
     )
 

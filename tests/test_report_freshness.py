@@ -105,6 +105,48 @@ class ReportFreshnessTest(unittest.TestCase):
             self.projection.read(self.scope)["validated"]["raw"]["run_id"], "3"
         )
 
+    def test_mixed_input_plan(self):
+        from report_workbench.dagster_backend.freshness import selection_plans
+        from report_workbench.dagster_backend.models import UpstreamRebuildRequired
+        from report_workbench.dagster_backend.selection import resolve_selection
+
+        selection = resolve_selection(self.config, ("report", "summary"))
+        self.record("summary", status="FAILURE")
+        state = self.projection.read(self.scope)
+        plans = selection_plans(state, self.entry(), selection)
+        self.assertEqual(plans["report"]["summary"], {"status": "selected"})
+        self.assertEqual(plans["summary"]["raw"]["status"], "reused")
+        self.assertEqual(plans["report"]["other"]["status"], "reused")
+        state["nodes"]["raw"] = "FAILURE"
+        with self.assertRaises(UpstreamRebuildRequired) as err:
+            selection_plans(state, self.entry(), selection)
+        self.assertEqual(err.exception.asset_ids, ["raw"])
+
+    def test_selected_producer_is_never_reused(self):
+        entry = {**self.entry(), "resolved_asset_ids": ["summary", "report"]}
+        plan = input_plan(
+            self.projection.read(self.scope), entry, "report", current_run=True
+        )
+        self.assertEqual(
+            [item["status"] for item in plan.values()], ["reused", "stale", "reused"]
+        )
+
+    def test_selected_import_requires_the_validated_workbook(self):
+        from report_workbench.dagster_backend.freshness import selection_plans
+        from report_workbench.dagster_backend.models import UpstreamRebuildRequired
+        from report_workbench.dagster_backend.selection import resolve_selection
+
+        self.config["sources"] = {"book": {"path": "in.xlsx"}}
+        self.config["steps"]["raw"]["source"] = "book"
+        self.record("source:book", content="original")
+        selection = resolve_selection(self.config, ("raw",))
+        state = self.projection.read(self.scope)
+        plan = selection_plans(state, self.entry(), selection)
+        self.assertEqual(plan["raw"]["source:book"]["file_checksum"], "original")
+        state["validated"]["source:book"]["fingerprint"] = None
+        with self.assertRaises(UpstreamRebuildRequired):
+            selection_plans(state, self.entry(), selection)
+
     def test_source_versions_follow_content(self):
         self.config["sources"] = {"book": {"addon": {"id": "named_book"}}}
         self.config["steps"]["raw"]["source"] = "book"
