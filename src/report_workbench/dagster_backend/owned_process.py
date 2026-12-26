@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import IO, Self
 
-from report_workbench.app_runtime import read_build
+from report_workbench.runtime.session import read_build
 
 
 class OwnedProcessTree:

@@ -13,11 +13,11 @@ import psutil
 import yaml
 
 from report_workbench.addons import AddOnRegistry
-from report_workbench.app_runtime import read_build, runtime_environment
 from report_workbench.dagster_backend.graphql import DagsterApi
 from report_workbench.dagster_backend.models import EngineUnavailable
 from report_workbench.dagster_backend.owned_process import OwnedProcessTree
-from report_workbench.report_library import atomic_text
+from report_workbench.runtime.filesystem import atomic_text
+from report_workbench.runtime.session import read_build, runtime_environment
 
 # Start with an empty repository even if the last report now references
 # unavailable components. SnapshotCatalog.activate installs the report loader.

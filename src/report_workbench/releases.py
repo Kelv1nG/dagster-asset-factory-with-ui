@@ -13,7 +13,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from uuid import uuid4
 from zipfile import BadZipFile, ZipFile
 
-from report_workbench.release_artifacts import file_hash, validate_build_id
+from report_workbench.distribution.artifacts import file_hash, validate_build_id
 
 ARCHIVE = "workbench-win-x64.zip"
 

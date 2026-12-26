@@ -20,7 +20,7 @@ from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name, parse_wheel_filename
 
 from report_workbench.addons import BUNDLED_MANIFEST, BUNDLED_UI, CONFIG_ENV, HASH_ENV
-from report_workbench.release_artifacts import (
+from report_workbench.distribution.artifacts import (
     archive_release,
     extract_runtime,
     file_hash,

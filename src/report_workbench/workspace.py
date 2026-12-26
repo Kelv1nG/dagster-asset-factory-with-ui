@@ -12,24 +12,24 @@ from uuid import uuid4
 import dagster as dg
 
 from report_workbench.addons import load_registry
-from report_workbench.app_runtime import (
+from report_workbench.dagster_backend.execution import ExecutionService
+from report_workbench.domain.identifiers import identifier
+from report_workbench.domain.periods import PeriodType
+from report_workbench.execution.batches import BatchRuns
+from report_workbench.outputs.artifacts import ArtifactStore
+from report_workbench.outputs.ownership import sandbox_owner
+from report_workbench.reports.configuration import compatibility, read_configuration
+from report_workbench.reports.library import (
+    ReportLibrary,
+    configuration_yaml,
+    copy_bundle,
+)
+from report_workbench.runtime.session import (
     RuntimeSession,
     read_build,
     runtime_environment,
     worker_command,
 )
-from report_workbench.batch_runs import BatchRuns
-from report_workbench.configuration import compatibility, read_configuration
-from report_workbench.dagster_backend.execution import ExecutionService
-from report_workbench.output_artifacts import ArtifactStore
-from report_workbench.output_ownership import sandbox_owner
-from report_workbench.periods import PeriodType
-from report_workbench.report_library import (
-    ReportLibrary,
-    configuration_yaml,
-    copy_bundle,
-)
-from report_workbench.report_workspace import identifier
 from report_workbench.ui_worker import write_json
 
 EXAMPLE = Path(__file__).parent / "examples/monthly_sales"
@@ -254,7 +254,7 @@ class Workspace:
         return self.execution.cancel(launch_id)
 
     def retry_delivery(self, launch_id: str, asset_id: str) -> dict:
-        from report_workbench.report_delivery import DeliveryStore
+        from report_workbench.outputs.delivery import DeliveryStore
 
         with self.lock, self.execution.refresh_lock, self.execution.lock:
             if self.busy():
@@ -407,8 +407,10 @@ class Workspace:
             file.get("mail_source") or file.get("artifact_type") == "mail"
             for file in files
         ):
-            from report_workbench.outlook_publication import annotate_mail_outputs
-            from report_workbench.variants import variant_segment
+            from report_workbench.domain.variants import variant_segment
+            from report_workbench.ingestion.outlook.publication import (
+                annotate_mail_outputs,
+            )
 
             root = self.root / "workspaces"
             if location == "shared":

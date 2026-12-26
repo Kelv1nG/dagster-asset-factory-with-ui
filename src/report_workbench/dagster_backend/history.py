@@ -7,9 +7,9 @@ from pathlib import Path
 
 from report_workbench.dagster_backend.freshness import digest
 from report_workbench.dagster_backend.models import UpstreamRebuildRequired
-from report_workbench.report_library import atomic_text
-from report_workbench.report_workspace import identifier
-from report_workbench.variants import variant_segment
+from report_workbench.domain.identifiers import identifier
+from report_workbench.domain.variants import variant_segment
+from report_workbench.runtime.filesystem import atomic_text
 
 STEP_STATUS = {
     "STEP_START": "RUNNING",

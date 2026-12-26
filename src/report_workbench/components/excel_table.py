@@ -18,24 +18,20 @@ from excel_data_reader import (
 from pydantic import Field, model_validator
 
 from report_workbench.components.dbt_table import assert_target_does_not_replace_dbt
-from report_workbench.header_diagnostics import header_failure_details
-from report_workbench.input_tables import publish_input
-from report_workbench.period_headers import (
+from report_workbench.domain.identifiers import identifier, table_identifier
+from report_workbench.execution.context import ReportWorkspace
+from report_workbench.ingestion.excel.diagnostics import header_failure_details
+from report_workbench.ingestion.frames import table_frame
+from report_workbench.ingestion.sources import ReportSource, copy_source
+from report_workbench.ingestion.tables import publish_input
+from report_workbench.reports.period_headers import (
     resolve_header_reference_template,
     resolve_header_templates,
     resolve_path_template,
     resolve_period_header,
     resolve_period_path,
 )
-from report_workbench.report_sources import ReportSource, copy_source
-from report_workbench.report_workspace import (
-    PROJECT_ROOT,
-    ReportWorkspace,
-    identifier,
-    project_path,
-    table_identifier,
-)
-from report_workbench.table_frames import table_frame
+from report_workbench.runtime.filesystem import PROJECT_ROOT, project_path
 
 
 class ColumnPatternEntry(dg.Model, dg.Resolvable):

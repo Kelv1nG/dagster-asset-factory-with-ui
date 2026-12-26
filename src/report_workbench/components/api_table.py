@@ -6,18 +6,18 @@ from typing import Annotated, Literal, Self
 import dagster as dg
 from pydantic import Field, model_validator
 
-from report_workbench.api_auth import authenticator_digest, load_authenticator
-from report_workbench.api_client import fetch_json, validate_url
-from report_workbench.api_records import api_frame, validate_fields
 from report_workbench.components.dbt_table import assert_target_does_not_replace_dbt
-from report_workbench.input_tables import publish_input
-from report_workbench.period_headers import resolve_period_header
-from report_workbench.report_workspace import (
-    PROJECT_ROOT,
-    ReportWorkspace,
-    identifier,
-    table_identifier,
+from report_workbench.domain.identifiers import identifier, table_identifier
+from report_workbench.execution.context import ReportWorkspace
+from report_workbench.ingestion.http.authentication import (
+    authenticator_digest,
+    load_authenticator,
 )
+from report_workbench.ingestion.http.client import fetch_json, validate_url
+from report_workbench.ingestion.http.records import api_frame, validate_fields
+from report_workbench.ingestion.tables import publish_input
+from report_workbench.reports.period_headers import resolve_period_header
+from report_workbench.runtime.filesystem import PROJECT_ROOT
 
 
 class ApiTableStep(dg.Model, dg.Resolvable):

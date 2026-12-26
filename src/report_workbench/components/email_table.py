@@ -13,10 +13,12 @@ from email_handler.schemas import ExtractedTable, TableSelector
 from pydantic import Field, field_validator, model_validator
 
 from report_workbench.components.dbt_table import assert_target_does_not_replace_dbt
-from report_workbench.input_tables import publish_input
-from report_workbench.period_headers import resolve_period_header
-from report_workbench.report_workspace import PROJECT_ROOT, ReportWorkspace, identifier
-from report_workbench.table_frames import override_type, text_column
+from report_workbench.domain.identifiers import identifier
+from report_workbench.execution.context import ReportWorkspace
+from report_workbench.ingestion.frames import override_type, text_column
+from report_workbench.ingestion.tables import publish_input
+from report_workbench.reports.period_headers import resolve_period_header
+from report_workbench.runtime.filesystem import PROJECT_ROOT
 
 SOURCE_PREVIEW_ROWS = 8
 

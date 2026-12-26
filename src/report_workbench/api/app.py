@@ -15,7 +15,7 @@ from report_workbench.dagster_backend.models import (
     EngineUnavailable,
     UpstreamRebuildRequired,
 )
-from report_workbench.report_library import ReportConflict
+from report_workbench.reports.library import ReportConflict
 from report_workbench.workspace import Workspace
 
 STATIC = Path(__file__).resolve().parents[1] / "ui_static"

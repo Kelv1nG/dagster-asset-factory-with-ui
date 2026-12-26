@@ -4,7 +4,7 @@ from typing import Any, Literal
 
 from pydantic import UUID4, BaseModel, Field, StrictStr, model_validator
 
-from report_workbench.periods import PERIOD_PATTERN, PeriodType
+from report_workbench.domain.periods import PERIOD_PATTERN, PeriodType
 
 Location = Literal["local", "shared"]
 

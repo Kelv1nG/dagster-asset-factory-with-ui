@@ -25,16 +25,16 @@ from typing import (
 import dagster as dg
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
-from report_workbench.output_layout import validate_source_filename
-from report_workbench.periods import ReportPeriod
-from report_workbench.report_workspace import ReportWorkspace
+from report_workbench.domain.identifiers import IDENTIFIER
+from report_workbench.domain.periods import ReportPeriod
+from report_workbench.execution.context import ReportWorkspace
+from report_workbench.outputs.layout import validate_source_filename
 
 CONFIG_ENV = "WORKBENCH_ADDONS_CONFIG"
 HASH_ENV = "WORKBENCH_ADDONS_SHA256"
 BUNDLED_MANIFEST = "workplace-addons.json"
 BUNDLED_UI = "workplace-ui"
 ALLOW_UNAVAILABLE = ContextVar("allow_unavailable_workplace_addons", default=False)
-IDENTIFIER = r"^[A-Za-z_][A-Za-z0-9_]*$"
 ArtifactType = Annotated[str, Field(pattern=r"^[a-z0-9]+$")]
 IMPORT_PATH = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*:[A-Za-z_]\w*", re.ASCII)
 
