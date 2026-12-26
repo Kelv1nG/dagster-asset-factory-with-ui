@@ -381,10 +381,10 @@ report templates are never written by ingestion.
 
 The monthly sales YAML selects three blocks from the same sheet by different
 header sets, with fixed-decimal overrides for their money columns.
-`tests/test_header_selection.py` covers scattered blocks, column projection/order,
+`tests/components/test_header_selection.py` covers scattered blocks, column projection/order,
 native selection, templated selectors, and missing/ambiguous match preservation.
-`tests/test_excel_table.py` exercises omitted and partial overrides, invalid input
-preservation, and inspection exports. `tests/test_table_frames.py` covers full-table
+`tests/components/test_excel_table.py` exercises omitted and partial overrides, invalid input
+preservation, and inspection exports. `tests/ingestion/test_table_frames.py` covers full-table
 inference, empty/null data, literal headers, and supported override conversions.
-`tests/test_monthly_sales.py` loads the real YAML and verifies October/November
+`tests/integration/test_monthly_sales.py` loads the real YAML and verifies October/November
 totals, reruns, and rendered workbook values after reopening.

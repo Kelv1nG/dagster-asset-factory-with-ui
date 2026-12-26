@@ -111,9 +111,9 @@ If a preview export fails, rerun the SQL step.
 In `table` mode dbt may have already committed its table. In `single_row` mode
 Workbench discards the staged database and keeps the prior preview.
 
-`tests/test_dbt_table.py` runs real dbt against October/November databases, checks
+`tests/components/test_dbt_table.py` runs real dbt against October/November databases, checks
 reruns and SQL failure preservation, and inspects exports. The complete graph tests
-verify numeric workbook totals and persistent run history. `tests/test_report_bundle.py`
+verify numeric workbook totals and persistent run history. `tests/reports/test_report_bundle.py`
 copies the whole report folder, changes its source/SQL/template, and verifies that
 the copy's files determine the result. These are developer integration tests, not
 extra configuration that report authors maintain.
@@ -136,7 +136,7 @@ dbt naming macros and Workbench's generated schema macro remain eligible for
 reuse.
 
 [Preflight implementation](../src/report_workbench/components/dbt_table.py) ·
-[Dagster resource binding](../src/report_workbench/report_workspace.py)
+[Dagster resource binding](../src/report_workbench/execution/context.py)
 
 ### Windows benchmark
 

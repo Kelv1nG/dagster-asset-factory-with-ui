@@ -59,11 +59,29 @@ This project uses `unittest`; the sibling libraries use pytest. Keep the existin
 test runner here. Ruff and ty are declared in the development dependency group;
 run the checks after synchronizing the environment.
 
+## Python package conventions
+
+Use the [repository map](ARCHITECTURE.MD#repository-map) to find the package
+that owns a change. Import from that package directly. Keep `domain/` free of
+third-party dependencies, I/O and application startup. Use `runtime/filesystem.py`
+for shared path resolution and atomic text replacement.
+
+Existing report YAML still names `report_workbench.components.report.ReportComponent`.
+Workplace code can keep importing `report_workbench.addons`,
+`report_workbench.report_workspace` and `report_workbench.business_calendar`.
+The package also searches `_compat/` for older flat imports. Those aliases share
+the same module objects as the current implementations. Add new code in the
+owning package and keep compatibility files free of application logic.
+
+Group tests by responsibility under `tests/`. Put reusable fixtures in
+`tests/support/` so tests can run independently. To run a focused group,
+use `uv run python -m unittest discover -s tests/domain -t . -v`.
+
 ## Checks
 
 ```bash
 uv sync --locked
-uv run python -m unittest discover -s tests -v
+uv run python -m unittest discover -s tests -t . -v
 DAGSTER_HOME="$PWD/sandbox" uv run dg check defs
 uv run ruff check src tests
 uv run ruff format --check src tests
