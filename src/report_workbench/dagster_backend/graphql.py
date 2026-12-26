@@ -35,6 +35,7 @@ logsForRun(runId:$id,afterCursor:$cursor,limit:$limit){__typename
 ...on EventConnection{cursor hasMore events{__typename
 ...on MessageEvent{message timestamp level stepKey eventType}
 ...on LogsCapturedEvent{fileKey}
+...on AssetCheckEvaluationEvent{evaluation{assetKey{path} checkName success metadataEntries{label ...on IntMetadataEntry{intValue}}}}
 ...on MaterializationEvent{assetKey{path} partition metadataEntries{label ...on TextMetadataEntry{text} ...on IntMetadataEntry{intValue}}}
 }} ...on PythonError{message}
 }}"""
@@ -144,6 +145,7 @@ class DagsterApi:
         *,
         variant: str | None = None,
         parent_launch: str | None = None,
+        checks: dict | None = None,
     ) -> str:
         tags = {
             **({"workbench/parent_launch": parent_launch} if parent_launch else {}),
@@ -165,6 +167,14 @@ class DagsterApi:
                 "tags": [{"key": key, "value": value} for key, value in tags.items()]
             },
         }
+        if checks:
+            params["selector"]["assetCheckSelection"] = [
+                {
+                    "assetKey": {"path": [prepared.report_id, item["target"]]},
+                    "name": item["name"],
+                }
+                for item in checks.values()
+            ]
         result = self.execute(LAUNCH, {"params": params}, timeout=30)["launchRun"]
         if result["__typename"] == "LaunchRunSuccess":
             return result["run"]["runId"]
@@ -243,6 +253,19 @@ class DagsterApi:
                 "step_key": event.get("stepKey"),
                 "event_type": event.get("eventType"),
             }
+            if evaluation := event.get("evaluation"):
+                item["check"] = (
+                    evaluation["assetKey"]["path"][-1] + ":" + evaluation["checkName"]
+                )
+                item["passed"] = evaluation["success"]
+                item["count"] = next(
+                    (
+                        m["intValue"]
+                        for m in evaluation["metadataEntries"]
+                        if m["label"] == "discrepancies"
+                    ),
+                    None,
+                )
             if event.get("assetKey"):
                 item["asset_key"] = tuple(event["assetKey"]["path"])
                 item["partition"] = event.get("partition")

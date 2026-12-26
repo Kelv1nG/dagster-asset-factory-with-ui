@@ -363,6 +363,7 @@
               [layout]="model.layout"
               [selected]="model.selected"
               [selectedAssetIds]="model.selectedAssetIds"
+              [checkResults]="workbench.checkResults"
               [runDisabled]="!!batches.busyBatch"
               [missingAssetIds]="model.missingAssetIds"
               [needsVariant]="!!model.config.variants?.length && !model.variantScope"
@@ -423,6 +424,12 @@
             [onrename]="renameForView"
             [onremove]="removeForView"
             [onrun]="runAssetForView"
+            [checkResults]="workbench.checkResults"
+            [oncheck]="workbench.runCheck"
+            [onchange]="workbench.changed"
+            [revision]="model.revision"
+            [dirty]="model.dirty"
+            [canCheck]="!model.config.variants?.length || (!!model.variantScope && model.variantScope === model.browseVariant)"
           ></wb-node-settings> </ng-template
         ><ng-template #activity>
           <wb-run-activity

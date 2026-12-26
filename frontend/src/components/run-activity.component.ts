@@ -15,6 +15,8 @@ export class RunActivityComponent implements DoCheck {
 
   @Input() files: any;
 
+  get checks(): any[] { return Object.values(this.run?.checks || {}); }
+
   get publications() {
     return Object.entries(this.run?.publications || {}).map(([name, result]: [string, any]) => ({
       name, ...result, inputs: Object.values(result.inputs || {}) as any[],

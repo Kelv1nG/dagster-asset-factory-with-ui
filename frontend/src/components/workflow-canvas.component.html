@@ -95,6 +95,10 @@
             </path>
           </g>
         }
+        @for (input of comparisonInputs; track input) {
+          <path fill="none" stroke="var(--accent)" stroke-dasharray="2 4" stroke-width="2"
+            pointer-events="none" [attr.d]="comparisonPath(input)"></path>
+        }
       </svg>
 
       @for (node of nodes; track node.id) {
@@ -170,6 +174,13 @@
             (pointerdown)="handleButtonPointerdown(node)"
             (click)="handleButtonClick2($event, node)"
           ></button>
+          @if (checkSummary(node.id); as summary) {
+            <button type="button" class="check-card" [attr.data-status]="summary.status"
+              [attr.aria-label]="'Checks for ' + node.name + ', ' + summary.detail"
+              (click)="openChecks($event, node.id)">
+              <span>{{ summary.label }}</span><b>{{ summary.detail }}</b>
+            </button>
+          }
         </article>
       }
     </div>

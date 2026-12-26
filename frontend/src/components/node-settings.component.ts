@@ -16,6 +16,7 @@ import {
   sourceFilename,
   stopBodyMode,
 } from '../lib/settings.js';
+import { SqlChecksComponent } from './sql-checks.component';
 import { IconComponent } from './icon.component';
 import { SettingFieldComponent } from './setting-field.component';
 import { AvailableTablesComponent } from './available-tables.component';
@@ -31,6 +32,7 @@ type PatternEntry = { type: 'header' | 'capture' | 'skip_blank'; name?: string }
   styleUrl: './node-settings.component.css',
   imports: [
     IconComponent,
+    SqlChecksComponent,
     AddOnFieldsComponent,
     AddOnPanelComponent,
     SettingFieldComponent,
@@ -83,6 +85,12 @@ export class NodeSettingsComponent {
   @Input() onremove: any;
 
   @Input() onrun: any;
+  @Input() checkResults: any;
+  @Input() oncheck: any;
+  @Input() onchange: any;
+  @Input() revision = '';
+  @Input() dirty = false;
+  @Input() canCheck = false;
 
   get type() {
     return this.node ? nodeAppearance(this.node, this.addons) : null;

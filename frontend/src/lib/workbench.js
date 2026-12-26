@@ -590,7 +590,7 @@ export function createWorkbench() {
     changed();
   }
 
-  function startRun(assetId, refreshMail = false, selection = null) {
+  function startRun(assetId, refreshMail = false, selection = null, checkName = null) {
     if (selection && (!selection.length || activeRun())) return;
     const { reportId, month, reportLocation, variantScope } = model;
     const allVariants = model.config.variants?.length && !variantScope;
@@ -624,6 +624,7 @@ export function createWorkbench() {
           ...(selection ? { mode: 'selected', asset_ids: selection } : {}),
           report_id: reportId, month, location: reportLocation, revision: model.revision,
           ...(assetId ? { asset_id: assetId } : {}),
+          ...(checkName ? { check_name: checkName } : {}),
           ...(refreshMail ? { refresh_mail: true } : {}),
           ...(variantScope ? { variant: variantScope } : {}),
         });
@@ -639,7 +640,8 @@ export function createWorkbench() {
       model.selectedRun = run.id;
       model.historyOutputs = [];
       model.activityOpen = true;
-      if (selection) toast('Selected assets started. Follow their progress below.');
+      if (checkName) toast(`Checking ${assetId} · ${checkName}`);
+      else if (selection) toast('Selected assets started. Follow their progress below.');
       else toast(assetId ? `${assetId} started. Follow its progress below.` : 'Report started. Follow its progress below.');
     });
   }
@@ -673,6 +675,31 @@ export function createWorkbench() {
     get nodes() { return model.config ? nodesFor(model.config) : []; },
     get edges() { return model.config ? edgesFor(model.config) : []; },
     get currentRun() { return currentRun(); },
+    get checkResults() {
+      const results = {};
+      if (!this.state.config?.checks) return results;
+      const changed = new Set();
+      const edges = edgesFor(model.config);
+      const markChanged = id => {
+        if (changed.has(id)) return;
+        changed.add(id);
+        for (const edge of edges) if (edge.source === id) markChanged(edge.target);
+      };
+      for (const run of model.runs) {
+        if (run.report_id !== model.reportId || run.month !== model.month ||
+            (run.report_location || 'local') !== model.reportLocation ||
+            (run.variant || null) !== model.browseVariant) continue;
+        for (const [key, item] of Object.entries(run.checks || {})) {
+          const rule = model.config?.checks?.[item.target]?.[item.name];
+          if (!rule || results[key]) continue;
+          const stale = model.dirty || model.revision !== run.source_revision ||
+            [item.target, ...(rule.compare_with || [])].some(id => changed.has(id));
+          results[key] = stale ? { ...item, status: 'STALE', count: null } : item;
+        }
+        for (const id of Object.keys(run.nodes || {})) markChanged(id);
+      }
+      return results;
+    },
     get tableSchemas() {
       const schemas = Object.create(null);
       for (const run of model.runs) {
@@ -828,6 +855,9 @@ export function createWorkbench() {
     runSelected() {
       return startRun(null, false, model.selectedAssetIds);
     },
+    runCheck(assetId, name) {
+      return startRun(assetId, false, null, name);
+    },
     runAsset(assetId, refreshMail = false) {
       return startRun(assetId, refreshMail);
     },
@@ -916,8 +946,10 @@ export function createWorkbench() {
       });
     },
     remove(node) {
-      if (!confirm(`Remove ${node.name} and its connections?`)) return;
-      removeNode(model.config, node.id);
+      const checks = Object.keys(model.config.checks?.[node.id] || {});
+      if (!confirm(`Remove ${node.name} and its connections${checks.length ? ' and checks (' + checks.join(', ') + ')' : ''}?`)) return;
+      try { removeNode(model.config, node.id); }
+      catch (error) { notify(error.message); return; }
       clearSelection();
       delete model.sql[node.id];
       delete model.layout[node.id];

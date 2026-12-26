@@ -4,6 +4,12 @@ Selected changes merged into `main`. Dates are merge or commit dates.
 See the [upgrade guide](docs/WORKBENCH-MIGRATION.md) before opening older
 reports and the [roadmap](docs/todo/README.md) for planned work.
 
+## Unreleased
+
+- [SQL asset checks](docs/REPORTS.md#sql-asset-checks) support scalar and
+  table comparisons, check-only runs, discrepancy previews and optional
+  blocking of downstream steps and partial workbook publication.
+
 ## 2026-12-24
 
 - **Provider filenames (PR #16).** Source providers can return the final

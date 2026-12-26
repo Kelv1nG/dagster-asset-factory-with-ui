@@ -137,6 +137,28 @@
   box-shadow: var(--node-shadow);
 }
 
+.check-card {
+  position: absolute;
+  top: calc(100% + 5px);
+  width: 100%;
+  left: 0;
+  display: flex;
+  gap: 6px;
+  justify-content: space-between;
+  background: var(--surface);
+  color: var(--muted);
+  border: 2px dotted currentColor;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  padding: 3px 8px;
+  cursor: pointer;
+}
+.check-card span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.check-card b { white-space: nowrap; text-transform: capitalize; }
+.check-card[data-status='failed'] { color: var(--danger); }
+.check-card[data-status='passed'], .check-card:hover { color: var(--accent); }
+
 .node.selected {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);

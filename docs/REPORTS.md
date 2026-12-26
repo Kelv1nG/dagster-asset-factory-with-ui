@@ -709,6 +709,69 @@ Use simple identifiers for both parts of each destination. Names beginning with
 in SQL. The built-in values `report_name` and `partition`, plus `run.variant`
 when configured, are available even without any connected tables.
 
+## SQL asset checks
+
+Select a step with a declared DuckDB destination. Expand **SQL asset checks**,
+enter a unique check name, pick a SQL starter and choose **Add check**. Edit
+the SQL to return only discrepancies. **Zero rows pass. One or more rows
+fail.** A bare `SELECT TRUE` or `SELECT count(*)` returns a row and fails.
+Use `HAVING count(*) = 0` to flag an empty table.
+
+The dotted card below the asset opens its checks. Select additional tables
+under **Comparison inputs**. These inputs are available to the check without
+changing the transform's SQL or the workbook's data inputs. The **Compare
+two values** starter uses counts. Replace either subquery with a single
+value query or a constant. For example, the monthly sales demo can check
+its total against the sum of individual regions without a join.
+
+```yaml
+# Add inside attributes, alongside steps
+checks:
+  totals:
+    total_ties_out:
+      compare_with: [summary]
+      on_failure: warn
+      sql: |
+        WITH amounts AS (
+          SELECT (SELECT total_sales FROM processed.totals) AS actual,
+                 (SELECT coalesce(sum(sales_amount), 0)
+                  FROM processed.regional_sales) AS expected
+        )
+        SELECT actual, expected, actual - expected AS difference
+        FROM amounts
+        WHERE actual IS NULL OR expected IS NULL
+           OR abs(actual - expected) > 0.01
+```
+
+**Compare all rows** checks both directions with `EXCEPT ALL`, keeping
+duplicates. Match the column order and types, or write a full outer join
+to explain differences by key. **Custom SQL** supports a single DuckDB
+SELECT, including CTEs, with optional `$partition_start` and
+`$partition_end` date parameters. The end date is exclusive. The query
+runs on isolated copies of the declared tables with external access
+disabled and a 30-second query timeout. Use qualified table names.
+Review SQL when a table destination changes.
+
+**Preview** reads the saved rule against current verified inputs without
+creating a run. It shows up to 20 rows and 32 columns. **Run check** saves
+the draft and records a native Dagster evaluation without rebuilding any
+assets. Select one variant first for reports with variants. Results appear
+on the canvas and in Run Activity. A query error is distinct from a
+discrepancy. The history stores the count, not a copy of the returned rows.
+
+- **Warn and continue** (default, `warn`) allows a failed evaluation and a
+  successful materialization to coexist.
+- **Block downstream** (`block`) prevents affected consumers from running
+  when the check fails. Partial recovery cannot publish or deliver a blocked
+  workbook. The last good workbook remains available.
+
+Running the report or a selected target includes its checks. A downstream-only
+run re-evaluates applicable blocking checks even when a checked ancestor is
+reused. Missing or stale inputs require a rebuild. A check has no output port.
+Use `POST /api/runs` with `asset_id` and `check_name` for a check-only run,
+or `POST /api/checks/preview` with the same identifiers and saved revision
+to see current discrepancies.
+
 ## Run selected
 
 To rebuild a SQL model and its workbook using an existing import, Ctrl+click both

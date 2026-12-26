@@ -49,6 +49,50 @@ export class WorkflowCanvasComponent implements DoCheck, OnInit, OnDestroy {
   readonly addMissingAssets = output<void>();
 
   @Input() statuses: any;
+  @Input() checkResults: any = {};
+
+  checkSummary(id: string) {
+    const names = Object.keys(this.config.checks?.[id] || {});
+    if (!names.length) return null;
+    const items = names.map(name => this.checkResults[id + ':' + name]);
+    const failed = items.filter(item => ['FAILED', 'ERROR'].includes(item?.status)).length;
+    const passed = items.filter(item => item?.status === 'PASSED').length;
+    const status = failed ? 'failed' : passed === names.length ? 'passed' : 'pending';
+    const label = names.length === 1 ? names[0] : names.length + ' checks';
+    const detail = names.length === 1 ? (items[0]?.status || 'Not run').toLowerCase()
+      : failed ? failed + ' failed' : passed + ' passed';
+    return { label, detail, status };
+  }
+
+  focusedChecks = '';
+
+  get comparisonInputs(): string[] {
+    if (!this.focusedChecks || this.focusedChecks !== this.selected) return [];
+    const rules = Object.values(this.config.checks?.[this.selected] || {});
+    return [...new Set<string>(rules.flatMap((rule: any) => rule.compare_with || []))];
+  }
+
+  comparisonPath(input: string) {
+    const from = this.positions[input], to = this.positions[this.selected];
+    if (!from || !to) return '';
+    const left = from.x < to.x;
+    const x = from.x + (left ? 210 : 0), end = to.x + (left ? 0 : 210);
+    const bend = left ? 54 : -54;
+    return `M ${x} ${from.y + 80} C ${x + bend} ${from.y + 80}, ${end - bend} ${to.y + 124}, ${end} ${to.y + 124}`;
+  }
+
+  openChecks(event: Event, id: string) {
+    this.focusedChecks = id;
+    event.stopPropagation();
+    this.onselect(id);
+    requestAnimationFrame(() => {
+      const panel = document.getElementById('asset-checks') as HTMLDetailsElement | null;
+      if (panel) {
+        panel.open = true;
+        panel.querySelector('summary')?.focus();
+      }
+    });
+  }
 
   @Input() busy: any;
 
@@ -119,6 +163,7 @@ export class WorkflowCanvasComponent implements DoCheck, OnInit, OnDestroy {
   ngDoCheck(): void {
     // Draft settings and positions can be edited in place. Reuse geometry
     // while polling run status or editing fields that do not affect layout.
+    if (this.focusedChecks !== this.selected) this.focusedChecks = '';
     this.nodes = nodesFor(this.config);
     this.edges = edgesFor(this.config);
     const key = JSON.stringify([this.nodes.map(({ id }) => id), this.edges, this.layout]);

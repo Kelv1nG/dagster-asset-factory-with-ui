@@ -66,7 +66,20 @@ class CopyReportRequest(BaseModel):
     draft: ReportDraft | None = None
 
 
+class CheckPreviewRequest(BaseModel, extra="forbid"):
+    report_id: StrictStr
+    location: Location = "local"
+    revision: StrictStr
+    month: StrictStr = Field(pattern=PERIOD_PATTERN)
+    variant: StrictStr | None = None
+    asset_id: StrictStr
+    check_name: StrictStr
+
+
 class RunRequest(BaseModel, extra="forbid"):
+    check_name: StrictStr | None = Field(
+        default=None, min_length=1, description="Evaluate only this check on asset_id"
+    )
     refresh_mail: bool = False
     report_id: str = Field(min_length=1, examples=["monthly_sales"])
     month: str = Field(

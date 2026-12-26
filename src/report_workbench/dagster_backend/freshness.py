@@ -85,7 +85,7 @@ def node_revisions(
     return revisions
 
 
-def _invalid_reason(state: dict, entry: dict, current_run: bool):
+def invalid_reason(state: dict, entry: dict, current_run: bool):
     """Check the entire provenance chain, including unselected ancestors."""
     records = state.get("validated", {})
     selected = entry.get("resolved_asset_ids")
@@ -135,7 +135,7 @@ def input_plan(state: dict, entry: dict, name: str, *, current_run: bool) -> dic
     """Separate existing tables from those Dagster will produce in this run."""
     records = state.get("validated", {})
     steps = entry["configuration"]["steps"]
-    reason = _invalid_reason(state, entry, current_run)
+    reason = invalid_reason(state, entry, current_run)
     selected = entry.get("resolved_asset_ids")
     plan = {}
     for parent in steps[name].get("depends_on", []):
@@ -179,7 +179,7 @@ def selection_plans(state: dict, entry: dict, selection: "ResolvedSelection") ->
     """Require reusable boundary inputs except for partial workbook renders."""
     entry = {**entry, "resolved_asset_ids": selection.asset_ids}
     config = entry["configuration"]
-    reason = _invalid_reason(state, entry, False)
+    reason = invalid_reason(state, entry, False)
     plans = {}
     blocked = set()
     for name, external in selection.external_parents.items():

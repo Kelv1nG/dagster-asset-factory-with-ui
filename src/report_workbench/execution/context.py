@@ -361,7 +361,7 @@ class ReportWorkspace:
     @classmethod
     def from_context(
         cls,
-        context: dg.AssetExecutionContext,
+        context: dg.AssetExecutionContext | dg.AssetCheckExecutionContext,
         report_name: str,
         storage_path: Path | None = None,
         *,
