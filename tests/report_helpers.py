@@ -1,4 +1,6 @@
 import os
+import tempfile
+import unittest
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -28,13 +30,32 @@ COLUMN_TYPES = {
 
 
 def directory_link(link: Path, target: Path) -> None:
-    """Exercise real directory redirects without requiring Windows admin rights."""
-    if os.name == "nt":
-        import _winapi
-
-        _winapi.CreateJunction(str(target), str(link))
-    else:
+    """Require a real redirect, even when Windows restricts junction creation."""
+    if os.name != "nt":
         link.symlink_to(target, target_is_directory=True)
+        return
+
+    import _winapi
+
+    # CreateJunction can leave an empty directory behind on access denied.
+    with tempfile.TemporaryDirectory(dir=link.parent) as staging:
+        junction = Path(staging) / "junction"
+        try:
+            _winapi.CreateJunction(str(target), str(junction))
+        except PermissionError as error:
+            if error.winerror != 5:
+                raise
+        else:
+            junction.rename(link)
+            return
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except OSError as error:
+        if error.winerror != 1314:
+            raise
+        raise unittest.SkipTest(
+            "Windows denied junction creation and lacks symlink privilege"
+        ) from error
 
 
 def workspace(root, month=10, report_name="monthly_sales"):

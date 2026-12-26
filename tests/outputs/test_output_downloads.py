@@ -53,6 +53,13 @@ class OutputDownloadTest(unittest.TestCase):
                     foreign = root / "foreign"
                     foreign.mkdir()
                     (foreign / path.name).write_bytes(b"Foreign workbook")
+                    redirect = root / "redirect"
+                    try:
+                        directory_link(redirect, foreign)
+                    except unittest.SkipTest:
+                        # Without directory links, hand the real foreign file
+                        # to the same opened-handle validation path directly.
+                        redirect = None
                     open_file = builtins.open
                     swapped = False
 
@@ -62,6 +69,7 @@ class OutputDownloadTest(unittest.TestCase):
                         *args,
                         target=path,
                         external=foreign,
+                        link=redirect,
                         opener=open_file,
                         **kwargs,
                     ):
@@ -72,9 +80,14 @@ class OutputDownloadTest(unittest.TestCase):
                             and Path(os.fspath(file)) == target
                             and mode == "rb"
                         ):
+                            if link is None:
+                                file = external / target.name
+                            else:
+                                target.parent.rename(target.parent.with_name("moved"))
+                                link.rename(target.parent)
+                            handle = opener(file, mode, *args, **kwargs)
                             swapped = True
-                            target.parent.rename(target.parent.with_name("moved"))
-                            directory_link(target.parent, external)
+                            return handle
                         return opener(file, mode, *args, **kwargs)
 
                     with patch.object(builtins, "open", swap):
