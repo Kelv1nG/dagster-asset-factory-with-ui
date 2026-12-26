@@ -197,6 +197,7 @@ class Workspace:
         *,
         asset_id: str | None = None,
         asset_ids: tuple[str, ...] | None = None,
+        check_name: str | None = None,
         refresh_mail: bool = False,
         variant: str | None = None,
     ) -> dict:
@@ -208,6 +209,7 @@ class Workspace:
                 revision,
                 asset_id=asset_id,
                 asset_ids=asset_ids,
+                **({"check_name": check_name} if check_name is not None else {}),
                 variant=variant,
                 refresh_mail=refresh_mail,
             )

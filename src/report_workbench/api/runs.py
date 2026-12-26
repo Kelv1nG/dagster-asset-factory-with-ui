@@ -10,6 +10,7 @@ from fastapi.responses import StreamingResponse
 from report_workbench.api.dependencies import WorkspaceDependency, require_local_page
 from report_workbench.api.schemas import (
     BatchRunRequest,
+    CheckPreviewRequest,
     Location,
     RunRequest,
     SelectionRequest,
@@ -71,9 +72,18 @@ def start_run(request: RunRequest, workspace: WorkspaceDependency) -> dict[str, 
         request.location,
         request.revision,
         asset_id=request.asset_id,
+        **({"check_name": request.check_name} if request.check_name else {}),
         refresh_mail=request.refresh_mail,
         variant=request.variant,
     )
+
+
+@router.post(
+    "/api/checks/preview",
+    summary="Preview current discrepancies without recording a run",
+)
+def preview_check(request: CheckPreviewRequest, workspace: WorkspaceDependency) -> dict:
+    return workspace.execution.preview_check(**request.model_dump())
 
 
 @router.post("/api/runs/selection", summary="Run exactly the chosen assets together")

@@ -5,10 +5,18 @@ import re
 import threading
 import time
 from _thread import RLock
+from dataclasses import asdict
 from datetime import UTC, datetime
+from datetime import time as midnight
 from pathlib import Path
 from uuid import uuid4
 
+from report_workbench.dagster_backend.checks import (
+    blocked_by_checks,
+    check_inputs,
+    plan_checks,
+    record_check,
+)
 from report_workbench.dagster_backend.freshness import (
     input_plan,
     node_revisions,
@@ -30,7 +38,12 @@ from report_workbench.dagster_backend.selection import (
 from report_workbench.dagster_backend.snapshots import SnapshotCatalog
 from report_workbench.domain.periods import PeriodType, ReportPeriod
 from report_workbench.domain.variants import validate_run_variant
-from report_workbench.execution.context import PERIOD_PARTITIONS, native_partition_tags
+from report_workbench.execution.context import (
+    PERIOD_PARTITIONS,
+    ReportWorkspace,
+    native_partition_tags,
+)
+from report_workbench.execution.sql_checks import evaluate
 from report_workbench.ingestion.http.authentication import authenticator_digest
 from report_workbench.outputs.artifacts import ArtifactStore
 from report_workbench.outputs.delivery import DeliveryStore, delivery_destinations
@@ -130,6 +143,80 @@ class ExecutionService:
                 entry["status"] not in TERMINAL for entry in self.entries()
             )
 
+    def preview_check(
+        self,
+        report_id: str,
+        location: str,
+        revision: str,
+        month: str,
+        asset_id: str,
+        check_name: str,
+        variant: str | None = None,
+    ) -> dict:
+        """Re-evaluate a saved query on verified inputs without persisting its rows."""
+        import duckdb
+
+        with self.mutation_lock:
+            if self.busy():
+                raise RunSlotBusy("Wait for the active run before previewing a check")
+            report = self.library.read(report_id, location)
+            if report["revision"] != revision:
+                raise ReportConflict(
+                    "Reload the changed report before previewing checks"
+                )
+            config = report["configuration"]
+            validate_run_period(month, config.get("period_type", "monthly"))
+            validate_run_variant(config.get("variants", []), variant)
+            rule = config.get("checks", {}).get(asset_id, {}).get(check_name)
+            if not rule:
+                raise ValueError("Choose an existing check on the selected asset")
+            scope = {
+                "report_id": report_id,
+                "report_location": location,
+                "month": month,
+                "variant": variant,
+            }
+            state = self.projection.read(scope)
+            revisions = node_revisions(
+                report,
+                self.library.addons.digest,
+                api_authenticator_digest=authenticator_digest()
+                if any(step["type"] == "api_table" for step in config["steps"].values())
+                else None,
+            )
+            checks = plan_checks(config, set(), (asset_id, check_name))
+            inputs = check_inputs(
+                state,
+                {"configuration": config, "node_revisions": revisions},
+                set(),
+                checks,
+            )
+            period = ReportPeriod.parse(month)
+            workspace = ReportWorkspace(
+                self.root / "workspaces" / ("shared" if location == "shared" else ""),
+                report_id,
+                datetime.combine(period.start, midnight.min),
+                datetime.combine(period.end, midnight.min),
+                period_type=period.period_type,
+                variant=variant,
+            )
+            tables = {
+                config["steps"][key]["target_table"]: value
+                for key, value in inputs.items()
+            }
+            try:
+                return asdict(
+                    evaluate(
+                        workspace.database_path,
+                        tables,
+                        rule["sql"],
+                        period.start,
+                        period.end,
+                    )
+                )
+            except duckdb.Error as error:
+                raise ValueError(f"Cannot preview check: {error}") from error
+
     def launch(
         self,
         report_id: str,
@@ -139,10 +226,15 @@ class ExecutionService:
         *,
         asset_id: str | None = None,
         asset_ids: tuple[str, ...] | None = None,
+        check_name: str | None = None,
         launch_id: str | None = None,
         refresh_mail: bool = False,
         variant: str | None = None,
     ) -> dict:
+        if check_name is not None and (
+            not asset_id or refresh_mail or asset_ids is not None
+        ):
+            raise ValueError("Choose one target asset for a check")
         with self.mutation_lock:
             report, config, available, selection = self.reserve(
                 report_id,
@@ -165,6 +257,7 @@ class ExecutionService:
             launch_id,
             asset_ids=asset_ids,
             selection=selection,
+            check_name=check_name,
             refresh_mail=refresh_mail,
             variant=variant,
         )
@@ -277,6 +370,7 @@ class ExecutionService:
         variant: str | None = None,
         refresh_mail: bool = False,
         selection: ResolvedSelection | None = None,
+        check_name: str | None = None,
         asset_ids: tuple[str, ...] | None = None,
     ) -> dict:
         entry = None
@@ -295,7 +389,15 @@ class ExecutionService:
             prepared = self.catalog.prepare(
                 report_id, location, report["revision"], output_policy=policy
             )
-            if selection is not None:
+            only = None
+            if check_name is not None:
+                if not asset_id or check_name not in config.get("checks", {}).get(
+                    asset_id, {}
+                ):
+                    raise ValueError("Choose an existing check on the selected asset")
+                only = (asset_id, check_name)
+                keys = ()
+            elif selection is not None:
                 keys = tuple(available[name] for name in selection.asset_ids)
             elif asset_id is not None:
                 keys = (available[asset_id],)
@@ -323,7 +425,7 @@ class ExecutionService:
             context = {"configuration": config, "node_revisions": revisions}
             if selection is not None:
                 plans = selection_plans(self.projection.read(scope), context, selection)
-            elif asset_id and selected.get("depends_on"):
+            elif not only and asset_id and selected.get("depends_on"):
                 plan = input_plan(
                     self.projection.read(scope),
                     context,
@@ -374,6 +476,18 @@ class ExecutionService:
                 "logs": [],
                 "console": "",
             }
+            if config.get("checks"):
+                chosen = {
+                    ("source:" if len(key) == 3 else "") + key[-1] for key in keys
+                }
+                checks = plan_checks(config, chosen, only)
+                if checks:
+                    entry["check_inputs"] = check_inputs(
+                        self.projection.read(scope), context, chosen, checks
+                    )
+                    entry["checks"] = checks
+                if only:
+                    entry["check_name"] = check_name
             if selection is not None:
                 entry.update(
                     selection_mode="selected",
@@ -406,10 +520,13 @@ class ExecutionService:
                 entry["submission_state"] = "pending"
                 self.write(entry)
             try:
-                native_id = (
-                    api.launch(prepared, entry["id"], month, keys)
-                    if variant is None
-                    else api.launch(prepared, entry["id"], month, keys, variant=variant)
+                native_id = api.launch(
+                    prepared,
+                    entry["id"],
+                    month,
+                    keys,
+                    **({"variant": variant} if variant is not None else {}),
+                    **({"checks": entry["checks"]} if "checks" in entry else {}),
                 )
             except EngineUnavailable:
                 self.submission_result(entry)
@@ -454,6 +571,7 @@ class ExecutionService:
                 "delivery_plans",
                 "node_revisions",
                 "api_authenticator_digest",
+                "check_inputs",
                 "input_plans",
                 "fingerprints",
                 "validated",
@@ -544,6 +662,7 @@ class ExecutionService:
             name
             for name in self._partial_reports(entry)
             if entry["nodes"].get(name) == "SKIPPED"
+            and not blocked_by_checks(entry, name)
         ]
         if not reports:
             self.write(entry)
@@ -745,6 +864,8 @@ class ExecutionService:
             scoped_events = []
             for event in page.events:
                 entry["logs"] = [*entry.get("logs", []), event][-100:]
+                if record_check(entry, event):
+                    continue
                 key = event.get("step_key")
                 if key:
                     name = key.removeprefix(entry["report_id"] + "__").replace(
@@ -831,6 +952,10 @@ class ExecutionService:
                         )
             if skipped:
                 self.projection.record(entry, skipped)
+        if entry["status"] in TERMINAL and entry.get("events_complete"):
+            for item in entry.get("checks", {}).values():
+                if item["status"] in {"QUEUED", "RUNNING"}:
+                    item["status"] = "SKIPPED"
         self.write(entry)
         logs_drained = True
         for key in entry.get("log_keys", []):
