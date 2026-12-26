@@ -8,6 +8,14 @@ covers Run from node, Run up to node and manual Retry failed.
 See the [changelog](../../CHANGELOG.md) for completed milestones and
 [upgrade guide](../WORKBENCH-MIGRATION.md) for changes to saved reports.
 
+## Python refactoring
+
+**Next up is [R3 — Domain graph and asset factories](python-refactoring.md#r3--domain-graph-and-asset-factories).**
+The [Python refactoring plan](python-refactoring.md) tracks R2–R5 separately
+from the feature milestones below. R1 and the application startup follow-up
+are complete. [R2 — Report management](python-refactoring.md#r2--report-management)
+documents the save and copy flow.
+
 ## Execution milestones
 
 1. [Phase 2.2 — Selective asset execution](02.2-selective-asset-execution.md)

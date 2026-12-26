@@ -26,7 +26,11 @@ connects the API to its report library, execution service and batch queue.
 | --- | --- |
 | The HTTP API used by the editor | [api/](../src/report_workbench/api/) for FastAPI routes, request models and app setup |
 | Report periods, variants, names or artifact values | [domain/](../src/report_workbench/domain/) for rules independent of Dagster, storage and HTTP |
-| Saving, copying or validating a report | [reports/library.py](../src/report_workbench/reports/library.py) and [reports/configuration.py](../src/report_workbench/reports/configuration.py) |
+| Catalog, creation, opening, saving or duplicating reports | [reports/library.py](../src/report_workbench/reports/library.py) coordinates the [save and copy flow](#when-you-save) |
+| Report schema, draft validation or YAML format | [reports/configuration.py](../src/report_workbench/reports/configuration.py) checks compatibility and settings. [reports/yaml.py](../src/report_workbench/reports/yaml.py) parses and serializes definitions. |
+| SQL model files, default dbt projects or generated table destinations | [reports/dbt.py](../src/report_workbench/reports/dbt.py) plans the changes and checks for author-managed files |
+| Report locks, revision conflicts or rollback | [reports/transactions.py](../src/report_workbench/reports/transactions.py) |
+| Which files and references a duplicate or run snapshot inherits | [reports/bundles.py](../src/report_workbench/reports/bundles.py) |
 | Built-in steps and their dependencies | [components/report.py](../src/report_workbench/components/report.py) and its sibling step modules |
 | Workplace step and source registration | [addons.py](../src/report_workbench/addons.py) |
 | Source files, incoming tables, Outlook or external HTTP requests | [ingestion/](../src/report_workbench/ingestion/) including [http/](../src/report_workbench/ingestion/http/) for outbound calls |
@@ -108,12 +112,26 @@ its batch running.
 
 ### When you save
 
-The browser sends the edited configuration, SQL and layout to `PUT /api/report`.
-A short-lived validation process checks that the report definitions can load.
-If valid, the files are saved. Saving does not run report assets.
+The browser sends the revision, configuration, SQL and layout to
+`PUT /api/report`. `Workspace.save()` rejects edits during a run and passes
+the draft to `ReportLibrary.save()`.
 
-Shared report revisions protect against overwriting another analyst's changes.
-A conflict preserves your browser draft so you can reload or save a local copy.
+1. Take the report lock and compare the browser revision with the files on disk,
+   including referenced external templates and dbt projects.
+2. Validate the draft against the saved definition and output policy. A worker
+   checks that Dagster can load the definition without running report assets.
+3. Plan dbt changes, then serialize the layout and definition. A renamed SQL
+   step can keep its model because the project and model name identify the file.
+4. Check the revision again under the same lock. A conflict leaves the draft
+   available for a local copy. Otherwise write new project files, generated
+   properties and macros, SQL, `.ui-layout.json` and finally `defs.yaml`.
+   If a write fails, remove new files and restore earlier files in reverse order.
+
+`ReportLibrary.duplicate()` makes an independent draft with a new ID and
+removes delivery folders. It shares `copy_bundle()` with `SnapshotCatalog.prepare()`.
+Both copy external templates and dbt projects into the destination and publish
+`defs.yaml` last. Duplicates use their own bundled workbooks. Snapshots keep
+references to the original input workbooks so a rerun can read fresh data.
 
 ### How Dagster loads a report
 

@@ -9,13 +9,10 @@ from uuid import uuid4
 
 from report_workbench.dagster_backend.models import PreparedReport
 from report_workbench.outputs.layout import OutputPolicy, effective_output_policy
-from report_workbench.reports.library import (
-    ReportConflict,
-    ReportLibrary,
-    copy_bundle,
-    write_configuration,
-)
-from report_workbench.runtime.filesystem import atomic_text, reference_path
+from report_workbench.reports.bundles import copy_bundle
+from report_workbench.reports.library import ReportLibrary
+from report_workbench.reports.transactions import ReportConflict
+from report_workbench.runtime.filesystem import atomic_text
 
 # Include the generated definition format in the cache key. Older snapshots
 # can still reference the former component package for an unchanged report.
@@ -100,22 +97,9 @@ class SnapshotCatalog:
                 return prepared
             staging = cache / (".s-" + uuid4().hex[:12])
             try:
-                copied = copy_bundle(source, staging / "report", data, revision)
-                if copied.get("output_storage") is not None:
-                    copied["storage_path"] = None
-                # Definitions and templates are immutable; source workbooks are
-                # read afresh on a rerun, including sources inside the bundle.
-                for name, settings in config.get("sources", {}).items():
-                    if settings.get("path") is not None:
-                        copied["sources"][name]["path"] = str(
-                            reference_path(source, settings["path"])
-                        )
-                for name, step in config["steps"].items():
-                    if step["type"] == "excel_table" and step.get("source_path"):
-                        copied["steps"][name]["source_path"] = str(
-                            reference_path(source, step["source_path"])
-                        )
-                write_configuration(staging / "report", copied)
+                copy_bundle(
+                    source, staging / "report", data, revision, live_inputs=True
+                )
                 descriptor = self.descriptor(prepared)
                 atomic_text(staging / "descriptor.json", json.dumps(descriptor))
                 staging.rename(destination)

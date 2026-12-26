@@ -20,7 +20,8 @@ from report_workbench.outputs.transactions import (
     protect_output,
     publication_transaction,
 )
-from report_workbench.reports.library import WORKBENCH_SCHEMA_MACRO, bundle_files
+from report_workbench.reports.dbt import WORKBENCH_SCHEMA_MACRO
+from report_workbench.reports.transactions import bundle_files
 from report_workbench.runtime.filesystem import PROJECT_ROOT, project_path
 
 if TYPE_CHECKING:
