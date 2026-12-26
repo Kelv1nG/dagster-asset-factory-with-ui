@@ -2,39 +2,28 @@
 
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
-from typing import get_args
+from typing import TYPE_CHECKING, get_args
 
-import yaml
 from pydantic import ValidationError
-from yaml.constructor import ConstructorError
 
 from report_workbench.domain.identifiers import identifier
 from report_workbench.domain.periods import PeriodType, ReportPeriod
 from report_workbench.domain.variants import validate_variants
 from report_workbench.outputs.layout import effective_output_policy, validate_identity
 from report_workbench.reports.period_headers import resolve_raw_period_path
+from report_workbench.reports.yaml import dump_definition, load_definition
+from report_workbench.runtime.filesystem import atomic_text
+
+if TYPE_CHECKING:
+    from report_workbench.reports.library import ReportLibrary
 
 SCHEMA_VERSION = "0.1"
 COMPONENT = "report_workbench.components.report.ReportComponent"
 VERSION = re.compile(r"(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})")
-
-
-class _DefinitionLoader(yaml.SafeLoader):
-    """PyYAML otherwise silently chooses the last of two schema declarations."""
-
-    def construct_mapping(self, node, deep=False):
-        if isinstance(node, yaml.MappingNode):
-            self.flatten_mapping(node)
-        seen = set()
-        for key, _ in node.value:
-            if isinstance(key, yaml.ScalarNode):
-                if key.value in seen:
-                    raise ConstructorError(None, None, "Duplicate key", key.start_mark)
-                seen.add(key.value)
-        return super().construct_mapping(node, deep=deep)
 
 
 @dataclass(frozen=True)
@@ -85,6 +74,68 @@ def compatibility(attributes: dict) -> Compatibility:
         version,
         f"Open this schema {version} report with a newer version of Workbench.",
     )
+
+
+def configuration_yaml(configuration: dict) -> str:
+    """Use the same versioned definition for worker validation and persistence."""
+    compatibility(configuration).require_current()
+    return dump_definition(COMPONENT, configuration)
+
+
+def write_configuration(folder: Path, configuration: dict) -> None:
+    atomic_text(
+        folder / "defs.yaml",
+        configuration_yaml(configuration),
+        create_parent=False,
+    )
+
+
+def validate_save(
+    configuration: dict,
+    saved: dict,
+    *,
+    report_id: str,
+    location: str,
+    library: "ReportLibrary",
+    validate: Callable[[dict], None],
+) -> None:
+    """Check the draft against the saved report and the sandbox output policy."""
+    compatibility(configuration).require_current()
+    configuration.setdefault("steps", {})
+    if configuration["report_id"] != report_id:
+        raise ValueError("Save a copy to use a different report ID")
+    if (
+        configuration.get("storage_path") is not None
+        and configuration.get("output_storage") is None
+    ):
+        raise ValueError("Use the sandbox's default output storage in this prototype")
+    validate(configuration)
+    old_keys = {key.casefold(): key for key in saved.get("variants", [])}
+    for key in configuration.get("variants", []):
+        if old_keys.get(key.casefold(), key) != key:
+            raise ValueError(
+                "Keep the spelling of existing variant keys; case-only renames can collide on Windows"
+            )
+    from report_workbench.outputs.delivery import delivery_destinations
+
+    sample_period = ReportPeriod.containing(
+        date(2026, 12, 1), configuration.get("period_type", "monthly")
+    ).key
+    for variant in configuration.get("variants") or [None]:
+        delivery_destinations(configuration, sample_period, None, variant=variant)
+    if (
+        configuration.get("output_storage") is not None
+        or saved.get("output_storage") is not None
+    ):
+        from report_workbench.outputs.settings import validate_policy
+
+        validate_policy(
+            library,
+            library.settings,
+            (sample_period,),
+            focus=(report_id, location),
+            draft=configuration,
+        )
 
 
 def _check_path(value: str, config: dict) -> None:
@@ -161,19 +212,7 @@ def inspect_definition(
         path = folder / "defs.yaml"
         if path.resolve().parent != folder.resolve():
             raise ValueError("Definition must be inside the report folder.")
-        try:
-            doc = yaml.load(path.read_text(encoding="utf-8"), Loader=_DefinitionLoader)
-        except (
-            LookupError,
-            AttributeError,
-            OverflowError,
-            ValueError,
-            TypeError,
-        ) as error:
-            # Explicit scalar tags can fail inside PyYAML's native constructors.
-            raise ValueError(
-                "Invalid YAML value. Review the definition and refresh."
-            ) from error
+        doc = load_definition(path)
         if not isinstance(doc, dict) or not isinstance(doc.get("attributes"), dict):
             raise TypeError("Expected a report with an attributes mapping.")
         attributes = doc["attributes"]
@@ -190,15 +229,6 @@ def inspect_definition(
             raise ValueError("The report_id must match the report folder name.")
         attributes.setdefault("steps", {})
         return status, attributes
-    except yaml.YAMLError as error:
-        mark = getattr(error, "problem_mark", None)
-        detail = f" at line {mark.line + 1}, column {mark.column + 1}" if mark else ""
-        cause = (
-            "Duplicate YAML key"
-            if getattr(error, "problem", None) == "Duplicate key"
-            else "Invalid YAML"
-        )
-        message = f"{cause}{detail}. Correct the definition and refresh."
     except (OSError, UnicodeError, RuntimeError):
         message = "Cannot read this definition. Check file access and UTF-8 encoding."
     except (ValueError, TypeError, OverflowError) as error:

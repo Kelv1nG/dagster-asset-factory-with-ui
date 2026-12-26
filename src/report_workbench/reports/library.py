@@ -8,7 +8,6 @@ import shutil
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from copy import deepcopy
-from datetime import date
 from pathlib import Path
 from uuid import uuid4
 
@@ -16,17 +15,21 @@ import yaml
 
 from report_workbench.addons import AddOnRegistry, load_registry
 from report_workbench.domain.identifiers import identifier, table_identifier
-from report_workbench.domain.periods import PeriodType, ReportPeriod
+from report_workbench.domain.periods import PeriodType
 from report_workbench.outputs.layout import DEFAULT_TEMPLATE
 from report_workbench.reports.configuration import (
     COMPONENT,
     SCHEMA_VERSION,
     Compatibility,
-    compatibility,
+    configuration_yaml,
     inspect_definition,
     read_configuration,
+    validate_save,
+    write_configuration,
 )
 from report_workbench.runtime.filesystem import atomic_text, reference_path
+
+__all__ = ["COMPONENT", "ReportLibrary"]
 
 IGNORED = {"target", "logs", "__pycache__", ".git"}
 WORKBENCH_TARGETS_MARKER = "# Report Workbench owns the SQL destinations below.\n"
@@ -549,26 +552,6 @@ def revision(folder: Path) -> str:
     return digest.hexdigest()
 
 
-def configuration_yaml(configuration: dict) -> str:
-    """Serialize the same Dagster definition for validation, creation and saving."""
-    compatibility(configuration).require_current()
-    return yaml.safe_dump(
-        {
-            "type": COMPONENT,
-            "attributes": configuration,
-        },
-        sort_keys=False,
-    )
-
-
-def write_configuration(folder: Path, configuration: dict) -> None:
-    atomic_text(
-        folder / "defs.yaml",
-        configuration_yaml(configuration),
-        create_parent=False,
-    )
-
-
 def copy_bundle(
     source: Path, destination: Path, data: dict, expected_revision: str | None = None
 ) -> dict:
@@ -931,48 +914,16 @@ class ReportLibrary:
                     )
 
             check_revision()
-            configuration = data["configuration"]
-            compatibility(configuration).require_current()
-            configuration.setdefault("steps", {})
-            if configuration["report_id"] != report_id:
-                raise ValueError("Save a copy to use a different report ID")
             saved = read_configuration(folder)
-            if (
-                configuration.get("storage_path") is not None
-                and configuration.get("output_storage") is None
-            ):
-                raise ValueError(
-                    "Use the sandbox's default output storage in this prototype"
-                )
-            validate(configuration)
-            old_keys = {key.casefold(): key for key in saved.get("variants", [])}
-            for key in configuration.get("variants", []):
-                if old_keys.get(key.casefold(), key) != key:
-                    raise ValueError(
-                        "Keep the spelling of existing variant keys; case-only renames can collide on Windows"
-                    )
-            from report_workbench.outputs.delivery import delivery_destinations
-
-            sample_period = ReportPeriod.containing(
-                date(2026, 12, 1), configuration.get("period_type", "monthly")
-            ).key
-            for variant in configuration.get("variants") or [None]:
-                delivery_destinations(
-                    configuration, sample_period, None, variant=variant
-                )
-            if (
-                configuration.get("output_storage") is not None
-                or saved.get("output_storage") is not None
-            ):
-                from report_workbench.outputs.settings import validate_policy
-
-                validate_policy(
-                    self,
-                    self.settings,
-                    (sample_period,),
-                    focus=(report_id, location),
-                    draft=configuration,
-                )
+            configuration = data["configuration"]
+            validate_save(
+                configuration,
+                saved,
+                report_id=report_id,
+                location=location,
+                library=self,
+                validate=validate,
+            )
             previous = {
                 model_key(folder, step)
                 for step in saved["steps"].values()
