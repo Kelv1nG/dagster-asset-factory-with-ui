@@ -413,6 +413,45 @@ class SqlTransformDefaultsTest(unittest.TestCase):
             "finance.total",
         )
 
+    def test_failed_definition_replacement_restores_entire_bundle(self):
+        draft = self.draft_with_sql()
+        draft["configuration"]["steps"]["summary"]["target_table"] = "finance.total"
+        draft["layout"] = {"summary": {"x": 40, "y": 0}}
+        saved = self.save(draft)
+
+        def bundle_bytes():
+            return {
+                path.relative_to(self.folder): path.read_bytes()
+                for path in self.folder.rglob("*")
+                if path.is_file()
+            }
+
+        before = bundle_bytes()
+        saved["configuration"]["steps"]["summary"].pop("target_table")
+        saved["sql"]["summary"] = "select 2 as value"
+        saved["layout"] = {}
+        replace = Path.replace
+
+        def fail_definition(path, target):
+            if target == self.folder / "defs.yaml":
+                self.assertFalse(
+                    (self.folder / "dbt/models/workbench_targets.yml").exists()
+                )
+                self.assertEqual(
+                    (self.folder / "dbt/models/summary.sql").read_text(),
+                    "select 2 as value",
+                )
+                self.assertEqual((self.folder / ".ui-layout.json").read_text(), "{}")
+                raise OSError("definition write failed")
+            return replace(path, target)
+
+        with (
+            patch.object(Path, "replace", fail_definition),
+            self.assertRaisesRegex(OSError, "definition write failed"),
+        ):
+            self.save(saved)
+        self.assertEqual(bundle_bytes(), before)
+
     def test_copied_explicit_target_materializes_with_original_project_name(self):
         draft = self.draft_with_sql()
         draft["configuration"]["steps"]["summary"]["target_table"] = "finance.total"

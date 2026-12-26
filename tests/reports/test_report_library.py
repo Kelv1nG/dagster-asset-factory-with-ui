@@ -5,6 +5,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
 
@@ -139,12 +140,35 @@ class SharedReportTest(unittest.TestCase):
         ):
             self.workspace.save("monthly_sales", fresh, "shared")
 
+    def test_external_edit_during_validation_rejects_save_before_any_writes(self):
+        folder = self.shared / "monthly_sales"
+        draft = self.workspace.report("monthly_sales", "shared")
+        draft["sql"]["summary"] = "select 1"
+        draft["layout"] = {"summary": {"x": 200, "y": 100}}
+        original = (folder / "defs.yaml").read_bytes()
+        model = folder / "dbt/models/summary.sql"
+
+        def edit_during_validation(_configuration):
+            with self.assertRaises(ReportConflict), report_lock(folder):
+                self.fail("Validation must run under the report lock")
+            model.write_bytes(b"select 2")
+
+        with self.assertRaises(ReportConflict):
+            self.workspace.library.save(
+                "monthly_sales", draft, "shared", edit_during_validation
+            )
+        self.assertEqual(model.read_bytes(), b"select 2")
+        self.assertEqual((folder / "defs.yaml").read_bytes(), original)
+        self.assertFalse((folder / ".ui-layout.json").exists())
+
     def test_local_copy_preserves_unsaved_draft_without_editing_shared_report(self):
         draft = self.workspace.report("monthly_sales", "shared")
         original = draft["sql"]["summary"]
         draft["sql"]["summary"] = (
             "select 'Local experiment' as region, 5 as sales_amount"
         )
+        draft["layout"] = {"summary": {"x": 20, "y": 90}}
+        before = deepcopy(draft)
         result = self.workspace.duplicate(
             "my_sales", "monthly_sales", "shared", "local", draft
         )
@@ -152,6 +176,12 @@ class SharedReportTest(unittest.TestCase):
         copied = self.workspace.report("my_sales", "local")
         self.assertEqual(copied["configuration"]["report_id"], "my_sales")
         self.assertEqual(copied["sql"], draft["sql"])
+        self.assertEqual(copied["layout"], before["layout"])
+        self.assertEqual(draft, before)
+        self.assertEqual(
+            self.workspace.report("monthly_sales", "shared")["revision"],
+            before["revision"],
+        )
         self.assertEqual(
             self.workspace.report("monthly_sales", "shared")["sql"]["summary"], original
         )
