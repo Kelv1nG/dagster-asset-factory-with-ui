@@ -66,6 +66,10 @@ def extract_runtime(archive: Path, destination: Path, expected_hash: str) -> Non
 def validate_app_wheel(wheel: Path) -> None:
     """Fail a build that would ship without example data or compiled UI assets."""
     required = {
+        "report_workbench/__main__.py",
+        "report_workbench/cli.py",
+        "report_workbench/application.py",
+        "report_workbench/runtime/sandbox.py",
         "report_workbench/ui.py",
         "report_workbench/ui_worker.py",
         "report_workbench/workspace.py",
@@ -118,6 +122,8 @@ def validate_app_wheel(wheel: Path) -> None:
             "windows_job",
             "snapshots",
             "definitions",
+            "loader",
+            "legacy",
             "graphql",
             "execution",
             "history",

@@ -99,7 +99,7 @@ def run_smoke(root: Path, workspace: Path, imports_only: bool = False) -> dict:
     if not imports_only:
         from openpyxl import load_workbook
 
-        from report_workbench.ui import Workspace
+        from report_workbench.workspace import Workspace
 
         app = Workspace(workspace, seed_examples=True)
         try:

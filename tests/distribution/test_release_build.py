@@ -57,6 +57,7 @@ class ReleaseBuildTest(unittest.TestCase):
             self.assertIn("report_workbench/bootstrap/Open Workbench.cmd", names)
             self.assertIn("report_workbench/components/report.py", names)
             self.assertIn("report_workbench/ui.py", names)
+            self.assertIn("report_workbench/__main__.py", names)
             self.assertFalse(any(name.startswith("my_project/") for name in names))
             launcher = archive.read("report_workbench/bootstrap/Workbench.psm1")
             self.assertIn(b"report_workbench.ui", launcher)
