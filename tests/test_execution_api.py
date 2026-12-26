@@ -47,6 +47,44 @@ class ExecutionApiTest(unittest.TestCase):
                     refresh_mail=False,
                 )
 
+    def test_selected_request(self):
+        data = {
+            "report_id": "monthly_sales",
+            "month": "2026-10",
+            "revision": self.workspace.report("monthly_sales")["revision"],
+            "mode": "selected",
+            "asset_ids": ["summary", "raw"],
+        }
+        path = "/api/runs/selection"
+        with patch.object(
+            self.workspace, "launch", return_value={"id": "run"}
+        ) as launch:
+            status, body = http(self.workspace, path, "POST", data)
+            self.assertEqual(status, 200, body)
+            self.assertEqual(launch.call_args.kwargs["asset_ids"], ("summary", "raw"))
+            # An accidental post to the legacy endpoint must never run everything.
+            self.assertEqual(http(self.workspace, "/api/runs", "POST", data)[0], 422)
+            for changes in (
+                {"asset_ids": []},
+                {"asset_ids": [1]},
+                {"asset_id": "raw"},
+                {"refresh_mail": True},
+                {"revision": None},
+                {"mode": "from"},
+            ):
+                self.assertEqual(
+                    http(self.workspace, path, "POST", {**data, **changes})[0], 422
+                )
+            self.assertEqual(launch.call_count, 1)
+        status, body = http(
+            self.workspace,
+            path,
+            "POST",
+            {**data, "asset_ids": ["source:sales_pack", "summary"]},
+        )
+        self.assertEqual(status, 409)
+        self.assertEqual(json.loads(body)["asset_ids"], ["raw"])
+
     def test_refresh_is_a_single_mail_asset_run_option(self):
         request = {
             "report_id": "monthly_sales",

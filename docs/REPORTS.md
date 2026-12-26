@@ -709,6 +709,37 @@ Use simple identifiers for both parts of each destination. Names beginning with
 in SQL. The built-in values `report_name` and `partition`, plus `run.variant`
 when configured, are available even without any connected tables.
 
+## Run selected
+
+To rebuild a SQL model and its workbook using an existing import, Ctrl+click both
+nodes on the canvas and choose **Run selected**. Dagster runs the model first,
+regardless of click order. You can also select independent branches.
+
+For API clients, send `POST /api/runs/selection` with the saved revision.
+For a report with variants, also pass one explicit `variant` key.
+
+```json
+{
+  "mode": "selected",
+  "report_id": "monthly_sales",
+  "location": "local",
+  "month": "2026-10",
+  "revision": "<saved revision>",
+  "asset_ids": ["report", "summary"]
+}
+```
+
+Source IDs use `source:NAME`. Workbench checks that saved inputs belong to
+this report, location, period and variant. If a required input needs rebuilding,
+or a step is missing between two selected nodes, the response is HTTP 409 with
+`code` set to `upstream_rebuild_required` and the affected `asset_ids`.
+Review the list and submit again with those nodes included.
+
+A failed selected transform cannot supply an old table. A selected partial
+workbook can still publish verified inputs and identify missing ones. Its
+previous complete file is preserved. Strict workbooks require all inputs.
+Only selected workbooks are eligible for rendering and delivery.
+
 ## Publication and freshness
 
 Workbench generates **partial workbooks by default**. If `raw` succeeds and

@@ -49,6 +49,7 @@ from report_workbench.outlook_publication import (
 )
 from report_workbench.period_headers import resolve_period_path, resolve_report_filename
 from report_workbench.periods import PeriodType
+from report_workbench.publication import checksum
 from report_workbench.report_publication import (
     PublicationSettings,
     available,
@@ -470,7 +471,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
         plan = workspace.input_plan
         if plan is not None:
             for parent, item in plan.items():
-                if not available(item):
+                if not available(item) or "table" not in item:
                     continue
                 if not workspace.database_path.is_file():
                     item.update(status="missing", reason="Period database unavailable")
@@ -490,7 +491,17 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                             reason="Table no longer matches its validated output",
                         )
         for parent in parents:
-            if plan is not None and parent in plan and not available(plan[parent]):
+            # Selected dependencies are available only when Dagster schedules
+            # this consumer after their success. Never use a previous fingerprint.
+            current = (
+                plan is not None and plan.get(parent, {}).get("status") == "selected"
+            )
+            if (
+                plan is not None
+                and parent in plan
+                and not current
+                and not available(plan[parent])
+            ):
                 if report_base is not None:
                     continue
                 raise ValueError(
@@ -507,6 +518,11 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 artifact = self._artifact(
                     workspace, parent, producer, report_base=report_base
                 )
+            expected = plan.get(parent, {}).get("file_checksum") if plan else None
+            if expected and checksum(artifact.path) != expected:
+                raise ValueError(f"Rerun {parent!r}: saved workbook changed")
+            if current and plan is not None:
+                plan[parent] = {"status": "success", "table": artifact.table}
             if (
                 report_base is not None
                 and plan is not None

@@ -1,9 +1,9 @@
 # Reporting roadmap
 
-**Next up is [Phase 2.2 — Selective asset execution](02.2-selective-asset-execution.md).**
-Start with **Run selected** so an analyst can rebuild several nodes in one
-launch. The [implementation plan](../superpowers/plans/2026-12-26-selective-asset-execution.md)
-covers acceptance tests, then upstream, downstream and manual failure retries.
+**[Phase 2.2 - Selective asset execution](02.2-selective-asset-execution.md) is in progress.**
+[Run selected](../REPORTS.md#run-selected) runs several selected nodes together.
+The remaining [implementation plan](../superpowers/plans/2026-12-26-selective-asset-execution.md)
+covers Run from node, Run up to node and manual Retry failed.
 
 See the [changelog](../../CHANGELOG.md) for completed milestones and
 [upgrade guide](../WORKBENCH-MIGRATION.md) for changes to saved reports.

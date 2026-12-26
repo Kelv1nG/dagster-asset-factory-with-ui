@@ -66,7 +66,7 @@ class CopyReportRequest(BaseModel):
     draft: ReportDraft | None = None
 
 
-class RunRequest(BaseModel):
+class RunRequest(BaseModel, extra="forbid"):
     refresh_mail: bool = False
     report_id: str = Field(min_length=1, examples=["monthly_sales"])
     month: str = Field(
@@ -80,6 +80,16 @@ class RunRequest(BaseModel):
         min_length=1,
         description="Run one step or source:NAME; omit to run the full report",
     )
+
+
+class SelectionRequest(BaseModel, extra="forbid"):
+    report_id: StrictStr = Field(min_length=1)
+    month: StrictStr = Field(pattern=PERIOD_PATTERN)
+    location: Location = "local"
+    variant: StrictStr | None = None
+    revision: StrictStr = Field(min_length=1)
+    mode: Literal["selected"]
+    asset_ids: list[StrictStr] = Field(min_length=1)
 
 
 class BatchReport(BaseModel):

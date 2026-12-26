@@ -4,13 +4,19 @@ import hashlib
 import json
 from collections import defaultdict
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from report_workbench.dagster_backend.selection import ResolvedSelection
 
 from report_workbench.configuration import read_configuration
+from report_workbench.dagster_backend.models import UpstreamRebuildRequired
 from report_workbench.publication import checksum
 from report_workbench.report_library import (
     bundle_files,
     reference_path,
 )
+from report_workbench.report_publication import available, publication_settings
 
 
 def digest(value: object) -> str:
@@ -81,10 +87,10 @@ def node_revisions(
     return revisions
 
 
-def input_plan(state: dict, entry: dict, name: str, *, current_run: bool) -> dict:
-    """Use only direct producers with intact provenance all the way to the source."""
+def _invalid_reason(state: dict, entry: dict, current_run: bool):
+    """Check the entire provenance chain, including unselected ancestors."""
     records = state.get("validated", {})
-    steps = entry["configuration"]["steps"]
+    selected = entry.get("resolved_asset_ids")
     memo = {}
 
     def reason(node):
@@ -106,7 +112,11 @@ def input_plan(state: dict, entry: dict, name: str, *, current_run: bool) -> dic
             )
         elif not record or status not in {"SUCCESS", "NO_MATCH"}:
             result = ("missing", f"No validated output for {node}")
-        elif current_run and record["run_id"] != entry["id"]:
+        elif (
+            current_run
+            and (selected is None or node in selected)
+            and record["run_id"] != entry["id"]
+        ):
             result = ("stale", f"{node} did not succeed in this run")
         elif record["revision"] != entry["node_revisions"].get(node):
             result = ("stale", f"Settings or SQL changed for {node}")
@@ -120,6 +130,15 @@ def input_plan(state: dict, entry: dict, name: str, *, current_run: bool) -> dic
         memo[node] = result
         return result
 
+    return reason
+
+
+def input_plan(state: dict, entry: dict, name: str, *, current_run: bool) -> dict:
+    """Separate existing tables from those Dagster will produce in this run."""
+    records = state.get("validated", {})
+    steps = entry["configuration"]["steps"]
+    reason = _invalid_reason(state, entry, current_run)
+    selected = entry.get("resolved_asset_ids")
     plan = {}
     for parent in steps[name].get("depends_on", []):
         step = steps.get(parent)
@@ -128,6 +147,10 @@ def input_plan(state: dict, entry: dict, name: str, *, current_run: bool) -> dic
             and not step.get("target_table")
         ):
             continue
+        in_selection = selected is None or parent in selected
+        if selected is not None and in_selection and not current_run:
+            plan[parent] = {"status": "selected"}
+            continue
         record = records.get(parent, {})
         table = step.get("target_table") or record.get("table") or parent
         cause = reason(parent)
@@ -135,14 +158,63 @@ def input_plan(state: dict, entry: dict, name: str, *, current_run: bool) -> dic
             record.get("table") != table or not record.get("fingerprint")
         ):
             cause = ("stale", f"Unverified table for {parent}")
+        if not in_selection and current_run:
+            pinned = entry.get("input_plans", {}).get(name, {}).get(parent)
+            if pinned and (
+                not available(pinned) or pinned["version"] != record.get("version")
+            ):
+                cause = ("stale", f"{parent} was unavailable or changed since launch")
         if cause:
             plan[parent] = {"table": table, "status": cause[0], "reason": cause[1]}
         else:
             plan[parent] = {
                 "table": table,
-                "status": "success" if current_run else "reused",
+                "status": "success" if current_run and in_selection else "reused",
                 "run_id": record["run_id"],
                 "fingerprint": record["fingerprint"],
                 "version": record["version"],
             }
     return plan
+
+
+def selection_plans(state: dict, entry: dict, selection: "ResolvedSelection") -> dict:
+    """Require reusable boundary inputs except for partial workbook renders."""
+    entry = {**entry, "resolved_asset_ids": selection.asset_ids}
+    config = entry["configuration"]
+    reason = _invalid_reason(state, entry, False)
+    plans = {}
+    blocked = set()
+    for name, external in selection.external_parents.items():
+        step = config["steps"].get(name, {})
+        plan = input_plan(state, entry, name, current_run=False) if step else {}
+        partial = (
+            step.get("type") == "excel_report"
+            and publication_settings(config, name).mode == "partial"
+        )
+        for parent in external:
+            if parent not in plan:
+                # File and mail consumers verify the actual receipt on read.
+                cause = reason(parent)
+                plan[parent] = (
+                    {"status": cause[0], "reason": cause[1]}
+                    if cause
+                    else {"status": "reused"}
+                )
+                source = config.get("sources", {}).get(
+                    parent.removeprefix("source:"), {}
+                )
+                if parent.startswith("source:") and source.get("path") and not cause:
+                    fingerprint = state["validated"][parent].get("fingerprint")
+                    if fingerprint:
+                        plan[parent]["file_checksum"] = fingerprint
+                    else:
+                        plan[parent].update(
+                            status="stale", reason="Unverified source workbook"
+                        )
+            if not partial and not available(plan[parent]):
+                blocked.add(parent)
+        if plan:
+            plans[name] = plan
+    if blocked:
+        raise UpstreamRebuildRequired(sorted(blocked))
+    return plans

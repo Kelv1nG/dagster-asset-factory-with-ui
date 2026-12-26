@@ -222,6 +222,7 @@ class Workspace:
         revision: str | None = None,
         *,
         asset_id: str | None = None,
+        asset_ids: tuple[str, ...] | None = None,
         refresh_mail: bool = False,
         variant: str | None = None,
     ) -> dict:
@@ -232,6 +233,7 @@ class Workspace:
                 location,
                 revision,
                 asset_id=asset_id,
+                asset_ids=asset_ids,
                 variant=variant,
                 refresh_mail=refresh_mail,
             )

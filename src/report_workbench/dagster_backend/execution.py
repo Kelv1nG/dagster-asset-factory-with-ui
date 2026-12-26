@@ -11,7 +11,11 @@ from uuid import uuid4
 
 from report_workbench.api_auth import authenticator_digest
 from report_workbench.app_runtime import read_build
-from report_workbench.dagster_backend.freshness import input_plan, node_revisions
+from report_workbench.dagster_backend.freshness import (
+    input_plan,
+    node_revisions,
+    selection_plans,
+)
 from report_workbench.dagster_backend.graphql import DagsterApi
 from report_workbench.dagster_backend.history import RunProjection, asset_parents
 from report_workbench.dagster_backend.models import (
@@ -21,6 +25,10 @@ from report_workbench.dagster_backend.models import (
     UpstreamRebuildRequired,
 )
 from report_workbench.dagster_backend.runtime import DagsterRuntime
+from report_workbench.dagster_backend.selection import (
+    ResolvedSelection,
+    resolve_selection,
+)
 from report_workbench.dagster_backend.snapshots import SnapshotCatalog
 from report_workbench.output_artifacts import ArtifactStore
 from report_workbench.output_settings import validate_policy
@@ -139,17 +147,19 @@ class ExecutionService:
         revision: str | None = None,
         *,
         asset_id: str | None = None,
+        asset_ids: tuple[str, ...] | None = None,
         launch_id: str | None = None,
         refresh_mail: bool = False,
         variant: str | None = None,
     ) -> dict:
         with self.mutation_lock:
-            report, config, available = self.reserve(
+            report, config, available, selection = self.reserve(
                 report_id,
                 month,
                 location,
                 revision,
                 asset_id,
+                asset_ids=asset_ids,
                 variant=variant,
                 refresh_mail=refresh_mail,
             )
@@ -162,6 +172,8 @@ class ExecutionService:
             available,
             asset_id,
             launch_id,
+            asset_ids=asset_ids,
+            selection=selection,
             refresh_mail=refresh_mail,
             variant=variant,
         )
@@ -176,7 +188,8 @@ class ExecutionService:
         *,
         variant: str | None = None,
         refresh_mail: bool = False,
-    ) -> tuple[dict, dict, dict]:
+        asset_ids: tuple[str, ...] | None = None,
+    ) -> tuple[dict, dict, dict, ResolvedSelection | None]:
         report = self.library.read(report_id, location)
         if revision is not None and report["revision"] != revision:
             raise ReportConflict(
@@ -208,7 +221,17 @@ class ExecutionService:
             or not config.get("sources", {}).get(asset_id[7:], {}).get("outlook")
         ):
             raise ValueError("Select one Outlook Mail node to refresh")
-        self.library.addons.assert_available(config, asset_id)
+        selection = None
+        if asset_ids is not None:
+            if asset_id is not None or refresh_mail:
+                raise ValueError(
+                    "Asset selection cannot include a separate single-asset action"
+                )
+            selection = resolve_selection(config, asset_ids)
+            for name in selection.asset_ids:
+                self.library.addons.assert_available(config, name)
+        else:
+            self.library.addons.assert_available(config, asset_id)
         with self.refresh_lock:
             if not self.preparing:
                 self.runs()
@@ -221,7 +244,7 @@ class ExecutionService:
                     raise RunSlotBusy(
                         "A report is already running or its submission is still being confirmed"
                     )
-                if asset_id is not None:
+                if asset_id is not None or selection is not None:
                     if any(
                         entry.get("dagster_run_id")
                         and entry["report_id"] == report_id
@@ -234,7 +257,7 @@ class ExecutionService:
                         raise EngineUnavailable(
                             "Confirming previous run results. Wait for run activity to finish updating, then try again."
                         )
-                    if not (
+                    if asset_id is not None and not (
                         config["steps"].get(asset_id, {}).get("type") == "excel_report"
                         and publication_settings(config, asset_id).mode == "partial"
                     ):
@@ -247,7 +270,7 @@ class ExecutionService:
                             variant=variant,
                         )
                 self.preparing = True
-        return report, config, available
+        return report, config, available, selection
 
     def submit(
         self,
@@ -262,10 +285,14 @@ class ExecutionService:
         *,
         variant: str | None = None,
         refresh_mail: bool = False,
+        selection: ResolvedSelection | None = None,
+        asset_ids: tuple[str, ...] | None = None,
     ) -> dict:
         entry = None
         try:
-            deliveries = delivery_destinations(config, month, asset_id, variant=variant)
+            deliveries = delivery_destinations(
+                config, month, asset_id, variant=variant, asset_ids=asset_ids
+            )
             policy = validate_policy(
                 self.library,
                 self.library.settings,
@@ -277,9 +304,12 @@ class ExecutionService:
             prepared = self.catalog.prepare(
                 report_id, location, report["revision"], output_policy=policy
             )
-            keys = (
-                (available[asset_id],) if asset_id is not None else prepared.asset_keys
-            )
+            if selection is not None:
+                keys = tuple(available[name] for name in selection.asset_ids)
+            elif asset_id is not None:
+                keys = (available[asset_id],)
+            else:
+                keys = prepared.asset_keys
             auth_digest = (
                 authenticator_digest()
                 if any(step["type"] == "api_table" for step in config["steps"].values())
@@ -293,16 +323,19 @@ class ExecutionService:
             )
             plans = {}
             selected = config["steps"].get(asset_id, {})
-            if asset_id and selected.get("depends_on"):
-                scope = {
-                    "report_id": report_id,
-                    "report_location": location,
-                    "month": month,
-                    "variant": variant,
-                }
+            scope = {
+                "report_id": report_id,
+                "report_location": location,
+                "month": month,
+                "variant": variant,
+            }
+            context = {"configuration": config, "node_revisions": revisions}
+            if selection is not None:
+                plans = selection_plans(self.projection.read(scope), context, selection)
+            elif asset_id and selected.get("depends_on"):
                 plan = input_plan(
                     self.projection.read(scope),
-                    {"configuration": config, "node_revisions": revisions},
+                    context,
                     asset_id,
                     current_run=False,
                 )
@@ -350,6 +383,12 @@ class ExecutionService:
                 "logs": [],
                 "console": "",
             }
+            if selection is not None:
+                entry.update(
+                    selection_mode="selected",
+                    requested_asset_ids=list(asset_ids or ()),
+                    resolved_asset_ids=list(selection.asset_ids),
+                )
             addon_workbooks = [
                 name
                 for name, step in config["steps"].items()
@@ -429,6 +468,25 @@ class ExecutionService:
                 "validated",
             }
         }
+        if entry.get("resolved_asset_ids"):
+            result["selection_inputs"] = []
+            for name, plan in entry["input_plans"].items():
+                publication = entry.get("publications", {}).get(name, {})
+                actual = publication.get("inputs", {})
+                for parent, planned in plan.items():
+                    if parent in entry["resolved_asset_ids"]:
+                        continue
+                    item = actual.get(parent, planned)
+                    result["selection_inputs"].append(
+                        {
+                            "consumer": name,
+                            "asset_id": parent,
+                            "status": item["status"],
+                            "reason": item.get("reason"),
+                            "planned": parent not in actual
+                            and entry["nodes"].get(name) != "SUCCESS",
+                        }
+                    )
         if entry.get("delivery_plans"):
             result["deliveries"] = DeliveryStore(self.root).statuses(
                 entry["id"],
@@ -468,6 +526,18 @@ class ExecutionService:
             entry.update(json.loads(path.read_text(encoding="utf-8")))
             self._refresh(entry)
 
+    @staticmethod
+    def _partial_reports(entry: dict) -> list[str]:
+        config = entry["configuration"]
+        selected = entry.get("resolved_asset_ids")
+        return [
+            name
+            for name, step in config["steps"].items()
+            if step["type"] == "excel_report"
+            and (selected is None or name in selected)
+            and publication_settings(config, name).mode == "partial"
+        ]
+
     def _finish_failed_graph(self, entry: dict, api: DagsterApi) -> None:
         """Submit one render-only selection after all primary results have arrived."""
         entry.pop("collecting_failure", None)
@@ -479,13 +549,10 @@ class ExecutionService:
         ):
             self.write(entry)
             return
-        config = entry["configuration"]
         reports = [
             name
-            for name, step in config["steps"].items()
-            if step["type"] == "excel_report"
-            and entry["nodes"].get(name) == "SKIPPED"
-            and publication_settings(config, name).mode == "partial"
+            for name in self._partial_reports(entry)
+            if entry["nodes"].get(name) == "SKIPPED"
         ]
         if not reports:
             self.write(entry)
@@ -664,11 +731,7 @@ class ExecutionService:
             and not entry.get("asset_id")
             and entry.get("snapshot_id")
             and previous_status not in TERMINAL
-            and any(
-                step["type"] == "excel_report"
-                and publication_settings(entry["configuration"], name).mode == "partial"
-                for name, step in entry["configuration"]["steps"].items()
-            )
+            and self._partial_reports(entry)
         ):
             entry["collecting_failure"] = True
             entry["status"] = "RUNNING"
@@ -688,6 +751,7 @@ class ExecutionService:
             page = api.events(
                 entry.get("render_attempt", entry)["dagster_run_id"], cursor
             )
+            scoped_events = []
             for event in page.events:
                 entry["logs"] = [*entry.get("logs", []), event][-100:]
                 key = event.get("step_key")
@@ -695,6 +759,12 @@ class ExecutionService:
                     name = key.removeprefix(entry["report_id"] + "__").replace(
                         "sources__", "source:", 1
                     )
+                    if (
+                        entry.get("resolved_asset_ids")
+                        and name not in entry["resolved_asset_ids"]
+                    ):
+                        continue
+                    scoped_events.append(event)
                     if event.get("output_version"):
                         entry.setdefault("fingerprints", {})[name] = event[
                             "output_version"
@@ -736,7 +806,7 @@ class ExecutionService:
                         keys.append(list(event["log_key"]))
             cursor = page.cursor
             entry["event_cursor"] = cursor
-            self.projection.record(entry, page.events)
+            self.projection.record(entry, scoped_events)
             ArtifactStore(self.root).reconcile(entry)
             entry["events_complete"] = not page.has_more
             if not page.has_more:
