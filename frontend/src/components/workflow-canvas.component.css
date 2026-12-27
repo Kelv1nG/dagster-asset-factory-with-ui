@@ -323,6 +323,17 @@ footer kbd {
   font-family: var(--mono);
 }
 
+.node-subtitle > span.failure-reason {
+  font-family: inherit;
+  color: var(--danger);
+  font-weight: 500;
+}
+
+.node.failed .node-subtitle {
+  background: var(--danger-soft);
+  border-radius: 0 0 7px 7px;
+}
+
 .node-state {
   white-space: nowrap;
   font-size: 11px;

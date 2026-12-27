@@ -53,6 +53,8 @@ export function createWorkbench() {
     historyOutputs: [],
     invalidValues: {},
     notice: '',
+    noticeIssues: [],
+    connectionWarning: '',
     noticeKind: 'error',
     toast: '',
     dialog: null,
@@ -72,8 +74,9 @@ export function createWorkbench() {
     (run) => ['QUEUED', 'RUNNING', 'CANCELING'].includes(run.status),
   );
 
-  function notify(message = '', kind = 'error') {
+  function notify(message = '', kind = 'error', issues = []) {
     model.notice = message;
+    model.noticeIssues = issues;
     model.noticeKind = kind;
   }
 
@@ -119,7 +122,7 @@ export function createWorkbench() {
       return await action();
     } catch (error) {
       model.conflict = error.status === 409 && (!error.code || error.code === 'report_conflict');
-      notify(error.message);
+      notify(error.message, 'error', error.issues);
     } finally {
       model.working = false;
     }
@@ -140,6 +143,7 @@ export function createWorkbench() {
     if (version !== refreshVersion || reportId !== model.reportId || month !== model.month
       || reportLocation !== model.reportLocation) return;
     model.runs = runs;
+    model.connectionWarning = '';
     model.outputs = outputs;
     if (model.selectedRun === selectedId) model.historyOutputs = history;
   }
@@ -697,7 +701,7 @@ export function createWorkbench() {
     model.selectedRun = null;
     model.outputs = [];
     model.historyOutputs = [];
-    try { await refreshRuns(); } catch (error) { notify(error.message); }
+    try { await refreshRuns(); } catch (error) { notify(error.message, 'error', error.issues); }
   }
 
   function updateVariants(variants) {
@@ -846,7 +850,7 @@ export function createWorkbench() {
       model.month = month;
       clearSelection();
       model.selectedRun = null;
-      try { await refreshRuns(); } catch (error) { notify(error.message); }
+      try { await refreshRuns(); } catch (error) { notify(error.message, 'error', error.issues); }
     },
     browseVariant,
     selectVariant(variant) {
@@ -917,7 +921,7 @@ export function createWorkbench() {
         if (index >= 0) model.runs[index] = { ...model.runs[index], ...run };
         toast(run.status === 'CANCELING' ? 'Cancellation requested.' : 'Run status updated.');
       } catch (error) {
-        notify(error.message);
+        notify(error.message, 'error', error.issues);
       } finally {
         model.canceling = false;
       }
@@ -930,7 +934,7 @@ export function createWorkbench() {
         const files = await api(outputsUrl(run.report_id, run.month, run.report_location || 'local',
           run.backend === 'dagster-api' ? run.id : undefined, run.variant));
         if (model.selectedRun === run.id) model.historyOutputs = files;
-      } catch (error) { notify(error.message); }
+      } catch (error) { notify(error.message, 'error', error.issues); }
     },
     submitName(name, location = 'local', periodType = 'monthly') {
       const { action, type, nodeId } = model.dialog;
@@ -1008,7 +1012,9 @@ export function createWorkbench() {
       if (!model.workspace || model.polling || model.working) return;
       model.polling = true;
       try { await refreshRuns(); }
-      catch (error) { notify(`Connection to the local app was lost: ${error.message}`); }
+      catch {
+        model.connectionWarning = 'Could not refresh run information. Showing the last known results. Workbench will keep trying.';
+      }
       finally { model.polling = false; }
     },
     destroy() { clearTimeout(toastTimer); },

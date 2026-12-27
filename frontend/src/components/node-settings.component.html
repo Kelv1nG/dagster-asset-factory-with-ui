@@ -2,6 +2,7 @@
   class="inspector"
   [class.excel-settings]="node?.type === 'excel_table'"
   id="inspector"
+  tabindex="-1"
   aria-label="Node settings"
 >
   @if (node) {
@@ -13,6 +14,9 @@
       >
     </header>
     <div class="inspector-content">
+      @if (issue) {
+        <wb-issue-list [issues]="[issue]" mode="settings"></wb-issue-list>
+      }
       @if (declaration; as types) {
         <p class="inspector-note">Accepts {{ types.input_types.join(', ') || 'no input' }} / Produces {{ types.output_types.join(', ') || 'no output' }}</p>
       }

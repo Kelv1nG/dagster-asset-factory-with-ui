@@ -1,0 +1,31 @@
+@for (issue of issues; track $index) {
+  <article class="issue-card" [attr.data-severity]="issue.severity">
+    <div class="issue-body">
+      <div class="issue-heading">
+        <svg aria-hidden="true" viewBox="0 0 20 20" width="16" height="16" fill="none"
+          stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+          <circle cx="10" cy="10" r="8"/>
+          <path [attr.d]="issue.severity === 'info' ? 'M10 6v.2M10 9v5' : 'M10 6v5M10 14v.2'"/>
+        </svg>
+        <span class="issue-label">{{ issue.severity === 'info' ? 'Info' : issue.severity === 'warning' ? 'Warning' : 'Error' }}</span>
+        @if (mode === 'settings') {
+          <span class="issue-source">Last run of this node</span>
+        } @else if (issue.asset_id) {
+          <span class="issue-source">{{ issue.asset_id }}</span>
+        }
+        <strong>{{ issue.title }}</strong>
+      </div>
+      <p>{{ issue.message }}</p>
+      @if (issue.suggestion) { <p class="suggestion">{{ issue.suggestion }}</p> }
+    </div>
+    @if (mode === 'activity') {
+      <div class="issue-actions">
+        @if (issue.asset_id && currentNodes?.get(issue.asset_id) === issue) {
+          <button type="button" class="button small secondary open-node"
+            [attr.aria-label]="'Open node ' + issue.asset_id" (click)="openNode.emit(issue.asset_id)">Open node</button>
+        }
+        <button type="button" class="link-button view-diagnostics" (click)="diagnostics.emit()">View diagnostics</button>
+      </div>
+    }
+  </article>
+}

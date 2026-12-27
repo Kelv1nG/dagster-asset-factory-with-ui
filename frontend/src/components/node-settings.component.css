@@ -1,3 +1,7 @@
+wb-issue-list {
+  margin-bottom: 12px;
+}
+
 .inspector {
   display: flex;
   flex-direction: column;

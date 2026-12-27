@@ -21,6 +21,7 @@ import {
 import { groupedChoices, nodeAppearance } from '../lib/addons.mjs';
 import { sourceFilename } from '../lib/settings.js';
 import { title } from '../lib/api.js';
+import { WorkbenchIssue } from '../lib/issues';
 import { IconComponent } from './icon.component';
 
 @Component({
@@ -56,6 +57,7 @@ export class WorkflowCanvasComponent implements OnChanges, DoCheck, OnInit, Afte
   readonly addMissingAssets = output<void>();
 
   @Input() statuses: any;
+  @Input() issues = new Map<string, WorkbenchIssue>();
   @Input() checkResults: any = {};
 
   checkSummary(id: string) {

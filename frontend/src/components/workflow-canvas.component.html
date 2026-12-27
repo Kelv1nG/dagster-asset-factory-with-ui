@@ -135,6 +135,7 @@
             @let label = cardLabel(node, type);
             @let output = subtitle(node);
             @let status = statuses[node.id];
+            @let issue = status === 'FAILURE' ? issues.get(node.id) : null;
             <article
               class="node"
               [class.selected]="selected === node.id"
@@ -174,7 +175,11 @@
                 Press Space to toggle selection. Press Enter to configure.
               </span>
               <div class="node-subtitle" [id]="`output-${node.id}`">
-                <span [title]="output">{{ output }}</span>
+                @if (issue) {
+                  <span class="failure-reason" [title]="issue.message">{{ issue.title }}</span>
+                } @else {
+                  <span [title]="output">{{ output }}</span>
+                }
                 <span class="node-state" [attr.data-status]="status?.toLowerCase()">
                   {{
                     status === 'SUCCESS'

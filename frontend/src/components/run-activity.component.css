@@ -115,6 +115,34 @@ details.file-note summary {
   overflow-wrap: anywhere;
 }
 
+.issue-count {
+  display: inline-block;
+  margin-inline-start: 5px;
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-radius: 12px;
+}
+
+.run-issues {
+  flex: none;
+  padding: 10px 14px 0;
+}
+
+.run-issues details, .issue-references {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.run-issues summary {
+  cursor: pointer;
+  margin-top: 6px;
+}
+
 .run-error {
   margin: 0;
   padding: 14px 18px;

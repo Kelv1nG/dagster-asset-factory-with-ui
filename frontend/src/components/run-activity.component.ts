@@ -1,5 +1,10 @@
-import { Component, DoCheck, ElementRef, Input, ViewChild } from '@angular/core';
+import {
+  afterNextRender, Component, DoCheck, ElementRef, inject, Injector, Input,
+  OnChanges, output, SimpleChanges, ViewChild,
+} from '@angular/core';
 import { api } from '../lib/api.js';
+import { activityIssues, WorkbenchIssue } from '../lib/issues';
+import { IssueListComponent } from './issue-list.component';
 import { StatusBadgeComponent } from './status-badge.component';
 import { IconComponent } from './icon.component';
 import { OutlookOriginComponent } from './outlook-origin.component';
@@ -8,10 +13,34 @@ import { OutlookOriginComponent } from './outlook-origin.component';
   selector: 'wb-run-activity',
   templateUrl: './run-activity.component.html',
   styleUrl: './run-activity.component.css',
-  imports: [StatusBadgeComponent, IconComponent, OutlookOriginComponent],
+  imports: [StatusBadgeComponent, IconComponent, OutlookOriginComponent, IssueListComponent],
 })
-export class RunActivityComponent implements DoCheck {
+export class RunActivityComponent implements DoCheck, OnChanges {
   @Input() run: any;
+  @Input() currentNodes?: Map<string, WorkbenchIssue>;
+  readonly openNode = output<string>();
+
+  issues: WorkbenchIssue[] = [];
+  skipped: string[] = [];
+  errorCount = 0;
+
+  @ViewChild('detail') private detail?: ElementRef<HTMLElement>;
+  @ViewChild('activityPanel') private activityPanel?: ElementRef<HTMLElement>;
+  @ViewChild('diagnosticsPanel') private diagnosticsPanel?: ElementRef<HTMLElement>;
+  private readonly injector = inject(Injector);
+
+  showIssues() {
+    this.selectTab('run-activity');
+    afterNextRender(() => {
+      if (this.detail) this.detail.nativeElement.scrollTop = 0;
+      this.activityPanel?.nativeElement.focus();
+    }, { injector: this.injector });
+  }
+
+  showDiagnostics() {
+    this.selectTab('diagnostics');
+    afterNextRender(() => this.diagnosticsPanel?.nativeElement.focus(), { injector: this.injector });
+  }
 
   @Input() files: any;
 
@@ -123,6 +152,21 @@ export class RunActivityComponent implements DoCheck {
     event.preventDefault();
     this.selectTab(this.tabs[next].id);
     event.currentTarget.parentElement.querySelectorAll('[role="tab"]')[next].focus();
+  }
+
+  ngOnChanges(changes: SimpleChanges) {
+    if (!changes.run) return;
+    const previous = changes.run.previousValue;
+    const hadErrors = this.errorCount > 0;
+    this.issues = activityIssues(this.run);
+    this.errorCount = this.issues.filter(issue => issue.severity === 'error').length;
+    this.skipped = Object.keys(this.run?.nodes || {}).filter(id => this.run.nodes[id] === 'SKIPPED');
+    if (previous?.id !== this.run?.id) {
+      this.selectedTab = 'run-activity';
+    }
+    if (this.detail && (previous?.id !== this.run?.id || (!hadErrors && this.errorCount))) {
+      this.detail.nativeElement.scrollTop = 0;
+    }
   }
 
   ngDoCheck(): void {

@@ -26,6 +26,9 @@
     >
   </header>
 
+  @if (model.connectionWarning) {
+    <p class="connection-warning" role="status">{{ model.connectionWarning }}</p>
+  }
   @if (model.view === 'catalog') {
     @if (batchState.review) {
       <section class="section-card workspace-card" aria-labelledby="batch-review-heading">
@@ -72,7 +75,11 @@
         <p class="notice" role="status">{{ batchState.error }}</p>
       }
       @if (model.notice) {
-        <p id="notice" class="notice" role="status">{{ model.notice }}</p>
+        @if (model.noticeIssues.length) {
+          <wb-issue-list id="notice" role="status" [issues]="model.noticeIssues"></wb-issue-list>
+        } @else {
+          <p id="notice" class="notice" role="status">{{ model.notice }}</p>
+        }
       }
       @if (model.inspection; as item) {
         <section class="section-card definition" id="definition-preview" aria-labelledby="definition-title">
@@ -305,12 +312,17 @@
       @if (model.notice) {
         <div
           id="notice"
-          class="notice"
+          [class.notice]="!model.noticeIssues.length"
+          [class.request-issues]="model.noticeIssues.length"
           [class.info]="model.noticeKind === 'info'"
           role="status"
           aria-live="polite"
         >
-          {{ model.notice }}
+          @if (model.noticeIssues.length) {
+            <wb-issue-list [issues]="model.noticeIssues"></wb-issue-list>
+          } @else {
+            {{ model.notice }}
+          }
           @if (model.conflict) {
             <div class="conflict-actions">
               <button
@@ -351,15 +363,21 @@
             No runs for this period yet
           }
         </div>
+        @if (workbench.displayRun?.status === 'FAILURE') {
+          <button type="button" class="link-button view-run-errors" aria-controls="run-activity-panel"
+            (click)="runActivity?.showIssues()">{{ workbench.displayRun === latest ? 'View run errors' : 'View selected run errors' }}</button>
+        }
         <span id="draft-state" class="draft-state" [class.unsaved]="model.dirty">{{
           model.dirty ? 'Unsaved changes' : 'All changes saved'
         }}</span>
       </div>
 
       @if (model.config) {
+        @let issues = nodeIssues;
         <ng-template #editor>
           @if (model.view === 'workflow') {
             <wb-workflow-canvas
+              [issues]="issues"
               [addons]="model.workspace?.addons || []"
               [config]="model.config"
               [layout]="model.layout"
@@ -410,6 +428,7 @@
             [addons]="model.workspace?.addons || []"
             [addonsDigest]="model.workspace?.addons_digest"
             [node]="selectedNode"
+            [issue]="issues.get(model.selected)"
             [config]="model.config"
             [sql]="model.sql"
             [invalidValues]="model.invalidValues"
@@ -436,6 +455,8 @@
         ><ng-template #activity>
           <wb-run-activity
             [run]="workbench.displayRun"
+            [currentNodes]="model.view === 'workflow' && !model.dirty ? issues : undefined"
+            (openNode)="openIssueNode($event)"
             [files]="workbench.activityFiles"
             [open]="model.activityOpen"
             [activeRun]="workbench.activeRun"

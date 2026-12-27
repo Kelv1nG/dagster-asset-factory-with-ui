@@ -2951,6 +2951,128 @@ test('reopening Run Activity follows the last line of the same run', async () =>
   } finally { app.close(); }
 });
 
+test('E2 surfaces the failure in activity, canvas and settings and preserves unrelated failures', async () => {
+  const app = await openApp();
+  try {
+    await app.click('#run');
+    const run = app.runs[0];
+    Object.assign(run, {
+      status: 'FAILURE', source_revision: run.revision,
+      nodes: { products: 'FAILURE', summary: 'SKIPPED', report: 'SKIPPED' },
+      issues: [{ asset_id: 'products', code: 'excel.anchor_ambiguous', severity: 'error',
+        title: 'Multiple matching labels', message: 'Found 2 matches on Summary (A1, C1).',
+        suggestion: 'Narrow Search within.' }],
+      console: 'Private traceback',
+    });
+    await app.poll();
+    await app.poll();
+    const panel = app.byId('run-detail');
+    const card = panel.querySelector('.issue-card');
+    assert.equal(panel.querySelectorAll('.issue-card').length, 1);
+    assert.match(card.textContent, /products.*Multiple matching labels.*A1, C1.*Narrow Search within/s);
+    assert.match(panel.textContent, /2 skipped steps/);
+    assert.doesNotMatch(panel.textContent, /Private traceback/);
+    assert.match(app.document.querySelector('[data-node="products"] .node-subtitle').textContent, /Multiple matching labels/);
+    await app.click('#run-detail .open-node');
+    assert.equal(app.document.activeElement, app.byId('inspector'));
+    assert.match(app.byId('inspector').textContent, /Narrow Search within/);
+    await app.click('#run-detail .view-diagnostics');
+    assert.equal(app.byId('tab-diagnostics').getAttribute('aria-selected'), 'true');
+    assert.equal(app.document.activeElement, app.byId('diagnostics-panel'));
+    assert.match(app.byId('diagnostics-panel').textContent, /Private traceback/);
+    assert.match(app.byId('diagnostics-panel').textContent, /excel.anchor_ambiguous/);
+    await app.click('#toggle-activity');
+    assert.equal(app.byId('run-detail'), null);
+    await app.click('.view-run-errors');
+    assert.equal(app.document.activeElement, app.byId('run-activity-panel'));
+    assert.equal(app.byId('tab-run-activity').getAttribute('aria-selected'), 'true');
+    app.runs.unshift({ ...run, id: 'unrelated', nodes: { raw: 'SUCCESS' }, issues: [],
+      asset_nodes: { raw: 'SUCCESS', products: 'FAILURE' }, status: 'SUCCESS' });
+    await app.poll();
+    assert.match(app.byId('inspector').textContent, /Narrow Search within/);
+    app.runs[0].nodes.products = 'SUCCESS';
+    app.runs[0].asset_nodes.products = 'SUCCESS';
+    await app.poll();
+    assert.doesNotMatch(app.byId('inspector').textContent, /Narrow Search within/);
+    assert.doesNotMatch(app.document.querySelector('[data-node="products"]').textContent, /Multiple matching labels/);
+    assert.equal(app.byId('run-detail').querySelector('.open-node'), null);
+    assert.match(app.byId('run-detail').textContent, /Narrow Search within/);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('E2 keeps older runs and stale revisions separate from current settings', async () => {
+  const app = await openApp('light');
+  try {
+    await app.click('#run');
+    const run = app.runs[0];
+    Object.assign(run, { status: 'FAILURE', source_revision: 'old',
+      nodes: { 'source:sales_pack': 'FAILURE', raw: 'SKIPPED' }, console: 'Traceback: private path' });
+    await app.poll();
+    const panel = app.byId('run-detail');
+    assert.match(panel.querySelector('.issue-card').textContent, /source:sales_pack/);
+    assert.equal(panel.querySelector('.open-node'), null);
+    assert.doesNotMatch(panel.textContent, /private path/);
+    run.issues = [{ asset_id: 'source:sales_pack', severity: 'error', title: 'Previous version',
+      code: 'file.missing', message: 'A required file is missing.', suggestion: 'Check the path.' }];
+    await app.poll();
+    assert.match(panel.textContent, /Previous version/);
+    assert.equal(panel.querySelector('.open-node'), null);
+    assert.doesNotMatch(app.document.querySelector('[data-node="source:sales_pack"]').textContent, /Previous version/);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('E2 shows structured request issues once and clears them after a successful action', async () => {
+  const app = await openApp();
+  try {
+    const fetch = app.window.fetch;
+    app.window.fetch = async (url, options) => url === '/api/runs' && options.method === 'POST'
+      ? { ok: false, status: 422, json: async () => ({
+          error: 'Legacy summary', code: 'request.validation',
+          issues: ['month', 'report_id'].map(field => ({ code: 'request.validation', severity: 'error',
+            title: 'Invalid request field', message: 'Check ' + field, suggestion: 'Correct this value.' })),
+        }) }
+      : fetch(url, options);
+    await app.click('#run');
+    const notice = app.byId('notice');
+    assert.equal(notice.querySelectorAll('.issue-card').length, 2);
+    assert.match(notice.textContent, /Check month.*Check report_id/s);
+    assert.doesNotMatch(notice.textContent, /Legacy summary/);
+    app.window.fetch = fetch;
+    await app.click('#run');
+    assert.equal(app.byId('notice'), null);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('E2 separates engine warnings from failed runs and keeps results through polling outages', async () => {
+  const app = await openApp();
+  try {
+    await app.click('#run');
+    Object.assign(app.runs[0], { status: 'SUCCESS', engine_warning: 'Technical engine details',
+      asset_nodes: { summary: 'FAILURE' }, nodes: { raw: 'SUCCESS' },
+      issues: [{ code: 'file.warning', severity: 'warning', title: 'Review the file', message: 'Check the input.' }] });
+    await app.poll();
+    const panel = app.byId('run-detail');
+    assert.match(panel.querySelector('[data-severity="warning"]').textContent, /Review the file/);
+    assert.doesNotMatch(panel.textContent, /Technical engine details|Step failed/);
+    assert.equal(app.document.querySelector('.issue-count'), null);
+    const fetch = app.window.fetch;
+    app.window.fetch = async (...args) => {
+      if (args[0] === '/api/runs') throw new Error('Disconnected');
+      return fetch(...args);
+    };
+    await app.poll();
+    assert.match(app.document.querySelector('.connection-warning').textContent, /last known results/);
+    assert.match(panel.textContent, /Review the file/);
+    app.window.fetch = fetch;
+    await app.poll();
+    assert.equal(app.document.querySelector('.connection-warning'), null);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
 test('bottom tabs separate run activity from diagnostics and support keyboard navigation', async () => {
   const files = [{ name: 'monthly_sales.xlsx', stage: 'reports', path: '/report.xlsx', url: '/api/output-files/report' }];
   const app = await openApp(undefined, undefined, undefined, {

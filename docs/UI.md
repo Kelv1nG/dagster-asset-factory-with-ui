@@ -533,7 +533,16 @@ Choose **Arrange nodes** to return to automatic placement.
   materialize only that asset using existing upstream data. Cancel run remains
   available above the lower panel tabs while execution is busy. One run is allowed
   at a time per workspace. **Run Activity** shows progress, errors, and published
-  files; **Diagnostics** shows raw process output and engine warnings.
+  files.
+- After a failure, choose **View run errors** above the canvas to open
+  **Run Activity**. Each error shows what went wrong and a suggested fix when
+  available. Expand **skipped steps** to see which steps did not run.
+  **View diagnostics** opens the technical details and raw process output.
+- Choose **Open node** to review the failure alongside the node's settings.
+  This action is available in Workflow when the error still applies to the
+  saved version and there are no unsaved edits. A successful rerun clears the
+  error for that node. Running other nodes leaves it in place. Selecting an
+  older run still shows its original errors in **Run Activity**.
 - To run several nodes together, choose a period and, if applicable, one variant.
   Clicking a node shows the **Ctrl + click** tip below the canvas.
   Hold **Ctrl** (Cmd on Mac) and click each node to add or remove it. Selected
