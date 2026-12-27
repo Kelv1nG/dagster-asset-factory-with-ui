@@ -169,6 +169,20 @@
           @let selectedHeaders =
             selectionMode !== 'table_name' && Array.isArray(field.value) ? availableColumns.length : null;
           @for (key1 of [node.settings]; track key1) {
+            @let valuesMode = selectionMode === 'individual_values';
+            <div class="extract-kind" role="group" aria-label="What to extract">
+              <span>What to extract</span>
+              <div>
+                <button type="button" data-extract-kind="table" [disabled]="busy" [attr.aria-pressed]="!valuesMode"
+                  (click)="onfield(node, 'extract_kind', 'table')">Table</button>
+                <button type="button" data-extract-kind="individual_values" [disabled]="busy" [attr.aria-pressed]="valuesMode"
+                  (click)="onfield(node, 'extract_kind', 'individual_values')">Individual values</button>
+              </div>
+            </div>
+            @if (valuesMode) {
+              <wb-individual-values [lookups]="node.settings.individual_values" [busy]="busy"
+                (edited)="onfield(node, 'individual_values', $event)" />
+            } @else {
             <details class="settings-group" data-group="extraction" open>
               <summary
                 ><span class="summary-line"
@@ -194,14 +208,9 @@
                     <option value="table_name">Excel Table</option>
                     <option value="columns">Column headers</option>
                     <option value="column_pattern">Exact column layout</option>
-                    <option value="single_value">Single value</option>
                   </select>
                 </label>
-                @if (selectionMode === 'single_value') {
-                  <wb-single-value-settings [lookup]="node.settings.single_value" [busy]="busy"
-                    [kind]="node.settings.column_types?.[node.settings.single_value.output ?? 'value'] ?? ''"
-                    (edited)="onfield(node, 'single_value', $event)" />
-                } @else if (selectionMode === 'column_pattern') {
+                @if (selectionMode === 'column_pattern') {
                   @let entries = Array.isArray(field.value) ? field.value : [];
                   @let drag = patternDrag?.entries === entries ? patternDrag : null;
                   <p class="group-note">Match consecutive columns from left to right. Drag cards to reorder.</p>
@@ -266,6 +275,7 @@
                 }
               </div>
             </details>
+            }
             @if (selectionMode === 'columns' || selectionMode === 'column_pattern') {
               @let rangeKey = `${node.id}:within`;
               @let occurrenceKey = `${node.id}:occurrence`;

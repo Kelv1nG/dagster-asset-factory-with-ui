@@ -9,7 +9,7 @@ export const FIELD_LABELS = {
   sheet: 'Worksheet',
   columns: 'Column headers',
   column_pattern: 'Exact column layout',
-  single_value: 'Single value',
+  individual_values: 'Individual values',
   table_name: 'Excel table name',
   extraction_mode: 'How to extract',
   within: 'Search within',
@@ -46,17 +46,17 @@ export function stopBodyMode(settings) {
   return 'default';
 }
 
-export const EXCEL_SELECTORS = ['table_name', 'columns', 'column_pattern', 'single_value'];
+export const EXCEL_SELECTORS = ['table_name', 'columns', 'column_pattern', 'individual_values'];
 
 export function excelSelectionMode(settings) {
-  if (settings.single_value != null) return 'single_value';
+  if (settings.individual_values != null) return 'individual_values';
   if (settings.table_name != null) return 'table_name';
   return settings.column_pattern != null ? 'column_pattern' : 'columns';
 }
 
 export function excelOutputColumns(key, value) {
-  if (key === 'single_value') return [value?.output ?? 'value'];
   if (!Array.isArray(value)) return [];
+  if (key === 'individual_values') return value.map(valueName).filter(Boolean);
   const names = key === 'column_pattern'
     ? value.filter((entry) => entry?.type === 'header' || entry?.type === 'capture').map((entry) => entry.name)
     : value;
@@ -94,11 +94,26 @@ export function headerRangeError(settings) {
   return '';
 }
 
-export function singleValueError(lookup) {
-  if (!lookup.anchor?.trim()) return 'Enter the text label to find.';
-  if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(lookup.output ?? 'value')) {
-    return 'Start the output name with a letter and use only letters, numbers or underscores.';
+export function valueName(lookup) {
+  return (lookup.output || lookup.anchor || '').trim();
+}
+
+export function individualValuesError(lookups) {
+  if (!lookups.length) return 'Add at least one value.';
+  const names = new Set();
+  for (const [index, lookup] of lookups.entries()) {
+    const problem = lookupError(lookup);
+    if (problem) return `Value ${index + 1}: ${problem}`;
+    const name = valueName(lookup).toLowerCase();
+    if (names.has(name)) return `Value ${index + 1}: Choose a unique alias for “${valueName(lookup)}”.`;
+    names.add(name);
   }
+  return '';
+}
+
+function lookupError(lookup) {
+  if (!lookup.anchor?.trim()) return 'Enter the text label to find.';
+  if (!valueName(lookup) || valueName(lookup).startsWith('_')) return 'Choose an alias that does not start with an underscore.';
   const row = lookup.row_offset ?? 0;
   const column = lookup.column_offset ?? 1;
   if (!Number.isSafeInteger(row) || !Number.isSafeInteger(column)) return 'Use whole numbers for both offsets.';
@@ -181,7 +196,7 @@ export function fieldsFor(node) {
       'sheet',
       excelSelectionMode(settings),
       'target_table',
-      ...(settings.single_value ? [] : ['column_types']),
+      ...(settings.individual_values ? [] : ['column_types']),
     ],
     dbt_table: [],
     excel_report: ['template_path', 'output_filename', 'delivery_folder'],

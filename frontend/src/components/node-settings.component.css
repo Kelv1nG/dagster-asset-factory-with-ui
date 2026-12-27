@@ -301,3 +301,33 @@ footer {
   font-size: 14px;
   line-height: 1.7;
 }
+
+.extract-kind {
+  font-size: 13px;
+  font-weight: 600;
+  margin: 0 0 12px;
+}
+.extract-kind div {
+  display: grid;
+  grid-template-columns: 1fr 1.5fr;
+  gap: 3px;
+  margin-top: 7px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-raised);
+}
+.extract-kind button {
+  font: inherit;
+  padding: 7px 4px;
+  color: var(--muted);
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  cursor: pointer;
+}
+.extract-kind button[aria-pressed=true] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}

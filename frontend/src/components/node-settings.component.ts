@@ -22,7 +22,7 @@ import { IconComponent } from './icon.component';
 import { SettingFieldComponent } from './setting-field.component';
 import { AvailableTablesComponent } from './available-tables.component';
 import { EmailTableSettingsComponent } from './email-table-settings.component';
-import { SingleValueSettingsComponent } from './single-value-settings.component';
+import { IndividualValuesComponent } from './individual-values.component';
 import { FormsModule } from '@angular/forms';
 import { BodyDisclosureDirective, RevealInvalidDraftDirective } from '../editor-directives';
 
@@ -40,7 +40,7 @@ type PatternEntry = { type: 'header' | 'capture' | 'skip_blank'; name?: string }
     SettingFieldComponent,
     AvailableTablesComponent,
     EmailTableSettingsComponent,
-    SingleValueSettingsComponent,
+    IndividualValuesComponent,
     FormsModule,
     BodyDisclosureDirective,
     RevealInvalidDraftDirective,

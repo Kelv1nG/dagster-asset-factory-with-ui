@@ -435,13 +435,15 @@ must contain all required months; folder naming does not aggregate data.
   model editor. Workbook paths may point to local files or mounted shares
   accessible to the analyst.
 - In an **Import workbook data** node, Workbook source and Worksheet share a
-  row when there is room; a direct Workbook path stays full width. Open **How
-  to extract** to choose **Excel Table**, **Column headers**, **Exact column
-  layout** or [Single value](INGESTION.md#fetching-a-single-value).
-  For a single value, enter the anchor text and offsets. Use **Match selection**
-  to require a unique match or choose the first, last or numbered occurrence.
-  Count left to right across each row, starting at 1. Set the output name
-  and optionally its data type in the same group.
+  row when there is room; a direct Workbook path stays full width. Choose **Table** or
+  [Individual values](INGESTION.md#fetching-individual-values) under
+  **What to extract**. For individual values, add one anchor per column.
+  An optional alias replaces the anchor as the header. Each **Options**
+  disclosure controls offsets, range, occurrence and data type for one
+  value. Use the first, last or numbered match for repeated labels.
+  Count left to right across each row, starting at 1.
+  For tables, open **How to extract** to choose **Excel Table**,
+  **Column headers** or **Exact column layout**.
   New reports start with Column headers. The group remains
   collapsible, and its summary shows
   the selected header count. When open, the header editor grows to show its

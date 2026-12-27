@@ -2,7 +2,7 @@ import { addonDefaults, addonFor, nodeType, parseAddonField, validateAddonSettin
 import { api, outputsUrl, reportUrl } from './api.js';
 import { connect, disconnect, nodesFor, edgesFor, removeNode, renameNode, OUTLOOK_CHOICE, ATTACHMENT_CHOICE, isWorkbookSource, validateConnections } from './graph.mjs';
 import { currentMonth, periodFor, PERIOD_TYPES } from './periods.mjs';
-import { EXCEL_SELECTORS, FIELD_LABELS, apiOrigin, columnPatternError, excelOutputColumns, excelSelectionMode, headerRangeError, normalizeExcelHeader, parseSetting, singleValueError, stopBodyMode } from './settings.js';
+import { EXCEL_SELECTORS, FIELD_LABELS, apiOrigin, columnPatternError, excelOutputColumns, excelSelectionMode, headerRangeError, normalizeExcelHeader, parseSetting, individualValuesError, stopBodyMode } from './settings.js';
 
 const imports = ['excel_table', 'email_table', 'api_table'];
 const tableSteps = [...imports, 'dbt_table'];
@@ -158,6 +158,17 @@ export function createWorkbench() {
     model.conflict = false;
     model.workspace = workspace;
     model.config = report.configuration;
+    // Earlier single-cell imports used a separate type map and defaulted to "value".
+    for (const step of Object.values(model.config.steps)) {
+      if (step.type !== 'excel_table' || !step.single_value) continue;
+      const output = step.single_value.output ?? 'value';
+      const lookup = { ...step.single_value, output };
+      const kind = step.column_types?.[output];
+      if (kind) lookup.data_type = kind;
+      step.individual_values = [lookup];
+      delete step.single_value;
+      delete step.column_types;
+    }
     clearSelection();
     model.variantScope = null;
     model.browseVariant = model.config.variants?.[0] || null;
@@ -319,8 +330,8 @@ export function createWorkbench() {
         }
       }
       if (settings.type !== 'excel_table' || settings.table_name != null) continue;
-      if (settings.single_value != null) {
-        const error = singleValueError(settings.single_value);
+      if (settings.individual_values != null) {
+        const error = individualValuesError(settings.individual_values);
         if (error) throw new Error(`${name}: ${error}`);
         continue;
       }
@@ -388,24 +399,23 @@ export function createWorkbench() {
     }
     for (const selector of EXCEL_SELECTORS) delete settings[selector];
 
-    // Table modes share overrides. A single value owns one independent output.
-    if (mode === 'single_value' || previous === 'single_value') {
-      const key = `${node.id}:column_types`;
-      const leaving = previous === 'single_value' ? 'valueTypes' : 'tableTypes';
-      const entering = mode === 'single_value' ? 'valueTypes' : 'tableTypes';
-      inactive[leaving] = settings.column_types;
-      inactive[leaving + 'Draft'] = model.invalidValues[key];
+    const typeKey = `${node.id}:column_types`;
+    if (mode === 'individual_values') {
+      inactive.tableMode = previous;
+      inactive.tableTypes = settings.column_types;
+      inactive.typeDraft = model.invalidValues[typeKey];
       delete settings.column_types;
-      delete model.invalidValues[key];
-      if (inactive[entering] != null) settings.column_types = inactive[entering];
-      if (inactive[entering + 'Draft'] !== undefined) model.invalidValues[key] = inactive[entering + 'Draft'];
+      delete model.invalidValues[typeKey];
+    } else if (previous === 'individual_values') {
+      if (inactive.tableTypes != null) settings.column_types = inactive.tableTypes;
+      if (inactive.typeDraft !== undefined) model.invalidValues[typeKey] = inactive.typeDraft;
     }
 
     const discoveryKeys = ['stop_at', 'stop_before', 'marker_header', 'within', 'occurrence'];
     const usesHeaders = key => key === 'columns' || key === 'column_pattern';
     if (!usesHeaders(mode)) {
-      settings[mode] = inactive[mode] ?? (mode === 'single_value'
-        ? { anchor: '', output: 'value', row_offset: 0, column_offset: 1 } : '');
+      settings[mode] = inactive[mode] ?? (mode === 'individual_values'
+        ? [{ anchor: '' }] : '');
     }
     if (usesHeaders(previous) && !usesHeaders(mode)) {
       inactive.headerMode = previous;
@@ -507,10 +517,11 @@ export function createWorkbench() {
         delete node.settings[key];
       } else if (key === 'extraction_mode') {
         switchExcelSelection(node, value);
-      } else if (key === 'single_value') {
-        node.settings.single_value = value.lookup;
-        if (value.kind) node.settings.column_types = { [value.lookup.output ?? 'value']: value.kind };
-        else delete node.settings.column_types;
+      } else if (key === 'extract_kind') {
+        const tableMode = extractionDrafts.get(node.settings)?.tableMode ?? 'columns';
+        if (value === 'individual_values' || node.settings.individual_values) {
+          switchExcelSelection(node, value === 'table' ? tableMode : 'individual_values');
+        }
       } else if (key === 'stop_body') {
         const settings = node.settings;
         const previousMode = stopBodyMode(settings);
