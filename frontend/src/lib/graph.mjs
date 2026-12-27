@@ -1,16 +1,17 @@
+export const STAGES = ['Inputs', 'Transform', 'Reports'];
 export const TYPES = {
-  source: { label: 'Workbook source', category: 'Sources', color: 'blue', symbol: 'file' },
-  excel_table: { label: 'Import workbook data', category: 'Processing', color: 'teal', symbol: 'table' },
-  email_table: { label: 'Import email table', category: 'Processing', color: 'teal', symbol: 'table' },
-  api_table: { label: 'Import API table', category: 'Processing', color: 'teal', symbol: 'table' },
-  dbt_table: { label: 'Transform with SQL', category: 'Processing', color: 'purple', symbol: 'code' },
-  excel_report: { label: 'Build Excel report', category: 'Reports', color: 'orange', symbol: 'report' },
+  source: { label: 'Workbook source', card: 'Workbook', category: 'Inputs', color: 'blue', symbol: 'file' },
+  excel_table: { label: 'Import workbook data', card: 'Excel table', category: 'Inputs', color: 'teal', symbol: 'table' },
+  email_table: { label: 'Import email table', card: 'Email table', category: 'Inputs', color: 'teal', symbol: 'table' },
+  api_table: { label: 'Import API table', card: 'API table', category: 'Inputs', color: 'teal', symbol: 'table' },
+  dbt_table: { label: 'Transform with SQL', card: 'SQL', category: 'Transform', color: 'purple', symbol: 'code' },
+  excel_report: { label: 'Build Excel report', card: 'Excel report', category: 'Reports', color: 'orange', symbol: 'report' },
 };
 
 export const OUTLOOK_CHOICE = 'source:outlook';
 export const ATTACHMENT_CHOICE = 'source:attachment';
-export const OUTLOOK_APPEARANCE = { label: 'Outlook Mail', category: 'Sources', color: 'blue', symbol: 'file' };
-export const ATTACHMENT_APPEARANCE = { label: 'Outlook Attachment', category: 'Sources', color: 'blue', symbol: 'file' };
+export const OUTLOOK_APPEARANCE = { label: 'Outlook Mail', category: 'Inputs', color: 'blue', symbol: 'file' };
+export const ATTACHMENT_APPEARANCE = { label: 'Outlook Attachment', category: 'Inputs', color: 'blue', symbol: 'file' };
 
 export function attachmentFilename(attachment) {
   return attachment.output_filename?.trim() ? attachment.output_filename : attachment.filename;
@@ -134,23 +135,89 @@ export function disconnect(config, source, target) {
   else config.steps[target].depends_on = (config.steps[target].depends_on || []).filter(id => id !== source);
 }
 
-export function layoutFor(config) {
-  const nodes = nodesFor(config), edges = edgesFor(config), levels = {};
-  function level(id, seen = new Set()) {
-    if (levels[id] !== undefined) return levels[id];
-    if (seen.has(id)) return 0;
-    const parents = edges.filter(e => e.target === id).map(e => e.source);
-    return levels[id] = parents.length ? 1 + Math.max(...parents.map(p => level(p, new Set([...seen, id])))) : 0;
+export const NODE_WIDTH = 210;
+const COLUMN = NODE_WIDTH + 60;
+const ROW = 164; // Includes the dotted asset check below a card.
+
+function stageOf(node) {
+  // Source add-ons are stored as sources. Other custom steps process data.
+  return Object.hasOwn(TYPES, node.type) ? TYPES[node.type].category : 'Transform';
+}
+
+function workflowColumns(nodes, edges) {
+  const pending = new Map(nodes.map(node => [node.id, []]));
+  for (const { source, target } of edges) pending.get(target)?.push(source);
+  const columns = [];
+  while (pending.size) {
+    // A stage can span multiple columns. A workbook from a processor can
+    // also feed another import, so dependencies take precedence over stage.
+    const ready = nodes.filter(n => pending.get(n.id)?.every(id => !pending.has(id)));
+    const stage = STAGES.find(s => ready.some(n => stageOf(n) === s));
+    const column = ready.filter(n => stageOf(n) === stage);
+    if (!column.length) {
+      // Keep invalid cyclic drafts inspectable until validation reports them.
+      columns.push(nodes.filter(n => pending.has(n.id)));
+      break;
+    }
+    columns.push(column);
+    for (const node of column) pending.delete(node.id);
   }
-  nodes.forEach(n => level(n.id));
-  const columns = {};
-  nodes.forEach(n => (columns[levels[n.id]] ||= []).push(n.id));
-  const maxRows = Math.max(1, ...Object.values(columns).map(c => c.length));
-  const positions = {};
-  for (const [column, ids] of Object.entries(columns)) {
-    ids.forEach((id, index) => { positions[id] = { x: 40 + Number(column) * 265, y: 52 + ((maxRows - ids.length) / 2 + index) * 145 }; });
-  }
+  return columns;
+}
+
+export function layoutFor(config, saved = {}) {
+  const nodes = nodesFor(config);
+  const positions = Object.fromEntries(nodes.filter(n => Object.hasOwn(saved, n.id)).map(n => [n.id, saved[n.id]]));
+  if (Object.keys(positions).length === nodes.length) return positions;
+  const columns = workflowColumns(nodes, edgesFor(config));
+  const maxRows = Math.max(...columns.map(column => column.length));
+  const occupied = Object.values(positions);
+  columns.forEach((column, index) => {
+    column.forEach((node, row) => {
+      if (Object.hasOwn(positions, node.id)) return;
+      const x = 30 + index * COLUMN;
+      let y = 24 + ((maxRows - column.length) / 2 + row) * ROW;
+      // Old layouts can contain just the cards the analyst moved.
+      while (occupied.some(p => Math.abs(p.x - x) < NODE_WIDTH + 24 && Math.abs(p.y - y) < ROW)) y += ROW;
+      positions[node.id] = { x, y };
+      occupied.push(positions[node.id]);
+    });
+  });
   return positions;
+}
+
+export function stageBands(nodes, positions) {
+  const groups = STAGES.map(stage => {
+    const xs = nodes.filter(n => stageOf(n) === stage).map(n => positions[n.id].x);
+    return { stage, count: xs.length, start: Math.min(...xs), end: Math.max(...xs) + NODE_WIDTH };
+  }).filter(group => group.count);
+  // A hand-arranged graph may mix stages. Show counts without implying
+  // that an overlapping column belongs to only one stage.
+  const mixed = groups.some((group, i) => i && group.start < groups[i - 1].end + 16);
+  return groups.map(({ stage, count, start }, i) => ({
+    stage, count, left: mixed ? null : i ? (groups[i - 1].end + start) / 2 : 0,
+  }));
+}
+
+export function dependencyPath({ source, target }, positions) {
+  const from = positions[source], to = positions[target];
+  if (!from || !to) return '';
+  const x1 = from.x + NODE_WIDTH + 6, x2 = to.x - 7;
+  const y1 = from.y + 53, y2 = to.y + 53;
+  if (x2 - x1 > NODE_WIDTH) {
+    // For a connection that skips columns, use the closest clear gap
+    // to the source port. Reserve the area below each card for checks.
+    const between = Object.values(positions).filter(p => p.x > x1 && p.x + NODE_WIDTH < x2);
+    const lanes = between.flatMap(p => [p.y - 12, p.y + ROW - 12]);
+    const lane = lanes.sort((a, b) => Math.abs(a - y1) - Math.abs(b - y1))
+      .find(y => y >= 8 && between.every(p => y <= p.y - 12 || y >= p.y + ROW - 12));
+    if (lane != null) {
+      return `M ${x1} ${y1} C ${x1 + 26} ${y1}, ${x1 + 18} ${lane}, ${x1 + 44} ${lane} ` +
+        `H ${x2 - 44} C ${x2 - 18} ${lane}, ${x2 - 26} ${y2}, ${x2} ${y2}`;
+    }
+  }
+  const curve = Math.max(40, Math.abs(x2 - x1) * 0.5);
+  return `M ${x1} ${y1} C ${x1 + curve} ${y1}, ${x2 - curve} ${y2}, ${x2} ${y2}`;
 }
 
 export function removeNode(config, id) {

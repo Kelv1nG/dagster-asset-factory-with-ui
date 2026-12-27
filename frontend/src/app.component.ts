@@ -171,8 +171,8 @@ export class AppComponent implements AfterViewInit, DoCheck, OnDestroy {
     this.model.view = 'catalog';
   }
 
-  moveNode(id: any, position: any) {
-    this.model.layout[id] = position;
+  moveNode(id: string, position: { x: number; y: number }, positions: Record<string, { x: number; y: number }>) {
+    this.model.layout = { ...positions, [id]: position };
     this.workbench.changed();
   }
 

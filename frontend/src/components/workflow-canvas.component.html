@@ -1,9 +1,5 @@
 <section class="canvas-panel" aria-label="Workflow canvas">
   <header class="canvas-toolbar">
-    <div>
-      <strong>Workflow canvas</strong>
-      <small><kbd>Ctrl</kbd> + click to select nodes</small>
-    </div>
     <div class="canvas-actions">
       @if (selectedAssetIds.length) {
         <button id="clear-selection" class="link-button" [disabled]="busy" (click)="clearSelection.emit()">Clear</button>
@@ -39,10 +35,14 @@
             [style.right]="menuPosition.right"
             [style.max-height]="menuPosition.maxHeight"
           >
-            @for (item1 of choices; track item1[0]) {
-              @let type = item1[0];
-              @let details = item1[1];
-              <button [attr.data-add]="type" (click)="handleButtonClick(type)">{{ details.label }}</button>
+            @for (group of choiceGroups; track group.stage) {
+              <div class="choice-group" role="group" [attr.aria-label]="group.stage">
+                <div class="group-label">{{ group.stage }}</div>
+                @for (choice of group.choices; track choice.id) {
+                  <button [attr.data-add]="choice.id" (click)="handleButtonClick(choice.id)">
+                    <wb-icon [name]="choice.symbol" [size]="15"></wb-icon>{{ choice.label }}</button>
+                }
+              </div>
             }
           </div>
         }
@@ -65,132 +65,162 @@
     >
   }
 
-  <div class="canvas-scroll" #canvasScrollRef>
-    <div class="canvas" [style.width]="`${width}px`" [style.height]="`${height}px`">
-      <svg
-        class="edges"
-        [attr.width]="width"
-        [attr.height]="height"
-        aria-label="Dependency connections"
-        xmlns="http://www.w3.org/2000/svg"
-      >
-        <defs>
-          <marker id="arrowhead" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
-            <path d="M0 0L7 3.5 0 7" fill="var(--edge)"></path>
-          </marker>
-        </defs>
-        @for (edge of edges; track `${edge.source}:${edge.target}`) {
-          <g class="edge">
-            <path class="edge-line" [attr.d]="edgePath(edge)" marker-end="url(#arrowhead)"></path>
-            <path
-              class="edge-hit"
-              [attr.d]="edgePath(edge)"
-              role="button"
-              [attr.tabindex]="busy ? -1 : 0"
-              [attr.aria-label]="`Remove dependency from ${edge.source} to ${edge.target}`"
-              (click)="removeEdge(edge)"
-              (keydown)="handlePathKeydown($event, edge)"
-            >
-              <title>Remove dependency: {{ edge.source }} to {{ edge.target }}</title>
-            </path>
-          </g>
-        }
-        @for (input of comparisonInputs; track input) {
-          <path fill="none" stroke="var(--accent)" stroke-dasharray="2 4" stroke-width="2"
-            pointer-events="none" [attr.d]="comparisonPath(input)"></path>
-        }
-      </svg>
-
-      @for (node of nodes; track node.id) {
-        @let type = nodeAppearance(node);
-        @let status = statuses[node.id];
-        <article
-          class="node"
-          [class.selected]="selected === node.id"
-          [class.marked]="selectedAssetIds.includes(node.id)"
-          [class.running]="status === 'RUNNING'"
-          [class.failed]="status === 'FAILURE'"
-          [attr.data-node]="node.id"
-          (click)="nodeClick($event, node.id)"
-          [style.left]="`${positions[node.id].x}px`"
-          [style.top]="`${positions[node.id].y}px`"
-        >
-          <button
-            class="node-select"
-            [attr.aria-label]="`Configure ${node.name}`"
-            [attr.aria-describedby]="`node-tags-${node.id} run-hint-${node.id}`"
-            aria-keyshortcuts="Space"
-            [title]="selectedAssetIds.includes(node.id) ? 'Ctrl+click or press Space to remove from run' : 'Ctrl+click or press Space to select for run'"
-            (keydown.space)="toggleWithSpace($event, node.id)"
-            (pointerdown)="startDrag($any($event), node)"
-          >
-            <span class="type-icon {{ type.color }}"
-              ><wb-icon [name]="type.symbol" [size]="16"></wb-icon
-            ></span>
-            <span class="node-heading">
-              <span class="node-tags" [id]="`node-tags-${node.id}`">
-                <span class="node-category">{{ type.category }}</span>
-                @if (isNetworkSource(node)) {
-                  <span class="node-category network" data-tag="network">Network</span>
-                }
-              </span>
-              <strong>{{ node.name }}</strong>
-            </span>
-          </button>
-          <span hidden [id]="`run-hint-${node.id}`">
-            {{ selectedAssetIds.includes(node.id) ? 'Selected for run.' : 'Not selected for run.' }}
-            Press Space to toggle selection. Press Enter to configure.
-          </span>
-          <div class="node-subtitle">
-            <span [title]="subtitle(node)">{{ subtitle(node) }}</span>
-            <span class="node-state" [attr.data-status]="status?.toLowerCase()">
-              {{
-                status === 'SUCCESS'
-                  ? '✓ Done'
-                  : status === 'RUNNING' && node.type === 'source'
-                    ? 'Getting file…'
-                    : status
-                      ? title(status.toLowerCase())
-                      : 'Not run'
-              }}
-            </span>
-          </div>
-          @if (node.type !== 'api_table' && (node.type !== 'source' || node.settings.attachment)) {
-            <button
-              class="port port-in"
-              [disabled]="busy"
-              [attr.aria-label]="`Connect dependency to ${node.name}`"
-              title="Input: connect an upstream step"
-              (pointerdown)="finishConnection(node.id)"
-              (click)="handleButtonClick1($event, node)"
-            ></button>
+  <div class="canvas-viewport" [class.with-stages]="bands.length > 0">
+    <div class="zoom-controls" role="group" aria-label="Canvas zoom">
+      <button type="button" aria-label="Zoom out" title="Zoom out" [disabled]="zoom <= minZoom"
+        (click)="zoomBy(-10)"><wb-icon name="zoom-out" [size]="17"></wb-icon></button>
+      <button type="button" class="zoom-reset" aria-label="Reset canvas view" title="Reset zoom and position"
+        (click)="resetView()"><span aria-live="polite">{{ zoom }}%</span></button>
+      <button type="button" aria-label="Zoom in" title="Zoom in" [disabled]="zoom >= maxZoom"
+        (click)="zoomBy(10)"><wb-icon name="zoom-in" [size]="17"></wb-icon></button>
+    </div>
+    <div class="canvas-scroll" #canvasScrollRef [style.--gutter]="gutter + 'px'">
+      @if (bands.length) {
+        <div class="stage-strip" #stageStrip [class.mixed]="bands[0].left === null"
+          [style.width.px]="bands[0].left === null ? null : width * scale">
+          @for (band of bands; track band.stage; let i = $index) {
+            <div class="stage-heading" [attr.data-stage]="band.stage"
+              [style.width.px]="bands[i + 1]?.left != null ? (bands[i + 1].left - band.left) * scale : null">
+              <span>{{ band.stage }} <span class="stage-count">{{ band.count }}</span></span>
+            </div>
           }
-          <button
-            class="port port-out"
-            [class.connecting]="connection === node.id"
-            [disabled]="busy"
-            [attr.aria-label]="`Connect ${node.name} to another step`"
-            title="Output: drag to another node’s input"
-            (pointerdown)="handleButtonPointerdown(node)"
-            (click)="handleButtonClick2($event, node)"
-          ></button>
-          @if (checkSummary(node.id); as summary) {
-            <button type="button" class="check-card" [attr.data-status]="summary.status"
-              [attr.aria-label]="'Checks for ' + node.name + ', ' + summary.detail"
-              (click)="openChecks($event, node.id)">
-              <span>{{ summary.label }}</span><b>{{ summary.detail }}</b>
-            </button>
-          }
-        </article>
+        </div>
       }
+      <div class="canvas-plane" [class.panning]="!!pan" (pointerdown)="startPan($event)"
+        [style.width.px]="width * scale" [style.height.px]="height * scale"
+        [style.background-size]="18 * scale + 'px ' + 18 * scale + 'px'">
+        @for (band of bands; track band.stage) {
+          @if (band.left) {
+            <div class="stage-divider" aria-hidden="true" [style.left.px]="gutter + band.left * scale"></div>
+          }
+        }
+        <div class="canvas" [style.width.px]="width" [style.height.px]="height"
+          [style.transform]="'scale(' + scale + ')'">
+          <svg
+            class="edges"
+            [attr.width]="width"
+            [attr.height]="height"
+            aria-label="Dependency connections"
+            xmlns="http://www.w3.org/2000/svg"
+          >
+            <defs>
+              <marker id="arrowhead" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+                <path d="M0 0L7 3.5 0 7" fill="var(--edge)"></path>
+              </marker>
+            </defs>
+            @for (edge of edges; track `${edge.source}:${edge.target}`) {
+              <g class="edge">
+                <path class="edge-line" [attr.d]="edge.path" marker-end="url(#arrowhead)"></path>
+                <path
+                  class="edge-hit"
+                  [attr.d]="edge.path"
+                  role="button"
+                  [attr.tabindex]="busy ? -1 : 0"
+                  [attr.aria-label]="`Remove dependency from ${edge.source} to ${edge.target}`"
+                  (click)="removeEdge(edge)"
+                  (keydown)="handlePathKeydown($event, edge)"
+                >
+                  <title>Remove dependency: {{ edge.source }} to {{ edge.target }}</title>
+                </path>
+              </g>
+            }
+            @for (input of comparisonInputs; track input) {
+              <path fill="none" stroke="var(--accent)" stroke-dasharray="2 4" stroke-width="2"
+                pointer-events="none" [attr.d]="comparisonPath(input)"></path>
+            }
+          </svg>
+
+          @for (node of nodes; track node.id) {
+            @let type = nodeAppearance(node);
+            @let label = cardLabel(node, type);
+            @let output = subtitle(node);
+            @let status = statuses[node.id];
+            <article
+              class="node"
+              [class.selected]="selected === node.id"
+              [class.marked]="selectedAssetIds.includes(node.id)"
+              [class.running]="status === 'RUNNING'"
+              [class.failed]="status === 'FAILURE'"
+              [attr.data-node]="node.id"
+              [style.width.px]="nodeWidth"
+              (click)="nodeClick($event, node.id)"
+              [style.left]="`${positions[node.id].x}px`"
+              [style.top]="`${positions[node.id].y}px`"
+            >
+              <button
+                class="node-select"
+                [attr.aria-label]="`Configure ${node.name}`"
+                [attr.aria-describedby]="`node-tags-${node.id} output-${node.id} run-hint-${node.id}`"
+                aria-keyshortcuts="Space"
+                [title]="selectedAssetIds.includes(node.id) ? 'Ctrl+click or press Space to remove from run' : 'Ctrl+click or press Space to select for run'"
+                (keydown.space)="toggleWithSpace($event, node.id)"
+                (pointerdown)="startDrag($any($event), node)"
+              >
+                <span class="type-icon"
+                  ><wb-icon [name]="type.symbol" [size]="16"></wb-icon
+                ></span>
+                <span class="node-heading">
+                  <strong [title]="node.name">{{ node.name }}</strong>
+                  <span class="node-tags" [id]="`node-tags-${node.id}`">
+                    <span class="node-category" [title]="label">{{ label }}</span>
+                    @if (isNetworkSource(node)) {
+                      <span class="node-category network" data-tag="network">Network</span>
+                    }
+                  </span>
+                </span>
+              </button>
+              <span hidden [id]="`run-hint-${node.id}`">
+                {{ selectedAssetIds.includes(node.id) ? 'Selected for run.' : 'Not selected for run.' }}
+                Press Space to toggle selection. Press Enter to configure.
+              </span>
+              <div class="node-subtitle" [id]="`output-${node.id}`">
+                <span [title]="output">{{ output }}</span>
+                <span class="node-state" [attr.data-status]="status?.toLowerCase()">
+                  {{
+                    status === 'SUCCESS'
+                      ? '✓ Done'
+                      : status === 'RUNNING' && node.type === 'source'
+                        ? 'Getting file…'
+                        : status
+                          ? title(status.toLowerCase())
+                          : 'Not run'
+                  }}
+                </span>
+              </div>
+              @if (node.type !== 'api_table' && (node.type !== 'source' || node.settings.attachment)) {
+                <button
+                  class="port port-in"
+                  [disabled]="busy"
+                  [attr.aria-label]="`Connect dependency to ${node.name}`"
+                  title="Input: connect an upstream step"
+                  (pointerdown)="finishConnection(node.id)"
+                  (click)="handleButtonClick1($event, node)"
+                ></button>
+              }
+              <button
+                class="port port-out"
+                [class.connecting]="connection === node.id"
+                [disabled]="busy"
+                [attr.aria-label]="`Connect ${node.name} to another step`"
+                title="Output: drag to another node’s input"
+                (pointerdown)="handleButtonPointerdown(node)"
+                (click)="handleButtonClick2($event, node)"
+              ></button>
+              @if (checkSummary(node.id); as summary) {
+                <button type="button" class="check-card" [attr.data-status]="summary.status"
+                  [attr.aria-label]="'Checks for ' + node.name + ', ' + summary.detail"
+                  (click)="openChecks($event, node.id)">
+                  <span>{{ summary.label }}</span><b>{{ summary.detail }}</b>
+                </button>
+              }
+            </article>
+          }
+        </div>
+      </div>
     </div>
   </div>
 
-  <footer>
-    <span class="legend"
-      ><i class="blue"></i>Source<i class="teal"></i>Import<i class="purple"></i>SQL<i class="orange"></i
-      >Report</span
-    >
-    <span>Drag nodes to arrange · connect the ports</span>
-  </footer>
+  @if (showSelectionHint) {
+    <footer><kbd>Ctrl</kbd> + click to select nodes</footer>
+  }
 </section>

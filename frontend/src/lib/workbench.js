@@ -1,6 +1,6 @@
 import { addonDefaults, addonFor, nodeType, parseAddonField, validateAddonSettings } from './addons.mjs';
 import { api, outputsUrl, reportUrl } from './api.js';
-import { connect, disconnect, nodesFor, edgesFor, removeNode, renameNode, OUTLOOK_CHOICE, ATTACHMENT_CHOICE, isWorkbookSource, validateConnections } from './graph.mjs';
+import { connect, disconnect, nodesFor, edgesFor, layoutFor, removeNode, renameNode, OUTLOOK_CHOICE, ATTACHMENT_CHOICE, isWorkbookSource, validateConnections } from './graph.mjs';
 import { currentMonth, periodFor, PERIOD_TYPES } from './periods.mjs';
 import { EXCEL_SELECTORS, FIELD_LABELS, apiOrigin, columnPatternError, excelOutputColumns, excelSelectionMode, headerRangeError, normalizeExcelHeader, parseSetting, individualValuesError, stopBodyMode } from './settings.js';
 
@@ -587,6 +587,10 @@ export function createWorkbench() {
   function addNode(name, type) {
     clearSelection();
     const config = model.config;
+    // Capture any still-automatic positions in an older manual layout before
+    // the new node changes the column depths and row counts.
+    const manual = Object.keys(model.layout).length > 0;
+    if (manual) model.layout = layoutFor(config, model.layout);
     const firstInput = type === 'dbt_table'
       ? Object.entries(config.steps).find(([, step]) => imports.includes(step.type) && step.target_table)
       : null;
@@ -626,7 +630,7 @@ export function createWorkbench() {
       }
       model.selected = name;
     }
-    model.layout = {};
+    if (manual) model.layout = layoutFor(config, model.layout);
     changed();
   }
 

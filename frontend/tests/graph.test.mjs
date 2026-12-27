@@ -33,13 +33,13 @@ const sample = () => ({ sources: { workbook: { path: 'source.xlsx' } }, steps: {
   report: { type: 'excel_report', depends_on: ['summary'] },
 } });
 
-test('workflow node types keep distinct actions under shared processing categories', () => {
+test('node actions share workflow stages and keep network detection independent', () => {
   assert.deepEqual(Object.fromEntries(Object.entries(graph.TYPES).map(([key, value]) => [key, [value.label, value.category]])), {
-    source: ['Workbook source', 'Sources'],
-    excel_table: ['Import workbook data', 'Processing'],
-    email_table: ['Import email table', 'Processing'],
-    api_table: ['Import API table', 'Processing'],
-    dbt_table: ['Transform with SQL', 'Processing'],
+    source: ['Workbook source', 'Inputs'],
+    excel_table: ['Import workbook data', 'Inputs'],
+    email_table: ['Import email table', 'Inputs'],
+    api_table: ['Import API table', 'Inputs'],
+    dbt_table: ['Transform with SQL', 'Transform'],
     excel_report: ['Build Excel report', 'Reports'],
   });
   assert.equal(graph.isNetworkSource({ type: 'source', settings: { path: String.raw`\\server\share\book.xlsx` } }), true);
@@ -144,6 +144,62 @@ test('layout follows dependency levels and removal cleans dependent connections'
   removeNode(config, 'summary');
   assert.deepEqual(config.steps.report.depends_on, []);
   assert.ok(!edgesFor(config).some(e => e.source === 'summary' || e.target === 'summary'));
+});
+
+test('arrange groups stages even with independent nodes, unequal branches and a direct report', () => {
+  const config = sample();
+  config.sources.inbox = { outlook: {} };
+  config.sources.file = { attachment: { mail: 'inbox' } };
+  Object.assign(config.steps, {
+    late: { type: 'excel_table', source: 'file' },
+    api: { type: 'api_table' },
+    direct: { type: 'excel_report', depends_on: ['api'] },
+    total: { type: 'dbt_table', depends_on: ['summary'] },
+    custom: { type: 'normalize' },
+  });
+  const positions = layoutFor(config);
+  const bands = graph.stageBands(nodesFor(config), positions);
+  assert.deepEqual(bands.map(b => [b.stage, b.count]), [['Inputs', 7], ['Transform', 3], ['Reports', 2]]);
+  for (const { source, target } of edgesFor(config)) assert.ok(positions[source].x < positions[target].x);
+  assert.ok(positions.late.x < positions.custom.x);
+  assert.ok(positions.total.x < positions.direct.x);
+  assert.equal(positions.direct.x, positions.report.x);
+  assert.ok(bands[1].left > positions.late.x + 210 && bands[1].left < positions.summary.x);
+  assert.deepEqual(layoutFor(config), positions);
+});
+
+test('layout preserves manual coordinates and leaves room for checks when placing another node', () => {
+  const config = sample();
+  const saved = layoutFor(config);
+  saved.products = { x: saved.raw.x + 12, y: saved.raw.y + 160 };
+  config.steps.more = { type: 'excel_table', source: 'workbook' };
+  const positions = layoutFor(config, saved);
+  for (const id of Object.keys(saved)) assert.deepEqual(positions[id], saved[id]);
+  for (const id of ['raw', 'products']) assert.ok(Math.abs(positions[id].y - positions.more.y) >= 145);
+  positions.report = { x: positions.raw.x, y: 830 };
+  assert.ok(graph.stageBands(nodesFor(config), positions).every(b => b.left === null));
+});
+
+test('re-importing a processor workbook respects dependencies and skips empty stages', () => {
+  const config = { steps: {
+    toString: { type: 'normalize' },
+    rows: { type: 'excel_table', depends_on: ['toString'] },
+  } };
+  const positions = layoutFor(config);
+  assert.ok(positions.toString.x < positions.rows.x);
+  assert.deepEqual(graph.stageBands(nodesFor(config), positions).map(b => b.stage), ['Inputs', 'Transform']);
+  assert.deepEqual(graph.stageBands([], {}), []);
+});
+
+test('a direct report connection bypasses intermediate cards and their checks', () => {
+  const config = sample();
+  config.steps.report.depends_on.push('raw', 'products');
+  const positions = layoutFor(config);
+  const direct = source => graph.dependencyPath({ source, target: 'report' }, positions);
+  const lane = source => Number(direct(source).match(/ (\d+) H /)[1]);
+  assert.ok(lane('raw') < positions.summary.y);
+  assert.ok(lane('products') > positions.summary.y + 139);
+  assert.doesNotMatch(direct('summary'), / H /);
 });
 
 test('renaming a workbook preserves its saved filename and rewrites table sources', () => {
