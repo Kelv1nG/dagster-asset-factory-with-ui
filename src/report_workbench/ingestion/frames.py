@@ -7,7 +7,8 @@ from decimal import Decimal, InvalidOperation, localcontext
 from typing import Any
 
 import polars as pl
-from excel_data_reader.model import TableData
+from excel_data_reader.model import CellData, TableData
+from openpyxl.cell.cell import ERROR_CODES
 
 
 def override_type(declaration: str) -> pl.DataType | type[pl.DataType]:
@@ -120,6 +121,25 @@ def text_column(
         ],
         dtype=dtype,
     )
+
+
+def single_value_series(cell: CellData, output: str, kind: str | None) -> pl.Series:
+    """Keep the typed cached value and its worksheet address for conversion errors."""
+    location = f"{cell.sheet}!{cell.address}"
+    value = cell.value
+    if cell.data_type == "e" or (cell.formula is not None and value in ERROR_CODES):
+        raise ValueError(f"{location} contains an Excel error: {value}")
+    if value is None or (isinstance(value, str) and not value.strip()):
+        if cell.formula is not None:
+            raise ValueError(
+                f"{location} has no cached result. Recalculate and save in Excel."
+            )
+        raise ValueError(f"{location} is blank")
+    if kind is None:
+        return pl.Series(output, [value])
+    dtype = override_type(kind)
+    converted = _override_value(value, kind, 1, output, location)
+    return pl.Series(output, [converted], dtype=dtype)
 
 
 def table_frame(table: TableData, column_types: dict[str, str]) -> pl.DataFrame:

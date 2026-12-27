@@ -108,6 +108,12 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
     delete report.configuration.steps.raw.source;
   }
   if (options.templatedColumnTypes) report.configuration.steps.raw.column_types = options.templatedColumnTypes;
+  if (options.legacyValue) {
+    const raw = report.configuration.steps.raw;
+    delete raw.columns;
+    raw.single_value = { anchor: 'Total', occurrence: 2 };
+    raw.column_types = { value: 'DOUBLE' };
+  }
   if (options.importColumns) report.configuration.steps.raw.columns = options.importColumns;
   if (options.unavailableAddon) {
     report.configuration.steps.summary = {
@@ -745,6 +751,93 @@ async function dragPatternRow(app, source, target, after = false) {
   dispatch(source, 'dragend');
   await tick();
 }
+
+test('Earlier single-value settings retain the output name and type', async () => {
+  const app = await openApp(undefined, undefined, undefined, { legacyValue: true });
+  try {
+    assert.equal(app.document.querySelector('[data-field="output"]').value, 'value');
+    assert.equal(app.document.querySelector('[data-field="value_type"]').value, 'DOUBLE');
+    await editSetting(app, 'anchor', 'Closing balance', 'input');
+    await app.click('#save');
+    const raw = app.report.configuration.steps.raw;
+    assert.equal(raw.single_value, undefined);
+    assert.deepEqual(raw.individual_values, [{ anchor: 'Closing balance', occurrence: 2, output: 'value', data_type: 'DOUBLE' }]);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('Individual values isolate drafts and expose one template field per lookup', async () => {
+  const app = await openApp();
+  const field = key => app.document.querySelector(`[data-field="${key}"]`);
+  const raw = () => app.report.configuration.steps.raw;
+  try {
+    await editSetting(app, 'occurrence', '2', 'input');
+    await editSetting(app, 'column_types', '{"region":"VARCHAR"}');
+    const mode = app.document.querySelector('[data-extract-kind="individual_values"]');
+    assert.ok(mode);
+    assert.equal(field('extraction_mode').options.length, 3);
+    mode.focus();
+    await app.click('[data-extract-kind="individual_values"]');
+    assert.equal(app.document.activeElement, mode);
+    assert.equal(field('extraction_mode'), null);
+    assert.equal(app.document.querySelector('[data-value-options]').open, false);
+    await app.click('[data-value-options] summary');
+    assert.ok(field('anchor'));
+    assert.equal(app.document.querySelector('[data-group="body"]'), null);
+    assert.equal(field('match_mode').value, 'unique');
+    assert.equal(field('row_offset').value, '0');
+    assert.equal(field('column_offset').value, '1');
+    await editSetting(app, 'anchor', 'Total', 'input');
+    await editSetting(app, 'row_offset', '-1', 'input');
+    await editSetting(app, 'within', 'A1:D8', 'input');
+    await editSetting(app, 'match_mode', 'number');
+    await editSetting(app, 'occurrence', '3', 'input');
+    await editSetting(app, 'value_type', 'DECIMAL(18,2)', 'input');
+    await editSetting(app, 'output', 'balance', 'input');
+    await app.click('[data-extract-kind="table"]');
+    assert.equal(field('extraction_mode').value, 'columns');
+    await editSetting(app, 'extraction_mode', 'table_name');
+    await editSetting(app, 'extraction_mode', 'columns');
+    assert.equal(field('occurrence').value, '2');
+    assert.deepEqual(JSON.parse(field('column_types').value), { region: 'VARCHAR' });
+    await app.click('[data-extract-kind="individual_values"]');
+    await app.click('[data-value-add]');
+    const second = app.document.querySelector('[data-value-row="1"] [data-field="anchor"]');
+    assert.ok(second);
+    second.value = 'Balance';
+    second.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    await tick();
+    await app.click('#save');
+    assert.equal(raw().individual_values, undefined);
+    assert.match(app.document.querySelector('[data-value-error]').textContent, /alias/i);
+    second.value = 'Total Assets';
+    second.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    await tick();
+    await app.click('[data-value-add]');
+    await app.click('[data-value-row="2"] [data-value-remove]');
+    await app.click('#save');
+    assert.deepEqual(raw().individual_values, [{ anchor:'Total', row_offset:-1,
+      within:'A1:D8', occurrence:3, output:'balance', data_type:'DECIMAL(18,2)' }, {anchor:'Total Assets'}]);
+    assert.equal(raw().column_types, undefined);
+    assert.equal(raw().columns, undefined);
+    assert.equal(raw().occurrence, undefined);
+    await app.click('[data-report="monthly_sales"]');
+    assert.equal(field('match_mode').value, 'number');
+    assert.equal(field('occurrence').value, '3');
+    await editSetting(app, 'occurrence', '0', 'input');
+    await app.click('#save');
+    assert.equal(raw().individual_values[0].occurrence, 3);
+    await editSetting(app, 'match_mode', 'last');
+    await app.click('#save');
+    assert.equal(raw().individual_values[0].occurrence, 'last');
+    await app.click('[aria-label="Configure report"]');
+    await app.click('[data-dependency="raw"]');
+    const tables = app.document.querySelector('[aria-label="Available tables"]');
+    assert.match(tables.textContent, /inputs.sales.balance/);
+    assert.ok(tables.textContent.includes('inputs.sales["Total Assets"]'));
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
 
 test('Excel table selection persists, switches modes and clears both optional fields', async () => {
   const app = await openApp();

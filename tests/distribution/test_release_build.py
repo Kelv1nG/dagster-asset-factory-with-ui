@@ -158,6 +158,16 @@ class ReleaseBuildTest(unittest.TestCase):
 
 
 class ReleaseSmokeTest(unittest.TestCase):
+    def test_import_check_rejects_reader_without_anchor_discovery(self):
+        with (
+            patch.object(Path, "is_relative_to", return_value=True),
+            patch.object(
+                excel_data_reader.ExcelReader, "find_values_from_anchor", None
+            ),
+            self.assertRaisesRegex(TypeError, "find_values_from_anchor"),
+        ):
+            check_imports(ROOT)
+
     def test_import_check_rejects_reader_without_column_patterns(self):
         with (
             patch.object(Path, "is_relative_to", return_value=True),

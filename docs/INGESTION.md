@@ -7,8 +7,8 @@ remain authoritative for their respective libraries.
 
 ## Read, infer, persist
 
-The `excel_table` step selects either a workbook-authored Excel Table by name or a
-worksheet block by its headers. It converts the extracted, typed Python records into an
+The `excel_table` step selects a workbook-authored Excel Table by name, a
+worksheet block by its headers or individual values beside labels. It converts the extracted, typed Python records into an
 eager Polars DataFrame, then registers that frame with DuckDB and replaces the
 destination table with `CREATE OR REPLACE TABLE … AS SELECT …` inside a transaction.
 The public Arrow PyCapsule stream interface supplies the interchange boundary;
@@ -80,7 +80,7 @@ column layouts support both Excel 97-2003 BIFF (`.xls`) and OOXML (`.xlsx`).
 For [typed add-ons](REPORTS.md#typed-sources-and-processing-nodes), Workbench
 checks the published artifact type before opening its file.
 `column_types` is optional. Omit it, or supply `{}`, to
-infer every selected column. Supply exactly one of `columns`, `column_pattern`, or `table_name`.
+infer every selected column. Supply exactly one of `columns`, `column_pattern`, `table_name` or `individual_values`.
 
 ```yaml
 type: report_workbench.components.report.ReportComponent
@@ -151,6 +151,58 @@ The selected columns must sit next to each other, with no blank or unrelated
 column between them. They can appear in any order on the sheet. If two blocks
 still match, the import fails as ambiguous unless an occurrence is specified.
 The checkbox is off by default.
+
+### Fetching individual values
+
+Under **What to extract**, choose **Individual values**. Each
+lookup becomes a column in one row, in configuration order. Leave the
+alias empty to use the resolved anchor text as the header. Set an alias
+for a stable name when the label changes by period or to distinguish
+repeated labels.
+
+```yaml
+type: excel_table
+source: sales_pack
+sheet: Summary
+individual_values:
+  - anchor: Total Assets
+    data_type: DECIMAL(18,2)
+  - anchor: Total
+    output: liabilities
+    within: A1:F50
+    occurrence: 3
+    data_type: DECIMAL(18,2)
+  - anchor: Net Assets
+    output: net_assets
+    row_offset: 1
+    column_offset: 0
+target_table: inputs.balance_sheet_summary
+```
+
+Only `anchor` is required for each lookup. It supports period and variant
+expressions and uses the reader's normalized exact text match. The default
+target is one column right. Positive offsets move down or right, negative
+offsets move up or left. Both offsets cannot be zero.
+Open **Options** for offsets, matching and data type. Output names must be
+unique ignoring case. A heading with spaces works in SQL with double quotes
+and in a template with `{{ inputs.balance_sheet_summary["Total Assets"] }}`.
+The editor converts earlier `single_value` settings to one lookup and
+preserves the original column name and type.
+
+The optional `within` range must contain both cells. Omit `occurrence` to
+require one match, or choose `first`, `last` or a number starting at 1.
+Count eligible labels left to right across each row, then top to bottom.
+Adding a label can shift that position. A blank or invalid target at the
+chosen position fails the import without skipping to another match.
+Incomplete scans, missing matches and out-of-range positions also fail.
+
+Zero and false are valid. Formula cells use the workbook's cached value,
+which may be stale. Recalculate and save in Excel if the cache is missing.
+Blank cells and Excel errors fail before publication. The result is a
+one-row DuckDB table for SQL checks and a single record for
+direct [Excel report inputs](REPORTS.md#excel-report-inputs). Table body
+settings do not apply. Inspect run metadata for each pair of cell addresses.
+If any lookup fails, the previous row and inspection copy remain intact.
 
 ### Choosing between repeated tables
 

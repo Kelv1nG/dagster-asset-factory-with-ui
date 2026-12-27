@@ -45,7 +45,12 @@ def check_imports(root: Path) -> None:
         ):
             raise ValueError(f"{name} was not imported from the bundled runtime")
 
-    from excel_data_reader import BodyPolicy
+    from excel_data_reader import BodyPolicy, ExcelReader
+
+    if not callable(getattr(ExcelReader, "find_values_from_anchor", None)):
+        raise TypeError(
+            "Bundled excel_data_reader must support ExcelReader.find_values_from_anchor"
+        )
 
     for method in ("stop_at", "stop_before"):
         error = f"Bundled excel_data_reader.BodyPolicy.{method} must support header="

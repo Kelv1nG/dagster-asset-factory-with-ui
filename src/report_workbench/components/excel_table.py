@@ -1,10 +1,11 @@
-"""Ingest a named or header-selected worksheet table into a report partition."""
+"""Ingest a worksheet table or anchor-relative value into a report partition."""
 
 from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Literal, Self
 
 import dagster as dg
+import polars as pl
 from excel_data_reader import (
     BodyPolicy,
     Capture,
@@ -15,7 +16,7 @@ from excel_data_reader import (
     TableQuery,
     normalize_header,
 )
-from pydantic import Field, model_validator
+from pydantic import ConfigDict, Field, model_validator
 
 from report_workbench.components.dbt_table import assert_target_does_not_replace_dbt
 from report_workbench.domain.identifiers import identifier, table_identifier
@@ -24,8 +25,13 @@ from report_workbench.ingestion.excel.diagnostics import header_failure_details
 from report_workbench.ingestion.excel.selection import (
     search_rectangle,
     select_table,
+    select_value,
 )
-from report_workbench.ingestion.frames import table_frame
+from report_workbench.ingestion.frames import (
+    override_type,
+    single_value_series,
+    table_frame,
+)
 from report_workbench.ingestion.sources import ReportSource, copy_source
 from report_workbench.ingestion.tables import publish_input
 from report_workbench.reports.period_headers import (
@@ -36,6 +42,115 @@ from report_workbench.reports.period_headers import (
     resolve_period_path,
 )
 from report_workbench.runtime.filesystem import PROJECT_ROOT, project_path
+
+
+class SingleValue(dg.Model):
+    """Select one cell relative to a matching text label."""
+
+    model_config = ConfigDict(strict=True)
+    anchor: str
+    output: str | None = None
+    data_type: str | None = None
+    row_offset: int = 0
+    column_offset: int = 1
+    within: str | None = None
+    occurrence: int | Literal["first", "last"] | None = None
+
+    @model_validator(mode="after")
+    def validate_lookup(self) -> Self:
+        if not normalize_header(self.anchor):
+            raise ValueError("Enter a nonblank anchor label")
+        if self.output is not None and (
+            not self.output.strip() or self.output.strip().startswith("_")
+        ):
+            raise ValueError(
+                "Enter a nonblank alias that does not start with an underscore"
+            )
+        if self.data_type is not None:
+            override_type(self.data_type)
+        if isinstance(self.occurrence, int) and self.occurrence < 1:
+            raise ValueError("Matching occurrence starts at 1")
+        if self.row_offset == self.column_offset == 0:
+            raise ValueError("Both offsets cannot be zero")
+        if self.within is not None:
+            search_rectangle(self.within)
+        return self
+
+
+def _resolve_values(
+    context: dg.ResolutionContext, values: list[SingleValue] | None
+) -> list[SingleValue] | None:
+    if values is None:
+        return None
+    return [
+        SingleValue.model_validate(
+            {
+                **item.model_dump(),
+                "anchor": resolve_header_reference_template(context, item.anchor),
+            }
+        )
+        for item in values
+    ]
+
+
+def _resolve_single_value(
+    context: dg.ResolutionContext, value: SingleValue | None
+) -> SingleValue | None:
+    """Keep the original one-lookup format readable."""
+    if value is None:
+        return None
+    return value.model_copy(
+        update={"anchor": resolve_header_reference_template(context, value.anchor)}
+    )
+
+
+def _output_name(lookup: SingleValue, anchor: str, seen: set[str]) -> str:
+    output = (lookup.output or anchor).strip()
+    if not output or output.startswith("_"):
+        raise ValueError(f"Set an output alias for {anchor!r}")
+    if output.casefold() in seen:
+        raise ValueError(
+            f"Duplicate output {output!r}. Give each value a distinct alias."
+        )
+    seen.add(output.casefold())
+    return output
+
+
+def _read_values(
+    reader: ExcelReader,
+    sheet: str,
+    workspace: ReportWorkspace,
+    lookups: list[SingleValue],
+) -> tuple[pl.DataFrame, dict[str, str]]:
+    """Resolve all cells and conversions before publishing the row."""
+    columns = []
+    coordinates = {}
+    seen: set[str] = set()
+    for index, lookup in enumerate(lookups, start=1):
+        anchor = resolve_period_header(
+            lookup.anchor, workspace.period, variant=workspace.variant
+        )
+        output = _output_name(lookup, anchor, seen)
+        try:
+            matches = reader.find_values_from_anchor(
+                anchor,
+                sheet=sheet,
+                row_offset=lookup.row_offset,
+                column_offset=lookup.column_offset,
+                within=search_rectangle(lookup.within) if lookup.within else None,
+            )
+            selected = select_value(matches, lookup.occurrence)
+            columns.append(
+                single_value_series(selected.value_cell, output, lookup.data_type)
+            )
+        except (ExcelDataReaderError, ValueError) as error:
+            raise ValueError(
+                f"Value {index} ({output!r}), anchor {anchor!r}: {error}"
+            ) from error
+        prefix = f"{output} " if len(lookups) > 1 else ""
+        coordinates[prefix + "anchor_cell"] = f"{sheet}!{selected.anchor_cell.address}"
+        coordinates[prefix + "value_cell"] = f"{sheet}!{selected.value_cell.address}"
+    return pl.DataFrame(columns), coordinates
 
 
 class ColumnPatternEntry(dg.Model, dg.Resolvable):
@@ -79,6 +194,8 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
             stages its own copy before reading, relative to the configuration folder.
         sheet: Worksheet containing the selected table.
         table_name: Workbook-authored Excel Table name.
+        individual_values: Ordered anchor lookups published as one row.
+        single_value: Legacy one-cell selector.
         columns: Required header names used to find a table, in output order.
             Headers may be reordered or nonadjacent on the worksheet.
             Reporting-period date placeholders resolve before discovery.
@@ -130,6 +247,22 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
     column_pattern: Annotated[list[ColumnPatternEntry], Field(min_length=1)] | None = (
         None
     )
+    individual_values: Annotated[
+        list[SingleValue] | None,
+        dg.Resolver(
+            _resolve_values,
+            model_field_type=list[SingleValue] | None,
+            inject_before_resolve=False,
+        ),
+    ] = None
+    single_value: Annotated[
+        SingleValue | None,
+        dg.Resolver(
+            _resolve_single_value,
+            model_field_type=SingleValue | None,
+            inject_before_resolve=False,
+        ),
+    ] = None
     within: str | None = None
     occurrence: Annotated[int, Field(strict=True, ge=1)] | None = None
     stop_at: Annotated[str | None, dg.Resolver.passthrough()] = None
@@ -141,6 +274,22 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
     ] = None
     column_types: dict[str, str] = Field(default_factory=dict)
     target_table: str
+
+    @property
+    def value_lookups(self) -> list[SingleValue] | None:
+        if self.single_value is None:
+            return self.individual_values
+        output = self.single_value.output or "value"
+        return [
+            self.single_value.model_copy(
+                update={
+                    "output": output,
+                    "data_type": self.column_types.get(
+                        output, self.single_value.data_type
+                    ),
+                }
+            )
+        ]
 
     @model_validator(mode="after")
     def validate_source(self) -> Self:
@@ -163,13 +312,44 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
         if (
             sum(
                 value is not None
-                for value in (self.table_name, self.columns, self.column_pattern)
+                for value in (
+                    self.table_name,
+                    self.columns,
+                    self.column_pattern,
+                    self.single_value,
+                    self.individual_values,
+                )
             )
             != 1
         ):
             raise ValueError(
-                "Configure exactly one of table_name, columns, or column_pattern"
+                "Configure exactly one of table_name, columns, column_pattern or individual_values"
             )
+        lookups = self.value_lookups
+        if lookups is not None:
+            if not lookups:
+                raise ValueError("Add at least one value")
+            if self.within is not None or self.occurrence is not None:
+                raise ValueError("Set within and occurrence on each value")
+            if any(
+                value is not None
+                for value in (
+                    self.blank_rows,
+                    self.stop_at,
+                    self.stop_before,
+                    self.marker_header,
+                )
+            ):
+                raise ValueError("Body rules cannot be used with individual values")
+            if self.individual_values is not None and self.column_types:
+                raise ValueError("Set data_type on each individual value")
+            seen: set[str] = set()
+            for lookup in lookups:
+                _output_name(lookup, lookup.anchor, seen)
+            if self.single_value and self.column_types.keys() - {
+                self.single_value.output or "value"
+            }:
+                raise ValueError("Type override must match the selected output")
         if self.require_consecutive_columns and self.columns is None:
             raise ValueError("require_consecutive_columns requires columns")
         if self.table_name is not None and (
@@ -353,8 +533,16 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
                 if name in column_types:
                     raise ValueError(f"Duplicate resolved type override: {name!r}")
                 column_types[name] = kind
-            with ExcelReader.open(staged) as reader:
-                if self.table_name is not None:
+            lookups = self.value_lookups
+            workbook = (
+                ExcelReader.open(staged, value_mode="cached")
+                if lookups is not None
+                else ExcelReader.open(staged)
+            )
+            with workbook as reader:
+                if lookups is not None:
+                    frame, coordinates = _read_values(reader, sheet, workspace, lookups)
+                elif self.table_name is not None:
                     table_name = resolve_period_header(
                         self.table_name, workspace.period, variant=workspace.variant
                     )
@@ -399,7 +587,11 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
                         ),
                     )
                     table = reader.extract(match)
-            frame = table_frame(table, column_types)
+                if lookups is None:
+                    frame = table_frame(table, column_types)
+                    coordinates = {
+                        "source_range": f"{table.match.sheet}!{table.match.range}"
+                    }
             assert_target_does_not_replace_dbt(
                 workspace,
                 base_path,
@@ -411,7 +603,9 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
                 workspace, asset_name, self.target_table, frame
             )
         except Exception as error:
-            if self.table_name is not None:
+            if self.value_lookups is not None:
+                selection = "individual values"
+            elif self.table_name is not None:
                 selection = f"table {self.table_name}"
             elif self.column_pattern is not None:
                 selection = (
@@ -432,7 +626,7 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
             "row_count": count,
             "preview_path": str(preview),
             "source_path": str(staged),
-            "source_range": f"{table.match.sheet}!{table.match.range}",
+            **coordinates,
             **(
                 {"published_source_path": str(staged)}
                 if self.source_path is not None

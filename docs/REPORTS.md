@@ -206,6 +206,8 @@ In **Import workbook data**, use **Column headers** for named columns that can
 move independently. Select **Require consecutive columns** to prevent gaps while
 allowing the headers to change order. Use **Exact column layout** for a fixed
 sequence including any blank headers, or **Excel Table** for a named workbook table.
+Use [Individual values](INGESTION.md#fetching-individual-values) to read
+one or more cells relative to text labels on a sheet into a single row.
 See [Excel ingestion](INGESTION.md#exact-column-layout) for the layout rules.
 
 `storage_path` is an optional complete report folder. Relative values resolve from
@@ -693,7 +695,8 @@ template expressions as long as its destination stays the same.
 
 | Producer | Template value | Example |
 | --- | --- | --- |
-| Excel import, DuckDB table add-on or SQL with `expected_output: table` (default) | Collection of records | `{% for row in inputs.sales %}` then `{{ row.region }}` then `{% endfor %}` |
+| Excel table import, DuckDB table add-on or SQL with `expected_output: table` (default) | Collection of records | `{% for row in inputs.sales %}` then `{{ row.region }}` then `{% endfor %}` |
+| Excel import with `individual_values` | One record | `{{ inputs.balance_sheet_summary.net_assets }}` |
 | SQL with `expected_output: single_row` | One record | `{{ processed.totals.total_sales }}` |
 
 Use SQL nodes for filtering, ordering, joining, renaming columns and aggregation.

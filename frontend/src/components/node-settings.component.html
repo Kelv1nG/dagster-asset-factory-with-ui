@@ -158,17 +158,31 @@
       }
       @for (
         field of fields;
-        track node.type === 'excel_table' && (field.key === 'columns' || field.key === 'column_pattern' || field.key === 'table_name')
+        track node.type === 'excel_table' && excelSelectors.includes(field.key)
           ? 'excel_selector'
           : field.key
       ) {
-        @if (node.type === 'excel_table' && (field.key === 'columns' || field.key === 'column_pattern' || field.key === 'table_name')) {
+        @if (node.type === 'excel_table' && excelSelectors.includes(field.key)) {
           @let selectionMode = excelSelectionMode(node.settings);
           @let stopMode = stopBodyMode(node.settings);
           @let availableColumns = columnsFor(field);
           @let selectedHeaders =
             selectionMode !== 'table_name' && Array.isArray(field.value) ? availableColumns.length : null;
           @for (key1 of [node.settings]; track key1) {
+            @let valuesMode = selectionMode === 'individual_values';
+            <div class="extract-kind" role="group" aria-label="What to extract">
+              <span>What to extract</span>
+              <div>
+                <button type="button" data-extract-kind="table" [disabled]="busy" [attr.aria-pressed]="!valuesMode"
+                  (click)="onfield(node, 'extract_kind', 'table')">Table</button>
+                <button type="button" data-extract-kind="individual_values" [disabled]="busy" [attr.aria-pressed]="valuesMode"
+                  (click)="onfield(node, 'extract_kind', 'individual_values')">Individual values</button>
+              </div>
+            </div>
+            @if (valuesMode) {
+              <wb-individual-values [lookups]="node.settings.individual_values" [busy]="busy"
+                (edited)="onfield(node, 'individual_values', $event)" />
+            } @else {
             <details class="settings-group" data-group="extraction" open>
               <summary
                 ><span class="summary-line"
@@ -261,7 +275,8 @@
                 }
               </div>
             </details>
-            @if (selectionMode !== 'table_name') {
+            }
+            @if (selectionMode === 'columns' || selectionMode === 'column_pattern') {
               @let rangeKey = `${node.id}:within`;
               @let occurrenceKey = `${node.id}:occurrence`;
               <details class="settings-group" data-group="table-selection">

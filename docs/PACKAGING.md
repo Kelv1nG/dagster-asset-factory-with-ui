@@ -70,14 +70,15 @@ C:\Work\repositories\
   excel-template-writer\
 ```
 
-Use an `excel-data-reader` checkout with `header=` on both marker methods and
+Use an `excel-data-reader` checkout with `ExcelReader.find_values_from_anchor`,
+`header=` on both marker methods and
 `TableQuery(column_pattern=...)` with `Capture` and `SkipBlank`. Some checkouts
 share the same `0.6.0` version across these API changes. The relocated runtime
-smoke check verifies both capabilities. To check the reader installed in the
+smoke check verifies these capabilities. To check the reader installed in the
 build environment, run the probe from the repository root.
 
 ```powershell
-uv run --no-sync python -c "from excel_data_reader import BodyPolicy, Capture, SkipBlank, TableQuery; assert BodyPolicy.stop_at('END', header='column1').marker_header == 'column1'; assert BodyPolicy.stop_before('END', header='column1').marker_header == 'column1'; TableQuery(column_pattern=(Capture('id'), SkipBlank(), 'column1'))"
+uv run --no-sync python -c "from excel_data_reader import BodyPolicy, Capture, ExcelReader, SkipBlank, TableQuery; assert callable(ExcelReader.find_values_from_anchor); assert BodyPolicy.stop_at('END', header='column1').marker_header == 'column1'; assert BodyPolicy.stop_before('END', header='column1').marker_header == 'column1'; TableQuery(column_pattern=(Capture('id'), SkipBlank(), 'column1'))"
 ```
 
 If the probe fails, check that the sibling checkout has both capabilities.

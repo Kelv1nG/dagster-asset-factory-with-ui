@@ -416,6 +416,8 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 return Artifact(
                     "duckdb", workspace.database_path, table, step.expected_output
                 )
+            if isinstance(step, ExcelTableStep) and step.value_lookups is not None:
+                return Artifact("duckdb", workspace.database_path, table, "single_row")
             return Artifact("duckdb", workspace.database_path, table)
 
         report = self.steps.get(name) if not source else None

@@ -1,0 +1,49 @@
+:host {
+  display: block;
+  margin-bottom: 16px;
+  container-type: inline-size;
+}
+section {
+  margin-bottom: 8px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 10px 0;
+}
+.entry, .pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  align-items: end;
+}
+.entry:has(.remove) { grid-template-columns: repeat(2, minmax(0, 1fr)) 26px; }
+.field { min-width: 0; font-size: 12px; margin: 0 0 8px; }
+.field input, .field select { margin-top: 4px; font-size: 13px; padding: 7px; }
+.remove {
+  margin-bottom: 8px;
+  height: 35px;
+  padding: 0;
+  color: var(--muted);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  font-size: 20px;
+}
+.remove:hover, p[role=status] { color: var(--danger); }
+summary {
+  padding: 3px 0 9px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  color: var(--accent);
+}
+small, p { color: var(--muted); overflow-wrap: anywhere; }
+small { margin-left: 6px; font-size: 11px; font-weight: 400; }
+p { margin: 0 0 10px; font-size: 12px; line-height: 1.5; }
+details[open] summary { margin-bottom: 8px; border-bottom: 1px solid var(--border); }
+@container (max-width: 295px) {
+  .entry, .pair { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .entry:has(.remove) { grid-template-columns: minmax(0, 1fr) 26px; }
+  .entry .field { grid-column: 1; }
+  .remove { grid-row: 1; grid-column: 2; }
+}

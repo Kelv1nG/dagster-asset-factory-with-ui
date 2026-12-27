@@ -27,7 +27,8 @@ export class AvailableTablesComponent {
     const step = this.steps[id];
     const previous = this.schemas[id];
     const name: string = step?.target_table || previous?.table || '';
-    const single = step?.type === 'dbt_table' && step.expected_output === 'single_row';
+    const single = (step?.type === 'dbt_table' && step.expected_output === 'single_row')
+      || (step?.type === 'excel_table' && step.individual_values != null);
     const mode = step && excelSelectionMode(step);
     const configured: string[] = step?.type === 'api_table' ? Object.keys(step.fields || {})
       : step?.type === 'email_table'
