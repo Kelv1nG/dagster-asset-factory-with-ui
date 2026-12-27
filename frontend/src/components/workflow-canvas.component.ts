@@ -1,17 +1,24 @@
 import {
+  AfterViewInit,
+  ChangeDetectorRef,
   Component,
   DoCheck,
   ElementRef,
   inject,
   Input,
   NgZone,
+  OnChanges,
   OnDestroy,
   OnInit,
   output,
+  SimpleChanges,
   ViewChild,
 } from '@angular/core';
-import { TYPES, OUTLOOK_APPEARANCE, OUTLOOK_CHOICE, ATTACHMENT_APPEARANCE, ATTACHMENT_CHOICE, attachmentFilename, isNetworkSource, nodesFor, edgesFor, layoutFor } from '../lib/graph.mjs';
-import { nodeAppearance, stepAppearance } from '../lib/addons.mjs';
+import {
+  OUTLOOK_APPEARANCE, ATTACHMENT_APPEARANCE, NODE_WIDTH, attachmentFilename,
+  isNetworkSource, nodesFor, edgesFor, layoutFor, stageBands, dependencyPath,
+} from '../lib/graph.mjs';
+import { groupedChoices, nodeAppearance } from '../lib/addons.mjs';
 import { sourceFilename } from '../lib/settings.js';
 import { title } from '../lib/api.js';
 import { IconComponent } from './icon.component';
@@ -30,7 +37,7 @@ import { IconComponent } from './icon.component';
     '(window:scroll)': 'handleWindowScroll()',
   },
 })
-export class WorkflowCanvasComponent implements DoCheck, OnInit, OnDestroy {
+export class WorkflowCanvasComponent implements OnChanges, DoCheck, OnInit, AfterViewInit, OnDestroy {
   @Input() config: any;
 
   @Input() addons: any[] = [];
@@ -65,6 +72,17 @@ export class WorkflowCanvasComponent implements DoCheck, OnInit, OnDestroy {
   }
 
   focusedChecks = '';
+  private clickedNode = '';
+
+  get showSelectionHint() {
+    return !this.busy && (this.selectedAssetIds.length === 1 ||
+      (this.selectedAssetIds.length === 0 && !!this.clickedNode && this.clickedNode === this.selected));
+  }
+
+  ngOnChanges(changes: SimpleChanges) {
+    // Opening a report automatically focuses a node. Only a user action warrants the hint.
+    if (changes['config'] || changes['selectedAssetIds']) this.clickedNode = '';
+  }
 
   get comparisonInputs(): string[] {
     if (!this.focusedChecks || this.focusedChecks !== this.selected) return [];
@@ -76,7 +94,7 @@ export class WorkflowCanvasComponent implements DoCheck, OnInit, OnDestroy {
     const from = this.positions[input], to = this.positions[this.selected];
     if (!from || !to) return '';
     const left = from.x < to.x;
-    const x = from.x + (left ? 210 : 0), end = to.x + (left ? 0 : 210);
+    const x = from.x + (left ? NODE_WIDTH : 0), end = to.x + (left ? 0 : NODE_WIDTH);
     const bend = left ? 54 : -54;
     return `M ${x} ${from.y + 80} C ${x + bend} ${from.y + 80}, ${end - bend} ${to.y + 124}, ${end} ${to.y + 124}`;
   }
@@ -109,8 +127,16 @@ export class WorkflowCanvasComponent implements DoCheck, OnInit, OnDestroy {
   @Input() onarrange: any;
 
   drag: any = null;
+  pan: { pointerId: number; left: number; top: number } | null = null;
+  // Leave space to grab the graph in either direction, even at its origin.
+  readonly gutter = 240;
+  readonly minZoom = 40;
+  readonly maxZoom = 200;
+  zoom = 100;
+  get scale() { return this.zoom / 100; }
 
   @ViewChild('canvasScrollRef', { static: true }) private canvasScrollRef?: ElementRef<HTMLElement>;
+  @ViewChild('stageStrip') private stageStrip?: ElementRef<HTMLElement>;
   get canvasScroll() {
     return this.canvasScrollRef?.nativeElement;
   }
@@ -127,12 +153,15 @@ export class WorkflowCanvasComponent implements DoCheck, OnInit, OnDestroy {
   menuPosition = { top: 'auto', bottom: 'auto', right: '8px', maxHeight: '180px' };
 
   private readonly zone = inject(NgZone);
+  private readonly changeDetector = inject(ChangeDetectorRef);
   private readonly listeners = new AbortController();
   private geometryKey = '';
 
   nodes: ReturnType<typeof nodesFor> = [];
-  edges: ReturnType<typeof edgesFor> = [];
+  edges: { source: string; target: string; path: string }[] = [];
   positions: Record<string, { x: number; y: number }> = {};
+  bands: ReturnType<typeof stageBands> = [];
+  readonly nodeWidth = NODE_WIDTH;
   width = 650;
   height = 600;
 
@@ -142,18 +171,71 @@ export class WorkflowCanvasComponent implements DoCheck, OnInit, OnDestroy {
       window.addEventListener(
         'pointermove',
         (event) => {
-          if (this.drag && !this.busy) this.zone.run(() => this.move(event));
+          if (this.pan) this.movePan(event);
+          else if (this.drag && !this.busy) this.zone.run(() => this.move(event));
         },
         { signal },
       );
       window.addEventListener(
         'pointerup',
         (event) => {
-          if (this.drag || this.connection) this.zone.run(() => this.release(event));
+          if (this.pan || this.drag || this.connection) this.zone.run(() => this.release(event));
         },
         { signal },
       );
     });
+  }
+
+  ngAfterViewInit() {
+    this.resetView();
+  }
+
+  resetView() {
+    this.zoom = 100;
+    this.canvasScroll.scrollLeft = this.gutter;
+    // Start the first row below the floating controls without moving saved nodes.
+    this.canvasScroll.scrollTop = this.gutter - 40;
+  }
+
+  zoomBy(step: number) {
+    const viewport = this.canvasScroll;
+    const next = Math.min(this.maxZoom, Math.max(this.minZoom, this.zoom + step));
+    if (next === this.zoom || this.drag || this.pan) return;
+    // Keep the viewport center anchored until the whole graph fits on an axis.
+    const offset = (scroll: number, size: number, extent: number) => {
+      const scaled = extent * next / 100;
+      if (scaled <= size) return this.gutter + (scaled - size) / 2;
+      return this.gutter + (scroll - this.gutter + size / 2) * next / this.zoom - size / 2;
+    };
+    const visibleHeight = viewport.clientHeight - (this.stageStrip?.nativeElement.offsetHeight ?? 0);
+    // Exclude the spare drawing space below the last row, but include checks.
+    const bottom = Math.max(0, ...this.nodes.map(({ id }) =>
+      this.positions[id].y + (this.checkSummary(id) ? 140 : 108) + 24));
+    const left = offset(viewport.scrollLeft, viewport.clientWidth, this.width);
+    const top = offset(viewport.scrollTop, visibleHeight, bottom);
+    this.zoom = next;
+    // Update the scroll bounds before the browser clamps the new offsets.
+    this.changeDetector.detectChanges();
+    viewport.scrollLeft = left;
+    viewport.scrollTop = top;
+  }
+
+  startPan(event: PointerEvent) {
+    if (event.button !== 0 || this.pan || this.drag || this.connection ||
+        (event.target as Element).closest('.node, .edge')) return;
+    event.preventDefault();
+    (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+    this.pan = {
+      pointerId: event.pointerId,
+      left: this.canvasScroll.scrollLeft + event.clientX,
+      top: this.canvasScroll.scrollTop + event.clientY,
+    };
+  }
+
+  movePan(event: PointerEvent) {
+    if (!this.pan || event.pointerId !== this.pan.pointerId) return;
+    this.canvasScroll.scrollLeft = this.pan.left - event.clientX;
+    this.canvasScroll.scrollTop = this.pan.top - event.clientY;
   }
 
   ngOnDestroy(): void {
@@ -165,23 +247,15 @@ export class WorkflowCanvasComponent implements DoCheck, OnInit, OnDestroy {
     // while polling run status or editing fields that do not affect layout.
     if (this.focusedChecks !== this.selected) this.focusedChecks = '';
     this.nodes = nodesFor(this.config);
-    this.edges = edgesFor(this.config);
-    const key = JSON.stringify([this.nodes.map(({ id }) => id), this.edges, this.layout]);
+    const edges = edgesFor(this.config);
+    const key = JSON.stringify([this.nodes.map(({ id, type }) => [id, type]), edges, this.layout]);
     if (key === this.geometryKey) return;
     this.geometryKey = key;
-    this.positions = { ...layoutFor(this.config), ...this.layout };
-    this.width = Math.max(650, ...Object.values(this.positions).map(({ x }) => x + 260));
+    this.positions = layoutFor(this.config, this.layout);
+    this.edges = edges.map(edge => ({ ...edge, path: dependencyPath(edge, this.positions) }));
+    this.bands = stageBands(this.nodes, this.positions);
+    this.width = Math.max(0, ...Object.values(this.positions).map(({ x }) => x + NODE_WIDTH + 30));
     this.height = Math.max(600, ...Object.values(this.positions).map(({ y }) => y + 320));
-  }
-
-  edgePath(edge: { source: string; target: string }) {
-    const from = this.positions[edge.source];
-    const to = this.positions[edge.target];
-    if (!from || !to) return '';
-    const start = from.x + 216;
-    const end = to.x - 7;
-    const curve = Math.max(40, Math.abs(end - start) * 0.5);
-    return `M ${start} ${from.y + 53} C ${start + curve} ${from.y + 53}, ${end - curve} ${to.y + 53}, ${end} ${to.y + 53}`;
   }
 
   nodeClick(event: MouseEvent, id: string) {
@@ -190,6 +264,7 @@ export class WorkflowCanvasComponent implements DoCheck, OnInit, OnDestroy {
     if (event.ctrlKey || event.metaKey) {
       if (!this.busy) this.toggleAsset.emit(id);
     } else if (target.closest('.node-select')) {
+      this.clickedNode = id;
       this.onselect(id);
     }
   }
@@ -201,7 +276,7 @@ export class WorkflowCanvasComponent implements DoCheck, OnInit, OnDestroy {
   }
 
   startDrag(event: PointerEvent, node: { id: string }) {
-    if (event.ctrlKey || event.metaKey) return;
+    if (event.ctrlKey || event.metaKey || this.pan) return;
     this.onselect(node.id);
     if (this.busy || event.button !== 0) return;
     this.drag = {
@@ -234,9 +309,9 @@ export class WorkflowCanvasComponent implements DoCheck, OnInit, OnDestroy {
       this.drag.canvasScrollTop;
     if (Math.abs(dx) + Math.abs(dy) < 4) return;
     this.onmove(this.drag.id, {
-      x: Math.max(15, this.drag.original.x + dx),
-      y: Math.max(15, this.drag.original.y + dy),
-    });
+      x: Math.max(15, this.drag.original.x + dx / this.scale),
+      y: Math.max(15, this.drag.original.y + dy / this.scale),
+    }, this.positions);
   }
 
   finishConnection(target: any) {
@@ -246,6 +321,13 @@ export class WorkflowCanvasComponent implements DoCheck, OnInit, OnDestroy {
   }
 
   release(event: PointerEvent) {
+    if (this.pan) {
+      if (event.pointerId === this.pan.pointerId) {
+        this.movePan(event);
+        this.pan = null;
+      }
+      return;
+    }
     this.move(event);
     this.drag = null;
     if (!this.connection) return;
@@ -263,6 +345,7 @@ export class WorkflowCanvasComponent implements DoCheck, OnInit, OnDestroy {
 
   keydown(event: any) {
     if (event.key === 'Escape') {
+      this.pan = null;
       this.drag = null;
       this.connection = null;
       this.menuOpen = false;
@@ -282,7 +365,7 @@ export class WorkflowCanvasComponent implements DoCheck, OnInit, OnDestroy {
     this.menuPosition = {
       top: placeAbove ? 'auto' : `${belowTop}px`,
       bottom: placeAbove ? `${window.innerHeight - rect.top + 4}px` : 'auto',
-      right: `${Math.max(8, window.innerWidth - rect.right)}px`,
+      right: `${Math.max(8, Math.min(window.innerWidth - rect.right, window.innerWidth - 248))}px`,
       maxHeight: `${Math.max(0, placeAbove ? above : below)}px`,
     };
     this.menuOpen = true;
@@ -290,41 +373,44 @@ export class WorkflowCanvasComponent implements DoCheck, OnInit, OnDestroy {
 
   subtitle(node: any) {
     const settings = node.settings;
-    if (node.type === 'source' && settings.addon) return sourceFilename(node, this.addons);
     if (settings.outlook) return settings.outlook.folder || OUTLOOK_APPEARANCE.label;
     if (settings.attachment) return attachmentFilename(settings.attachment) || ATTACHMENT_APPEARANCE.label;
+    if (node.type === 'source') return sourceFilename(node, this.addons);
     return (
       settings.target_table ||
       settings.dbt_model ||
       settings.output_filename ||
       settings.path ||
-      this.appearance(node.type).label
+      nodeAppearance(node, this.addons).label
     );
   }
-
-  appearance(type: string) { return stepAppearance(type, this.addons); }
 
   nodeAppearance(node: any) {
     return nodeAppearance(node, this.addons);
   }
 
-  get choices() {
-    return [...Object.entries(TYPES), [OUTLOOK_CHOICE, OUTLOOK_APPEARANCE], [ATTACHMENT_CHOICE, ATTACHMENT_APPEARANCE],
-      ...this.addons.map((addon) => [addon.id, this.appearance(addon.id)])];
+  cardLabel(node: any, appearance: any) {
+    if (node.type === 'excel_table' && node.settings.individual_values != null) return 'Excel values';
+    if (node.type === 'dbt_table' && node.settings.expected_output === 'single_row') return 'SQL · Single row';
+    return appearance.card || appearance.label;
+  }
+
+  get choiceGroups() {
+    return groupedChoices(this.addons);
   }
 
   readonly isNetworkSource = isNetworkSource;
 
   readonly title = title;
 
-  readonly Object = Object;
-
   handleWindowPointercancel() {
+    this.pan = null;
     this.drag = null;
     this.connection = null;
   }
 
   handleWindowBlur() {
+    this.pan = null;
     this.drag = null;
   }
 

@@ -647,19 +647,29 @@ test('Create report opens an independent starter without copying the selected dr
   } finally { app.close(); }
 });
 
-test('node labels describe actions while canvas tags classify unchanged asset names', async () => {
+test('canvas stages group actions and neutral cards show specific types and outputs', async () => {
   const app = await openApp();
   try {
     assert.equal(app.document.querySelector('[data-node="source:sales_pack"] .node-heading strong').textContent, 'sales_pack');
-    assert.equal(app.document.querySelector('[data-node="source:sales_pack"] .node-category').textContent, 'Sources');
-    assert.equal(app.document.querySelector('[data-node="raw"] .node-category').textContent, 'Processing');
-    assert.equal(app.document.querySelector('[data-node="summary"] .node-category').textContent, 'Processing');
-    assert.equal(app.document.querySelector('[data-node="report"] .node-category').textContent, 'Reports');
+    assert.deepEqual([...app.document.querySelectorAll('.stage-heading')].map(el =>
+      [el.dataset.stage, el.querySelector('.stage-count').textContent]), [['Inputs','4'],['Transform','1'],['Reports','1']]);
+    assert.equal(app.document.querySelectorAll('.stage-divider').length, 2);
+    assert.equal(app.document.querySelector('[data-node="source:sales_pack"] .node-category').textContent, 'Workbook');
+    assert.equal(app.document.querySelector('[data-node="raw"] .node-category').textContent, 'Excel table');
+    assert.equal(app.document.querySelector('[data-node="summary"] .node-category').textContent, 'SQL');
+    assert.equal(app.document.querySelector('[data-node="report"] .node-category').textContent, 'Excel report');
+    assert.equal(app.document.querySelector('[data-node="raw"] .node-subtitle span').textContent, 'inputs.sales');
+    assert.equal(app.document.querySelector('[data-node="report"] .node-subtitle span').textContent, 'monthly_sales.xlsx');
+    assert.equal(app.document.querySelector('.node :is(.blue, .teal, .purple, .orange), .legend'), null);
     assert.equal(app.document.querySelector('[data-node="source:sales_pack"] [data-tag="network"]'), null);
 
     await app.click('#add-step');
-    assert.deepEqual([...app.document.querySelectorAll('[data-add]')].map((button) => button.textContent), [
-      'Workbook source', 'Import workbook data', 'Import email table', 'Import API table', 'Transform with SQL', 'Build Excel report', 'Outlook Mail', 'Outlook Attachment',
+    assert.deepEqual([...app.document.querySelectorAll('.choice-group')].map(group => [
+      group.getAttribute('aria-label'), ...[...group.querySelectorAll('[data-add]')].map(button => button.textContent),
+    ]), [
+      ['Inputs', 'Workbook source', 'Outlook Mail', 'Outlook Attachment', 'Import workbook data', 'Import email table', 'Import API table'],
+      ['Transform', 'Transform with SQL'],
+      ['Reports', 'Build Excel report'],
     ]);
     await app.click('[data-add="excel_table"]');
     assert.match(app.byId('name-dialog').querySelector('h2').textContent, /Import workbook data/);
@@ -668,7 +678,8 @@ test('node labels describe actions while canvas tags classify unchanged asset na
     app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
     await waitFor(() => app.document.querySelector('[data-node="incoming_rows"]'));
     assert.equal(app.document.querySelector('[data-node="incoming_rows"] .node-heading strong').textContent, 'incoming_rows');
-    assert.equal(app.document.querySelector('[data-node="incoming_rows"] .node-category').textContent, 'Processing');
+    assert.equal(app.document.querySelector('[data-node="incoming_rows"] .node-category').textContent, 'Excel table');
+    assert.equal(app.document.querySelector('[data-stage="Inputs"] .stage-count').textContent, '5');
 
     await app.click('[aria-label="Configure sales_pack"]');
     await editSetting(app, 'path', String.raw`\\server\share\source.xlsx`, 'input');
@@ -676,7 +687,7 @@ test('node labels describe actions while canvas tags classify unchanged asset na
     const sourceButton = app.document.querySelector('[data-node="source:sales_pack"] .node-select');
     const description = sourceButton.getAttribute('aria-describedby').split(/\s+/)
       .map(id => app.document.getElementById(id).textContent).join(' ');
-    assert.match(description, /Sources.*Network/);
+    assert.match(description, /Workbook.*Network/);
     assert.match(description, /Press Space to toggle selection/);
     assert.equal(app.document.querySelector('[data-node="source:sales_pack"] .node-heading strong').textContent, 'sales_pack');
     await editSetting(app, 'path', 'source.xlsx', 'input');
@@ -778,6 +789,7 @@ test('Individual values isolate drafts and expose one template field per lookup'
     assert.equal(field('extraction_mode').options.length, 3);
     mode.focus();
     await app.click('[data-extract-kind="individual_values"]');
+    assert.equal(app.document.querySelector('[data-node="raw"] .node-category').textContent, 'Excel values');
     assert.equal(app.document.activeElement, mode);
     assert.equal(field('extraction_mode'), null);
     assert.equal(app.document.querySelector('[data-value-options]').open, false);
@@ -1143,14 +1155,26 @@ test('Run selected uses the node itself, including keyboard and Cmd+click', asyn
   const app = await openApp();
   try {
     assert.equal(app.document.querySelector('.node input[type="checkbox"]'), null);
-    assert.match(app.document.querySelector('.canvas-toolbar').textContent, /Ctrl.*click/i);
+    const toolbar = app.document.querySelector('.canvas-toolbar');
+    const hint = () => app.document.querySelector('.canvas-panel footer');
+    assert.equal(toolbar.querySelector('.zoom-controls'), null);
+    assert.doesNotMatch(toolbar.textContent, /Workflow canvas|Ctrl.*click/i);
+    assert.equal(hint(), null);
     await app.click('[aria-label="Configure summary"]');
+    assert.match(hint().textContent, /Ctrl.*click to select nodes/i);
+    assert.doesNotMatch(hint().textContent, /drag empty space/i);
     const raw = runNode(app, 'raw');
     const button = raw.querySelector('.node-select');
     await toggleRunNode(app, 'raw', 'metaKey', '.node-subtitle');
     assert.ok(raw.classList.contains('marked'));
+    assert.ok(hint());
+    await toggleRunNode(app, 'products');
+    assert.equal(hint(), null);
+    await toggleRunNode(app, 'products');
+    assert.ok(hint());
     await toggleRunNode(app, 'raw');
     assert.equal(raw.classList.contains('marked'), false);
+    assert.equal(hint(), null);
     button.focus();
     for (const repeat of [false, true]) {
       const key = new app.window.KeyboardEvent('keydown', { key: ' ', code: 'Space', repeat, cancelable: true, bubbles: true });
@@ -1205,6 +1229,7 @@ test('Run selected offers missing nodes without resubmitting and supports Clear'
     assert.equal(app.calls.filter(c => c.url === '/api/runs/selection').length, 1);
     await app.click('#clear-selection');
     assert.equal(app.byId('run-selected').disabled, true);
+    assert.equal(app.document.querySelector('.canvas-panel footer'), null);
   } finally { app.close(); }
 });
 
@@ -2409,6 +2434,41 @@ test('Excel body stop controls remain available when table_name is null', async 
   } finally { app.close(); }
 });
 
+test('adding a node preserves the hand-arranged graph across saves until Arrange nodes', async () => {
+  const app = await openApp();
+  const positions = () => Object.fromEntries([...app.document.querySelectorAll('.node')].map(node =>
+    [node.dataset.node, { x: parseFloat(node.style.left), y: parseFloat(node.style.top) }]));
+  try {
+    const original = positions();
+    const node = app.document.querySelector('[data-node="raw"] .node-select');
+    node.dispatchEvent(new app.window.MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+    app.window.dispatchEvent(new app.window.MouseEvent('pointerup', { clientX: 270, clientY: 450 }));
+    await tick();
+    const manual = positions();
+    assert.equal(manual.raw.x, original.raw.x + 270);
+    assert.ok(app.document.querySelector('.stage-strip.mixed'));
+    assert.equal(app.document.querySelectorAll('.stage-divider').length, 0);
+    await app.click('#add-step');
+    await app.click('[data-add="dbt_table"]');
+    await editInput(app, '#new-name', 'another');
+    app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => positions().another);
+    const after = positions();
+    for (const id of Object.keys(manual)) assert.deepEqual(after[id], manual[id]);
+    await app.click('#save');
+    await waitFor(() => app.report.layout.another);
+    await app.click('[data-report="monthly_sales"]');
+    assert.deepEqual(positions(), after);
+    await app.click('[aria-label="Arrange nodes"]');
+    assert.equal(positions().raw.x, original.raw.x);
+    assert.equal(app.document.querySelector('.stage-strip.mixed'), null);
+    assert.equal(app.document.querySelectorAll('.stage-divider').length, 2);
+    await app.click('#save');
+    await waitFor(() => Object.keys(app.report.layout).length === 0);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
 test('adding/removing nodes and dragging preserve layout; run progress and history update', async () => {
   const app = await openApp();
   try {
@@ -2503,12 +2563,101 @@ test('dragging a node accounts for scrolling inside the canvas during the drag',
     const left = parseFloat(node.style.left);
     const top = parseFloat(node.style.top);
     node.querySelector('.node-select').dispatchEvent(new app.window.MouseEvent('pointerdown', { bubbles: true, clientX: 100, clientY: 100, button: 0 }));
-    canvasScroll.scrollLeft = 35;
-    canvasScroll.scrollTop = 180;
+    canvasScroll.scrollLeft += 35;
+    canvasScroll.scrollTop += 180;
     app.window.dispatchEvent(new app.window.MouseEvent('pointerup', { clientX: 100, clientY: 100 }));
     await tick();
     assert.equal(parseFloat(node.style.left), left + 35);
     assert.equal(parseFloat(node.style.top), top + 180);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('grabbing blank space pans the view without changing selection or saved positions', async () => {
+  const app = await openApp();
+  try {
+    const viewport = app.document.querySelector('.canvas-scroll');
+    const plane = app.document.querySelector('.canvas-plane');
+    const raw = runNode(app, 'raw');
+    const start = [viewport.scrollLeft, viewport.scrollTop];
+    const original = raw.style.cssText;
+    const point = (target, event, x, y) => target.dispatchEvent(
+      new app.window.MouseEvent(event, { bubbles: true, clientX: x, clientY: y, button: 0 }));
+    await toggleRunNode(app, 'raw');
+    point(plane.querySelector('.edges'), 'pointerdown', 150, 100);
+    point(app.window, 'pointermove', 90, 145);
+    await tick();
+    assert.ok(plane.classList.contains('panning'));
+    assert.equal(viewport.scrollLeft, start[0] + 60);
+    assert.equal(viewport.scrollTop, start[1] - 45);
+    point(app.window, 'pointerup', 70, 145);
+    await tick();
+    assert.equal(plane.classList.contains('panning'), false);
+    for (const target of [raw.querySelector('.node-subtitle'), plane.querySelector('.edge-hit')]) {
+      point(target, 'pointerdown', 140, 100);
+      point(app.window, 'pointerup', 190, 70);
+    }
+    point(plane, 'pointerdown', 140, 100);
+    app.window.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Escape' }));
+    point(app.window, 'pointermove', 180, 95);
+    assert.equal(viewport.scrollLeft, start[0] + 80);
+    assert.equal(viewport.scrollTop, start[1] - 45);
+    await app.click('.zoom-reset');
+    assert.deepEqual([viewport.scrollLeft, viewport.scrollTop], start);
+    assert.ok(raw.classList.contains('marked'));
+    assert.equal(raw.style.cssText, original);
+    assert.equal(app.byId('draft-state').classList.contains('unsaved'), false);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('zoom keeps dividers aligned, scales node drags and leaves port hit testing in screen coordinates', async () => {
+  const app = await openApp();
+  try {
+    const viewport = app.document.querySelector('.canvas-scroll');
+    const controls = app.document.querySelector('.canvas-viewport > .zoom-controls');
+    assert.equal(app.window.getComputedStyle(controls).position, 'absolute');
+    assert.ok(controls.querySelector('[aria-label="Zoom in"] wb-icon[name="zoom-in"] svg'));
+    assert.ok(controls.querySelector('[aria-label="Zoom out"] wb-icon[name="zoom-out"] svg'));
+    assert.equal(viewport.contains(controls), false);
+    const left = viewport.scrollLeft;
+    const top = viewport.scrollTop;
+    const raw = runNode(app, 'raw');
+    const originalX = parseFloat(raw.style.left);
+    const originalY = parseFloat(raw.style.top);
+    const zoom = () => app.document.querySelector('.zoom-reset').textContent;
+    const divider = app.document.querySelector('.stage-divider');
+    const band = app.document.querySelector('[data-stage="Inputs"]');
+    const width = parseFloat(band.style.width);
+    Object.defineProperty(viewport, 'clientWidth', { value: 600 });
+    for (let i = 0; i < 6; i++) await app.click('[aria-label="Zoom out"]');
+    assert.equal(zoom(), '40%');
+    assert.ok(app.document.querySelector('[aria-label="Zoom out"]').disabled);
+    const scaledWidth = parseFloat(app.document.querySelector('.canvas-plane').style.width);
+    assert.equal(viewport.scrollLeft, left + (scaledWidth - viewport.clientWidth) / 2);
+    await app.click('[aria-label="Zoom in"]');
+    assert.equal(zoom(), '50%');
+    assert.equal(parseFloat(band.style.width), width / 2);
+    assert.equal(parseFloat(divider.style.left), left + width / 2);
+    assert.equal(app.document.querySelector('.canvas').style.transform, 'scale(0.5)');
+    assert.equal(app.byId('draft-state').classList.contains('unsaved'), false);
+    raw.querySelector('.node-select').dispatchEvent(new app.window.MouseEvent('pointerdown', { bubbles: true }));
+    viewport.scrollTop += 10;
+    app.window.dispatchEvent(new app.window.MouseEvent('pointerup', { clientX: 30, clientY: 5 }));
+    await tick();
+    assert.equal(parseFloat(raw.style.left), originalX + 60);
+    assert.equal(parseFloat(raw.style.top), originalY + 30);
+    const before = app.document.querySelectorAll('.edge').length;
+    app.document.elementFromPoint = (x, y) => x === 80 && y === 90 ? runNode(app, 'report').querySelector('.port-in') : null;
+    raw.querySelector('.port-out').dispatchEvent(new app.window.MouseEvent('pointerdown', { bubbles: true }));
+    app.window.dispatchEvent(new app.window.MouseEvent('pointerup', { clientX: 80, clientY: 90 }));
+    await tick();
+    assert.equal(app.document.querySelectorAll('.edge').length, before + 1);
+    await app.click('.zoom-reset');
+    assert.equal(zoom(), '100%');
+    assert.equal(viewport.scrollLeft, left);
+    assert.equal(viewport.scrollTop, top);
+    assert.equal(parseFloat(raw.style.left), originalX + 60);
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });
@@ -3466,6 +3615,7 @@ test('source add-ons appear in Add node, reopen with saved settings and filter E
       await app.click('#add-step');
       const selector = `[data-add="${id}"]`;
       assert.equal(app.document.querySelector(selector).textContent, label);
+      assert.ok(app.document.querySelector('.choice-group[aria-label="Inputs"] ' + selector));
       await app.click(selector);
       app.byId('new-name').value = id;
       app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
@@ -3515,7 +3665,7 @@ test('a missing source add-on keeps its settings and published file accessible',
     assert.match(app.byId('inspector').textContent, /lost_source.*unavailable/i);
     assert.match(app.byId('inspector').textContent, /my value/);
     assert.equal(app.byId('run-asset').disabled, true);
-    assert.match(app.document.querySelector('[data-node="source:feed"]').textContent, /Sources/);
+    assert.equal(app.document.querySelector('[data-node="source:feed"] .node-category').textContent, 'lost_source');
     await app.click('#tab-assets');
     assert.ok(app.document.querySelector('a[href="/api/output-files/feed"]'));
     assert.deepEqual(app.errors, []);
@@ -3537,7 +3687,7 @@ test('workplace settings defaults, validation, and published previews use the ma
   });
   try {
     await app.click('#add-step');
-    assert.ok(app.document.querySelector('[data-add="toString"]'));
+    assert.ok(app.document.querySelector('.choice-group[aria-label="Transform"] [data-add="toString"]'));
     await app.click('[data-add="toString"]');
     app.byId('new-name').value = 'workplace';
     app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));

@@ -26,6 +26,14 @@
     @case ('plus') {
       <path d="M12 5v14M5 12h14" />
     }
+    @case ('zoom-in') {
+      <circle cx="10.5" cy="10.5" r="7.5" />
+      <path d="m16 16 5 5M7 10.5h7M10.5 7v7" />
+    }
+    @case ('zoom-out') {
+      <circle cx="10.5" cy="10.5" r="7.5" />
+      <path d="m16 16 5 5M7 10.5h7" />
+    }
     @case ('copy') {
       <rect x="8" y="8" width="12" height="13" rx="2" />
       <path d="M16 8V3H3v13h5" />

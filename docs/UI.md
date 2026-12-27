@@ -428,7 +428,40 @@ where transaction_date >= cast('{{ var("partition_start") }}' as date)
 Use a SQL transform to filter by period. The source tables
 must contain all required months; folder naming does not aggregate data.
 
-## Prototype workflow
+## Workflow canvas
+
+**Add node** groups actions by stage. The canvas shows a heading and node
+count for each stage in use.
+
+| Stage | Actions |
+| --- | --- |
+| Inputs | Workbook source, Outlook Mail, Outlook Attachment, workbook data, email and API imports, source add-ons |
+| Transform | SQL models and processing add-ons |
+| Reports | Build Excel report |
+
+The card shows the asset name, type, output or mail folder, and run status.
+For workbook imports, **Excel table** and **Excel values** distinguish table
+extraction from individual lookups. Select the dotted entry under a card to
+open its asset checks.
+
+**Arrange nodes** places dependencies from left to right. A stage can use
+several columns, for example when one SQL model reads another. A table can
+feed a report directly. Dotted dividers separate the stages on the canvas.
+Stages do not change which assets run.
+
+Drag empty canvas space to pan. The magnifying glasses at the top right of
+the canvas zoom from 40% to 200% in steps of 10 percentage points.
+Click the percentage to return
+to 100% and the starting position. Panning and zooming leave saved node
+positions and the run selection unchanged.
+
+Drag a card to switch to manual placement. Adding another node keeps the
+existing positions. Save to retain them when you reopen the report. If stages
+overlap or appear out of order, the dividers disappear and the headings
+still show totals.
+Choose **Arrange nodes** to return to automatic placement.
+
+## Editing and running a report
 
 - Choose a report and month (the example has October and November 2026 data).
 - Select a node to edit its settings. **Transform with SQL** nodes include a
@@ -502,6 +535,7 @@ must contain all required months; folder naming does not aggregate data.
   at a time per workspace. **Run Activity** shows progress, errors, and published
   files; **Diagnostics** shows raw process output and engine warnings.
 - To run several nodes together, choose a period and, if applicable, one variant.
+  Clicking a node shows the **Ctrl + click** tip below the canvas.
   Hold **Ctrl** (Cmd on Mac) and click each node to add or remove it. Selected
   nodes are highlighted and the button shows how many will run. With a keyboard,
   Tab to a node and press **Space** to toggle it. Click the node title or press
