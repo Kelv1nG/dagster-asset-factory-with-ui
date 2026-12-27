@@ -11,6 +11,8 @@ export const FIELD_LABELS = {
   column_pattern: 'Exact column layout',
   table_name: 'Excel table name',
   extraction_mode: 'How to extract',
+  within: 'Search within',
+  occurrence: 'Matching occurrence',
   stop_body: 'Stop body',
   blank_rows: 'Consecutive blank rows',
   stop_before: 'Stop before marker text',
@@ -87,7 +89,34 @@ export function headerRangeError(settings) {
   return '';
 }
 
+function worksheetCell(address) {
+  const parts = /^\$?([A-Za-z]{1,3})\$?([1-9][0-9]{0,6})$/.exec(address);
+  if (!parts) return null;
+  let column = 0;
+  for (const letter of parts[1].toUpperCase()) column = column * 26 + letter.charCodeAt(0) - 64;
+  const row = Number(parts[2]);
+  return column <= 16384 && row <= 1048576 ? { column, row } : null;
+}
+
 export function parseSetting(key, text) {
+  if (key === 'within') {
+    const value = text.trim();
+    if (!value) return null;
+    const cells = value.split(':').map(worksheetCell);
+    const [start, end] = cells;
+    if (cells.length !== 2 || !start || !end || start.column > end.column || start.row > end.row) {
+      throw new Error('Enter an ordered worksheet range such as A3:G500.');
+    }
+    return value;
+  }
+  if (key === 'occurrence' && typeof text === 'string') {
+    const value = text.trim();
+    if (!value) return null;
+    if (!/^[1-9][0-9]*$/.test(value) || !Number.isSafeInteger(Number(value))) {
+      throw new Error('Enter a whole number starting at 1.');
+    }
+    return Number(value);
+  }
   if (key === 'target_table') {
     if (typeof text !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$/.test(text)) {
       throw new Error('Enter schema.table; each part must start with a letter or underscore and use only letters, numbers, or underscores.');

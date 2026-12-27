@@ -746,6 +746,68 @@ async function dragPatternRow(app, source, target, after = false) {
   await tick();
 }
 
+test('Excel table selection persists, switches modes and clears both optional fields', async () => {
+  const app = await openApp();
+  const group = () => app.document.querySelector('[data-group="table-selection"]');
+  const field = key => group().querySelector(`[data-field="${key}"]`);
+  const raw = () => app.report.configuration.steps.raw;
+  try {
+    assert.equal(group().open, false);
+    assert.equal(group().nextElementSibling.dataset.group, 'body');
+    await app.click('[data-group="table-selection"] summary');
+    assert.equal(field('occurrence').value, '');
+    assert.equal(field('within').value, '');
+    await editSetting(app, 'within', 'E3:G500', 'input');
+    await editSetting(app, 'occurrence', '2', 'input');
+    await app.click('#save');
+    assert.equal(raw().within, 'E3:G500');
+    assert.equal(raw().occurrence, 2);
+    await app.click('[data-report="monthly_sales"]');
+    assert.match(group().querySelector('summary').textContent, /E3:G500.*2/);
+    await editSetting(app, 'extraction_mode', 'column_pattern');
+    assert.equal(field('within').value, 'E3:G500');
+    assert.equal(field('occurrence').value, '2');
+    await editSetting(app, 'extraction_mode', 'table_name');
+    assert.equal(group(), null);
+    await editSetting(app, 'table_name', 'Sales', 'input');
+    await app.click('#save');
+    assert.equal(raw().within, undefined);
+    assert.equal(raw().occurrence, undefined);
+    await editSetting(app, 'extraction_mode', 'columns');
+    assert.equal(field('within').value, 'E3:G500');
+    assert.equal(field('occurrence').value, '2');
+    await editSetting(app, 'within', '', 'input');
+    await editSetting(app, 'occurrence', '', 'input');
+    await app.click('#save');
+    assert.equal(raw().within, undefined);
+    assert.equal(raw().occurrence, undefined);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('Excel table selection rejects invalid drafts and isolates them from named tables', async () => {
+  const app = await openApp();
+  try {
+    for (const [key, values] of [
+      ['within', ['A:B', 'B1:A2', 'A2:A1', 'A1:XFE4', 'A1:B1048577', 'A0:A5']],
+      ['occurrence', ['0', '-1', '2.5', 'two']],
+    ]) {
+      for (const value of values) {
+        await editSetting(app, key, value, 'input');
+        assert.equal(app.document.querySelector(`[data-field="${key}"]`).getAttribute('aria-invalid'), 'true');
+      }
+    }
+    await editSetting(app, 'extraction_mode', 'table_name');
+    await editSetting(app, 'table_name', 'Sales', 'input');
+    await app.click('#save');
+    assert.equal(app.report.configuration.steps.raw.table_name, 'Sales');
+    await editSetting(app, 'extraction_mode', 'columns');
+    assert.equal(app.document.querySelector('[data-field="within"]').value, 'A0:A5');
+    assert.equal(app.document.querySelector('[data-field="occurrence"]').value, 'two');
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
 test('consecutive columns is opt-in, persists and only applies to column headers', async () => {
   const app = await openApp();
   const selector = '[data-field="require_consecutive_columns"]';

@@ -6,6 +6,9 @@ reports and the [roadmap](docs/todo/README.md) for planned work.
 
 ## Unreleased
 
+- [Repeated Excel tables](docs/INGESTION.md#choosing-between-repeated-tables)
+  can be selected by worksheet range or matching occurrence. Existing
+  imports still require a unique match by default.
 - [SQL asset checks](docs/REPORTS.md#sql-asset-checks) support scalar and
   table comparisons, check-only runs, discrepancy previews and optional
   blocking of downstream steps and partial workbook publication.

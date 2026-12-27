@@ -383,13 +383,15 @@ export function createWorkbench() {
     }
     for (const selector of ['table_name', 'columns', 'column_pattern']) delete settings[selector];
 
-    const markerKeys = ['stop_at', 'stop_before', 'marker_header'];
+    const discoveryKeys = ['stop_at', 'stop_before', 'marker_header', 'within', 'occurrence'];
     if (mode === 'table_name') {
       inactive.headerMode = previous;
       settings.table_name = inactive.table_name ?? '';
-      for (const key of markerKeys) {
+      for (const key of discoveryKeys) {
         inactive[key] = settings[key];
         delete settings[key];
+        inactive[key + 'Draft'] = model.invalidValues[`${node.id}:${key}`];
+        delete model.invalidValues[`${node.id}:${key}`];
       }
       if (settings.blank_rows != null) inactive.blank_rows = settings.blank_rows;
       if (inactive.stop_at == null && inactive.stop_before == null) {
@@ -409,8 +411,9 @@ export function createWorkbench() {
           .map((name) => ({ type: 'header', name }));
       }
       if (previous === 'table_name') {
-        for (const key of markerKeys) {
+        for (const key of discoveryKeys) {
           if (inactive[key] != null) settings[key] = inactive[key];
+          if (inactive[key + 'Draft'] !== undefined) model.invalidValues[`${node.id}:${key}`] = inactive[key + 'Draft'];
         }
         if (stopBodyMode(settings) === 'default') {
           if (inactive.blank_rows != null) settings.blank_rows = inactive.blank_rows;
@@ -478,7 +481,7 @@ export function createWorkbench() {
         (['params', 'fields'].includes(key) && !Object.keys(value).length)
       )) {
         delete node.settings[key];
-      } else if (node.type === 'email_table' && value == null) {
+      } else if (value == null && (node.type === 'email_table' || key === 'within' || key === 'occurrence')) {
         delete node.settings[key];
       } else if (key === 'extraction_mode') {
         switchExcelSelection(node, value);
