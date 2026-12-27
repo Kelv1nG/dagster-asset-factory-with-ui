@@ -2,7 +2,7 @@ import { addonDefaults, addonFor, nodeType, parseAddonField, validateAddonSettin
 import { api, outputsUrl, reportUrl } from './api.js';
 import { connect, disconnect, nodeChoice, nodesFor, edgesFor, layoutFor, removeNode, renameNode, OUTLOOK_CHOICE, ATTACHMENT_CHOICE, isWorkbookSource, validateConnections } from './graph.mjs';
 import { currentMonth, periodFor, PERIOD_TYPES } from './periods.mjs';
-import { EXCEL_SELECTORS, FIELD_LABELS, apiOrigin, columnPatternError, excelOutputColumns, excelSelectionMode, headerRangeError, normalizeExcelHeader, parseSetting, individualValuesError, stopBodyMode } from './settings.js';
+import { EXCEL_SELECTORS, FIELD_LABELS, apiOrigin, columnPatternError, excelOutputColumns, excelSelectionMode, headerRangeError, normalizeExcelHeader, parseSetting, individualValuesError, stopBodyMode, templateDestinationError } from './settings.js';
 
 const imports = ['excel_table', 'email_table', 'api_table'];
 const tableSteps = [...imports, 'dbt_table'];
@@ -293,6 +293,12 @@ export function createWorkbench() {
       if (addon) validateAddonSettings(addon, settings);
       if (settings.type === 'excel_report' && ['table_bindings', 'row_bindings', 'scalar_bindings'].some(key => Object.hasOwn(settings, key))) {
         throw new Error(`${name}: Move legacy SQL bindings to transformation nodes and remove the binding maps in defs.yaml before saving.`);
+      }
+      if (settings.type === 'excel_report') {
+        for (const id of settings.depends_on || []) {
+          const error = templateDestinationError(id, model.config.steps[id]?.target_table);
+          if (error) throw new Error(`${name}: ${error}`);
+        }
       }
       if (settings.type === 'email_table') {
         const parent = settings.depends_on?.[0];
@@ -841,8 +847,12 @@ export function createWorkbench() {
       };
     },
     rename(node) {
+      const affectedReports = Object.entries(model.config.steps)
+        .filter(([, step]) => step.type === 'excel_report' && step.depends_on?.includes(node.id))
+        .map(([id]) => id);
       model.dialog = {
         action: 'rename', type: nodeChoice(node), nodeId: node.id, initialName: node.name,
+        affectedReports, destination: node.settings.target_table,
       };
     },
     async selectMonth(month) {

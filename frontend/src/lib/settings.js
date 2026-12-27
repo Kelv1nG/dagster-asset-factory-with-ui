@@ -1,3 +1,10 @@
+export function templateDestinationError(id, destination) {
+  if (destination?.startsWith('data.') && destination !== 'data.' + id) {
+    return `Asset ${id} writes ${destination}, but Excel reserves data for asset names. Use another schema or change the destination to data.${id} and update dependent SQL and templates.`;
+  }
+  return '';
+}
+
 export const FIELD_LABELS = {
   url: 'URL',
   records_path: 'Rows location',
