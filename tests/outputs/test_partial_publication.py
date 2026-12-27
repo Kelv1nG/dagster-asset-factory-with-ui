@@ -69,6 +69,10 @@ class PartialReportTest(unittest.TestCase):
         failed = run("report", "selected_region")
         self.assertEqual(failed["status"], "FAILURE")
         self.assertEqual(failed["render_attempt"]["reports"], ["report"])
+        self.assertEqual(
+            [(issue["asset_id"], issue["code"]) for issue in failed["issues"]],
+            [("selected_region", "sql.row_count")],
+        )
         inputs = failed["publications"]["report"]["inputs"]
         self.assertEqual(inputs["selected_region"]["status"], "failed")
         self.assertEqual(inputs["raw"]["status"], "reused")

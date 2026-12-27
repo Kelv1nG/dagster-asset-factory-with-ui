@@ -17,6 +17,8 @@ from excel_data_reader import (
 )
 from openpyxl.utils.cell import range_boundaries
 
+from report_workbench.domain.issues import IssueError, WorkbenchIssue
+
 
 def search_rectangle(value: str) -> Rectangle:
     """Require two ordered A1 addresses within the Excel worksheet grid."""
@@ -25,11 +27,20 @@ def search_rectangle(value: str) -> Rectangle:
         left, top, right, bottom = range_boundaries(value)
         if left <= right <= 16384 and top <= bottom <= 1048576:
             return Rectangle(top, left, bottom, right)
-    raise ValueError("within must be an ordered worksheet range such as A3:G500")
+    raise IssueError(
+        "within must be an ordered worksheet range such as A3:G500",
+        WorkbenchIssue(
+            "excel.invalid_range",
+            "Invalid search range",
+            "Search within needs two worksheet cell addresses in order.",
+            "Enter the top left cell first, for example A3:G500.",
+            field_path="within",
+        ),
+    )
 
 
 def select_value(
-    result: AnchorValueMatchSet, occurrence: int | str | None
+    result: AnchorValueMatchSet, occurrence: int | str | None, *, anchor: str = ""
 ) -> AnchorValueMatch:
     """Count eligible anchors in reader order, including those with blank targets."""
     incomplete = tuple(
@@ -42,20 +53,45 @@ def select_value(
     matches = result.matches
     if not matches:
         return result.require_one()
+    sheet = matches[0].anchor_cell.sheet
     if occurrence is None:
         try:
             return result.require_one()
         except ExcelDataReaderError as error:
-            raise ValueError(
-                f"{error}. Narrow Search within or choose a matching occurrence."
+            addresses = [m.anchor_cell.address for m in matches[:5]]
+            cells = ", ".join(addresses)
+            if len(matches) > 5:
+                cells += ", ..."
+            raise IssueError(
+                f"{error}. Narrow Search within or choose a matching occurrence.",
+                WorkbenchIssue(
+                    "excel.anchor_ambiguous",
+                    "Multiple matching labels",
+                    f"Found {len(matches)} matches for {anchor!r} on {sheet!r} ({cells}).",
+                    "Narrow Search within or choose an occurrence under Match selection.",
+                    field_path="occurrence",
+                    context={
+                        "sheet": sheet,
+                        "anchor": anchor,
+                        "matches": addresses,
+                        "count": len(matches),
+                    },
+                ),
             ) from error
     if occurrence == "first":
         return matches[0]
     if occurrence == "last":
         return matches[-1]
     if not isinstance(occurrence, int) or not 1 <= occurrence <= len(matches):
-        raise ValueError(
-            f"Occurrence {occurrence} is unavailable. Found {len(matches)} matching labels."
+        raise IssueError(
+            f"Occurrence {occurrence} is unavailable. Found {len(matches)} matching labels.",
+            WorkbenchIssue(
+                "excel.occurrence_unavailable",
+                "Matching occurrence unavailable",
+                f"Requested occurrence {occurrence} of {anchor!r} on {sheet!r}. Found {len(matches)}.",
+                "Change the matching occurrence or expand the search range.",
+                field_path="occurrence",
+            ),
         )
     return matches[occurrence - 1]
 
@@ -110,8 +146,15 @@ def select_table(
         ranges = ", ".join(match.range for match in matches[:5])
         if len(matches) > 5:
             ranges += ", ..."
-        raise ValueError(
+        raise IssueError(
             f"Occurrence {occurrence} is unavailable. Found {len(matches)} "
-            f"matching blocks ({ranges})."
+            f"matching blocks ({ranges}).",
+            WorkbenchIssue(
+                "excel.occurrence_unavailable",
+                "Matching occurrence unavailable",
+                f"Requested block {occurrence} on {query.sheet!r}. Found {len(matches)} ({ranges}).",
+                "Change the matching occurrence or expand the search range.",
+                field_path="occurrence",
+            ),
         )
     return matches[occurrence - 1]

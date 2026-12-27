@@ -20,8 +20,13 @@ from pydantic import ConfigDict, Field, model_validator
 
 from report_workbench.components.dbt_table import assert_target_does_not_replace_dbt
 from report_workbench.domain.identifiers import identifier, table_identifier
+from report_workbench.domain.issues import IssueError
 from report_workbench.execution.context import ReportWorkspace
-from report_workbench.ingestion.excel.diagnostics import header_failure_details
+from report_workbench.ingestion.excel.diagnostics import (
+    header_failure,
+    reader_issue,
+    value_issue,
+)
 from report_workbench.ingestion.excel.selection import (
     search_rectangle,
     select_table,
@@ -131,6 +136,7 @@ def _read_values(
             lookup.anchor, workspace.period, variant=workspace.variant
         )
         output = _output_name(lookup, anchor, seen)
+        selected = None
         try:
             matches = reader.find_values_from_anchor(
                 anchor,
@@ -139,14 +145,22 @@ def _read_values(
                 column_offset=lookup.column_offset,
                 within=search_rectangle(lookup.within) if lookup.within else None,
             )
-            selected = select_value(matches, lookup.occurrence)
+            selected = select_value(matches, lookup.occurrence, anchor=anchor)
             columns.append(
                 single_value_series(selected.value_cell, output, lookup.data_type)
             )
         except (ExcelDataReaderError, ValueError) as error:
-            raise ValueError(
-                f"Value {index} ({output!r}), anchor {anchor!r}: {error}"
-            ) from error
+            diagnostic = f"Value {index} ({output!r}), anchor {anchor!r}: {error}"
+            issue = value_issue(
+                error,
+                sheet,
+                anchor,
+                index,
+                selected.value_cell.address if selected else None,
+            )
+            if issue is None:
+                raise ValueError(diagnostic) from error
+            raise IssueError(diagnostic, issue) from error
         prefix = f"{output} " if len(lookups) > 1 else ""
         coordinates[prefix + "anchor_cell"] = f"{sheet}!{selected.anchor_cell.address}"
         coordinates[prefix + "value_cell"] = f"{sheet}!{selected.value_cell.address}"
@@ -495,7 +509,8 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
             )
         columns = self.columns
         pattern: list[str | Capture | SkipBlank] | None = None
-        discovery_details = ""
+        sheet = self.sheet
+        table_name = self.table_name
         try:
             sheet = resolve_period_header(
                 self.sheet, workspace.period, variant=workspace.variant
@@ -566,8 +581,8 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
                     try:
                         match = select_table(reader, query, self.occurrence)
                     except ExcelDataReaderError as error:
-                        discovery_details = header_failure_details(reader, query, error)
-                        raise
+                        details, issue = header_failure(reader, query, error)
+                        raise IssueError(f"{error}{details}", issue) from error
                     if match.source is MatchSource.NATIVE_TABLE:
                         if self.marker_header is not None:
                             raise ValueError(
@@ -617,9 +632,16 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
                 selection += f", within {self.within}"
             if self.occurrence is not None:
                 selection += f", occurrence {self.occurrence}"
-            raise RuntimeError(
-                f"Reading {source}, sheet {self.sheet}, {selection}: {error}{discovery_details}"
-            ) from error
+            failure = RuntimeError(
+                f"Reading {source}, sheet {self.sheet}, {selection}: {error}"
+            )
+            if isinstance(error, ExcelDataReaderError):
+                detail = IssueError(
+                    str(error), reader_issue(error, sheet, table=table_name)
+                )
+                detail.__cause__ = error
+                raise failure from detail
+            raise failure from error
         return {
             "database_path": str(workspace.database_path),
             "table": self.target_table,

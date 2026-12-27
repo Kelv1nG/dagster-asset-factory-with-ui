@@ -13,6 +13,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.worksheet.table import Table
 
 from report_workbench.components.excel_table import ExcelTableStep
+from report_workbench.execution.issues import describe_failure
 from tests.report_helpers import workspace
 
 
@@ -140,6 +141,9 @@ class HeaderSelectionTest(unittest.TestCase):
                 self.assertIn(
                     "Header search details unavailable", str(raised.exception)
                 )
+                self.assertEqual(
+                    describe_failure(raised.exception).code, "excel.table_missing"
+                )
 
     def test_missing_header_details_prefer_the_closest_row(self):
         with tempfile.TemporaryDirectory() as root:
@@ -154,6 +158,10 @@ class HeaderSelectionTest(unittest.TestCase):
             self.assertLess(message.index("row 5"), message.index("row 3"))
             self.assertIn("region: E5", message)
             self.assertIn("absent: missing", message)
+            issue = describe_failure(raised.exception)
+            self.assertEqual(issue.context["header_row"], 5)
+            self.assertEqual(issue.context["missing_headers"], ["sku", "absent"])
+            self.assertNotIn(str(source), issue.message)
 
     def test_consecutive_headers_isolate_side_by_side_tables_in_any_order(self):
         with tempfile.TemporaryDirectory() as root:

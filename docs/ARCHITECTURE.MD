@@ -180,6 +180,29 @@ Save-time validation uses the same loader in a separate process.
    from Dagster's API and translates them into the existing activity display.
    Generated Excel files are downloaded through FastAPI.
 
+### Error reporting
+
+Request failures and run records share an `issues` array. The
+[issue contract](../src/report_workbench/domain/issues.py) carries a stable
+code, severity, title, explanation and suggested action. Optional fields
+identify the asset, setting, diagnostic reference and safe context. Field
+paths are relative to the request or asset and use zero-based list indices.
+Only include configured labels, coordinates and other safe facts. Keep raw
+exceptions and cell contents out of issue descriptions.
+
+The [API handlers](../src/report_workbench/api/errors.py) retain the existing
+HTTP statuses, `error`, conflict codes and upstream `asset_ids`. Validation
+returns one issue per invalid field. Unexpected request failures have a
+reference ID that also appears in the server log.
+
+After launch, the asset wrapper attaches the translated issue to Dagster
+failure metadata. The GraphQL adapter validates the payload. The execution
+service records one issue per failed asset in the launch journal, independent
+of the rolling event log and any follow-up partial render. Both run endpoints
+return the issues for that launch. Older journals can have an empty issue
+list even when a step failed. Use the run and node statuses to determine
+outcomes.
+
 ### Reuse and partial publication
 
 A single-asset run leaves upstream nodes untouched. Workbench checks saved

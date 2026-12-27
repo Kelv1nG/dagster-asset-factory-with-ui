@@ -12,6 +12,7 @@ import xlwt
 from openpyxl import Workbook, load_workbook
 
 from report_workbench.components.excel_table import ExcelTableStep
+from report_workbench.execution.issues import describe_failure
 from tests.report_helpers import workspace
 from tests.support.definitions import load_report
 
@@ -93,6 +94,29 @@ class SingleValueTest(unittest.TestCase):
         book.save(self.path)
         with self.assertRaisesRegex(RuntimeError, "SCAN_LIMIT_EXCEEDED"):
             self.read(occurrence=1)
+
+    def test_run_issues_identify_the_lookup_without_disclosing_cell_values_or_paths(
+        self,
+    ):
+        for settings, code, detail in [
+            ({}, "excel.anchor_ambiguous", "A1, C1, A2, C2"),
+            ({"occurrence": 5}, "excel.occurrence_unavailable", "5"),
+            ({"anchor": "Lost"}, "excel.anchor_missing", "Lost"),
+            ({"anchor": "Missing cache"}, "excel.value_invalid", "D3"),
+        ]:
+            with self.subTest(settings=settings):
+                with self.assertRaises(RuntimeError) as raised:
+                    self.read(**settings)
+                issue = describe_failure(raised.exception)
+                self.assertEqual(issue.code, code)
+                self.assertIn("Summary", issue.message)
+                self.assertIn(detail, issue.message)
+                self.assertNotIn(str(self.root), issue.message)
+                self.assertNotIn("42.25", issue.message)
+                self.assertTrue(issue.suggestion)
+                if code == "excel.anchor_ambiguous":
+                    self.assertEqual(issue.field_path, "individual_values.0.occurrence")
+                    self.assertEqual(issue.context["matches"], ["A1", "C1", "A2", "C2"])
 
     def test_legacy_workbook_signed_offsets(self):
         book = xlwt.Workbook()
