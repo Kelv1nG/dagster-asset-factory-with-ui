@@ -137,7 +137,7 @@ accept the token. Each variant keeps its own original workbook copies,
 Outlook message archive, and attachment receipts.
 
 `columns` declares the required header names, not their cell positions. The reader
-finds matching headers on one row, requires exactly one matching table, then
+finds matching headers on one row, requires a unique match by default, then
 extracts only those columns in the configured order. Physical columns may be
 reordered or separated by unrelated columns. Matching uses the reader's exact
 normalization (case, whitespace, underscores/hyphens), without fuzzy guesses.
@@ -149,7 +149,39 @@ For side-by-side tables with repeated headers, select **Require consecutive
 columns** under **Column headers** (`require_consecutive_columns: true` in YAML).
 The selected columns must sit next to each other, with no blank or unrelated
 column between them. They can appear in any order on the sheet. If two blocks
-still match, the import fails as ambiguous. The checkbox is off by default.
+still match, the import fails as ambiguous unless an occurrence is specified.
+The checkbox is off by default.
+
+### Choosing between repeated tables
+
+For a workbook-authored Excel Table, prefer its stable `table_name`. For
+`columns` and `column_pattern`, open **Table selection** and optionally set
+either or both fields. Omit both to keep the unique-match requirement.
+
+```yaml
+type: excel_table
+source: sales_pack
+sheet: Sales
+columns: [ID, Amount, Region]
+within: "A3:C500"
+occurrence: 2
+target_table: inputs.actuals
+```
+
+1. **Search within** (`within`) limits discovery, body rows and stop markers to
+   an inclusive A1 rectangle on this sheet. Include the header and leave room
+   for future rows. An ordinary block can be truncated at the bottom edge.
+   Include the full authored bounds of a native Excel Table.
+2. **Matching occurrence** (`occurrence`) counts only matching blocks inside
+   that area, starting at 1, top to bottom and then left to right on the same
+   row. With matches at A3:C10, A15:C25 and A30:C45, the example selects
+   A15:C25. The position can change when blocks are added, removed or reordered.
+
+An incomplete scan, missing position or overlapping matches prevents occurrence
+selection. For side-by-side tables, use **Exact column layout** to avoid
+combining headers across blocks, or narrow the range to the desired columns.
+For stacked tables, set the correct blank-row count or scope the range to a
+single section if several sections repeat the same stop marker.
 
 ### Troubleshoot a failed header search
 

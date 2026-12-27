@@ -436,17 +436,25 @@ must contain all required months; folder naming does not aggregate data.
   accessible to the analyst.
 - In an **Import workbook data** node, Workbook source and Worksheet share a
   row when there is room; a direct Workbook path stays full width. Open **How
-  to extract** to choose **Excel Table** or **Column headers**. New reports start
-  with Column headers. The group remains collapsible, and its summary shows
+  to extract** to choose **Excel Table**, **Column headers** or **Exact column
+  layout**. New reports start with Column headers. The group remains
+  collapsible, and its summary shows
   the selected header count. When open, the header editor grows to show its
   configured list and uses available Configuration height. Optional **Column
-  type overrides** are under **Advanced settings**. In header mode, open
-  **Body rules** to set **After blank rows** and its count
+  type overrides** are under **Advanced settings**. For header or layout
+  searches, open **Table selection** when several tables match. Use **Search
+  within** to restrict the search to a range such as `E3:G500`. Include all
+  data rows and any stop marker. **Matching occurrence** selects a block by
+  position in that area, starting at 1 and counting top to bottom, then left
+  to right on the same row. Reordering tables can change the result. Leave
+  both fields empty to require a unique match across the sheet. See
+  [repeated tables](INGESTION.md#choosing-between-repeated-tables).
+  Open **Body rules** to set **After blank rows** and its count
   (two by default). **Stop before marker** excludes the marker row;
   **Stop at marker** imports it. Enter the
   marker text and select an `@header` under **Search in selected column**. The
   reader checks whole cells in that column below the header through the
-  worksheet's apparent bottom. Excel Tables retain their authored bounds and
+  end of the search area. Excel Tables retain their authored bounds and
   do not use marker rules.
 - In a **Transform with SQL** node, edit **Model SQL** directly. **Advanced
   settings** contains the model name and dbt project folder for reports that

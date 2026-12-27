@@ -21,6 +21,10 @@ from report_workbench.components.dbt_table import assert_target_does_not_replace
 from report_workbench.domain.identifiers import identifier, table_identifier
 from report_workbench.execution.context import ReportWorkspace
 from report_workbench.ingestion.excel.diagnostics import header_failure_details
+from report_workbench.ingestion.excel.selection import (
+    search_rectangle,
+    select_table,
+)
 from report_workbench.ingestion.frames import table_frame
 from report_workbench.ingestion.sources import ReportSource, copy_source
 from report_workbench.ingestion.tables import publish_input
@@ -81,6 +85,8 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
         require_consecutive_columns: Require columns to form one gap-free block
             on the worksheet, in any order.
         column_pattern: Consecutive named, captured, and skipped worksheet columns.
+        within: Inclusive A1 rectangle limiting discovery and body rows.
+        occurrence: One-based matching block in row then column order.
         stop_at: Literal text marker whose row is included in the body.
         stop_before: Literal text marker whose row is excluded from the body.
         marker_header: Selected header whose physical column is searched for the marker.
@@ -124,6 +130,8 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
     column_pattern: Annotated[list[ColumnPatternEntry], Field(min_length=1)] | None = (
         None
     )
+    within: str | None = None
+    occurrence: Annotated[int, Field(strict=True, ge=1)] | None = None
     stop_at: Annotated[str | None, dg.Resolver.passthrough()] = None
     stop_before: Annotated[str | None, dg.Resolver.passthrough()] = None
     blank_rows: Annotated[int, Field(strict=True, ge=1)] | None = None
@@ -164,6 +172,12 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
             )
         if self.require_consecutive_columns and self.columns is None:
             raise ValueError("require_consecutive_columns requires columns")
+        if self.table_name is not None and (
+            self.within is not None or self.occurrence is not None
+        ):
+            raise ValueError("within and occurrence require columns or column_pattern")
+        if self.within is not None:
+            search_rectangle(self.within)
         if self.column_pattern is not None:
             if not any(entry.type == "header" for entry in self.column_pattern):
                 raise ValueError("Column pattern requires at least one matched header")
@@ -358,10 +372,11 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
                         allow_non_adjacent_columns=not self.require_consecutive_columns,
                         column_pattern=pattern,
                         sheet=sheet,
+                        within=search_rectangle(self.within) if self.within else None,
                         body=body,
                     )
                     try:
-                        match = reader.query_tables(query).require_one()
+                        match = select_table(reader, query, self.occurrence)
                     except ExcelDataReaderError as error:
                         discovery_details = header_failure_details(reader, query, error)
                         raise
@@ -404,6 +419,10 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
                 )
             else:
                 selection = f"columns {self.columns}, resolved to {columns}"
+            if self.within is not None:
+                selection += f", within {self.within}"
+            if self.occurrence is not None:
+                selection += f", occurrence {self.occurrence}"
             raise RuntimeError(
                 f"Reading {source}, sheet {self.sheet}, {selection}: {error}{discovery_details}"
             ) from error
@@ -413,6 +432,7 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
             "row_count": count,
             "preview_path": str(preview),
             "source_path": str(staged),
+            "source_range": f"{table.match.sheet}!{table.match.range}",
             **(
                 {"published_source_path": str(staged)}
                 if self.source_path is not None

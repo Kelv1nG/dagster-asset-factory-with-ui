@@ -73,6 +73,11 @@ def _format_report(report: DiscoveryReport) -> str:
     )
     if not candidates:
         lines.append("No matching header cells found.")
+    if len(report.result.matches) > 1 and all(scan.completed for scan in report.scans):
+        lines.append(
+            "Use Table selection to narrow Search within or choose a Matching "
+            "occurrence for distinct blocks."
+        )
     for candidate in candidates[:3]:
         location = f"row {candidate.header_row}" if candidate.header_row else "table"
         if candidate.name:
