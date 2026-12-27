@@ -11,6 +11,7 @@ from uuid import uuid4
 from report_workbench.addons import load_registry
 from report_workbench.dagster_backend import legacy
 from report_workbench.dagster_backend.execution import ExecutionService
+from report_workbench.domain.issues import IssueError, WorkbenchIssue
 from report_workbench.domain.periods import PeriodType
 from report_workbench.execution.batches import BatchRuns
 from report_workbench.outputs.artifacts import ArtifactStore
@@ -138,8 +139,15 @@ class Workspace:
         try:
             validation = json.loads(result.stdout)
         except ValueError as error:
-            raise ValueError(
-                result.stderr[-2000:] or "Could not validate report"
+            raise IssueError(
+                result.stderr[-2000:] or "Could not validate report",
+                WorkbenchIssue(
+                    "configuration.validation_unavailable",
+                    "Report validation unavailable",
+                    "The validation process did not return a result.",
+                    "Try saving again. If the problem continues, contact support.",
+                    retryable=True,
+                ),
             ) from error
         if not validation["valid"]:
             raise ValueError(validation["error"])

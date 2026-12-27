@@ -1,21 +1,15 @@
 """Compose the local API, its offline documentation, and the browser UI."""
 
-import subprocess
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.docs import get_swagger_ui_html
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse
 from starlette.exceptions import HTTPException
 
 from report_workbench.api import reports, runs
 from report_workbench.api import workspace as workspace_routes
-from report_workbench.dagster_backend.models import (
-    EngineUnavailable,
-    UpstreamRebuildRequired,
-)
-from report_workbench.reports.library import ReportConflict
+from report_workbench.api.errors import register_error_handlers, request_error
 from report_workbench.workspace import Workspace
 
 STATIC = Path(__file__).resolve().parents[1] / "ui_static"
@@ -34,22 +28,7 @@ def create_app(workspace: Workspace, static_root: Path | None = None) -> FastAPI
     )
     app.state.workspace = workspace
 
-    @app.exception_handler(UpstreamRebuildRequired)
-    async def rebuild_required(_request: Request, error: UpstreamRebuildRequired):
-        return JSONResponse(
-            {
-                "error": str(error),
-                "code": "upstream_rebuild_required",
-                "asset_ids": error.asset_ids,
-            },
-            status_code=409,
-        )
-
-    @app.exception_handler(EngineUnavailable)
-    async def engine_unavailable(_request: Request, error: EngineUnavailable):
-        return JSONResponse(
-            {"error": str(error), "code": "engine_unavailable"}, status_code=503
-        )
+    register_error_handlers(app)
 
     @app.middleware("http")
     async def local_requests(request: Request, call_next):
@@ -57,8 +36,8 @@ def create_app(workspace: Workspace, static_root: Path | None = None) -> FastAPI
         if request.method in {"POST", "PUT"}:
             origin = request.headers.get("origin")
             if origin and origin != "http://" + request.headers.get("host", ""):
-                response = JSONResponse(
-                    {"error": "Open the application on its local URL"}, status_code=400
+                response = request_error(
+                    400, "request.origin", "Open the application on its local URL"
                 )
             else:
                 try:
@@ -66,49 +45,21 @@ def create_app(workspace: Workspace, static_root: Path | None = None) -> FastAPI
                     if size < 0:
                         raise ValueError("Negative request length")
                 except ValueError:
-                    response = JSONResponse(
-                        {"error": "Invalid request length"}, status_code=400
+                    response = request_error(
+                        400, "request.length", "Invalid request length"
                     )
                 else:
                     # Native body limits also count streamed bytes. Handle a
                     # declared excess here to preserve the UI's JSON errors.
                     if size > MAX_BODY_SIZE:
-                        response = JSONResponse(
-                            {"error": "Configuration is too large"}, status_code=413
+                        response = request_error(
+                            413, "request.too_large", "Configuration is too large"
                         )
         if response is None:
             response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
-
-    @app.exception_handler(ReportConflict)
-    async def conflict(_request: Request, error: ReportConflict):
-        return JSONResponse(
-            {"error": str(error), "code": "report_conflict"}, status_code=409
-        )
-
-    async def invalid_operation(_request: Request, error: Exception):
-        return JSONResponse({"error": str(error)}, status_code=400)
-
-    for kind in (ValueError, KeyError, OSError, subprocess.TimeoutExpired):
-        app.add_exception_handler(kind, invalid_operation)
-
-    @app.exception_handler(RequestValidationError)
-    async def invalid_request(_request: Request, error: RequestValidationError):
-        messages = [
-            f"{'.'.join(str(part) for part in item['loc'])}: {item['msg']}"
-            for item in error.errors()
-        ]
-        return JSONResponse({"error": "; ".join(messages)}, status_code=422)
-
-    @app.exception_handler(HTTPException)
-    async def http_error(_request: Request, error: HTTPException):
-        return JSONResponse({"error": str(error.detail)}, status_code=error.status_code)
-
-    @app.exception_handler(Exception)
-    async def unexpected_error(_request: Request, error: Exception):
-        return JSONResponse({"error": str(error)}, status_code=500)
 
     # Native route limits count actual bytes, including chunked requests that
     # omit Content-Length. The middleware formats declared excesses above.
