@@ -11,6 +11,7 @@ export async function api(path, method = 'GET', data) {
     error.code = result.code;
     error.launchId = result.launch_id;
     error.assetIds = result.asset_ids;
+    error.issues = Array.isArray(result.issues) ? result.issues : [];
     throw error;
   }
   return result;

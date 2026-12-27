@@ -1,7 +1,9 @@
-import { AfterViewInit, Component, DoCheck, inject, OnDestroy } from '@angular/core';
+import { AfterViewInit, Component, DoCheck, inject, OnDestroy, ViewChild } from '@angular/core';
 import { Title } from '@angular/platform-browser';
 import { loadTheme, setTheme, toggleTheme } from './lib/theme.js';
 import { title } from './lib/api.js';
+import { currentNodeIssues } from './lib/issues';
+import { IssueListComponent } from './components/issue-list.component';
 import { canOpenReport, compatibilityLabel, createWorkbench } from './lib/workbench.js';
 import { createBatchRuns } from './lib/batch-runs.js';
 import { periodFor } from './lib/periods.mjs';
@@ -29,6 +31,7 @@ import { FocusHeadingDirective } from './editor-directives';
   imports: [
     SidebarComponent,
     IconComponent,
+    IssueListComponent,
     ReportsViewComponent,
     BatchRunViewComponent,
     RunActivityComponent,
@@ -49,6 +52,7 @@ import { FocusHeadingDirective } from './editor-directives';
   },
 })
 export class AppComponent implements AfterViewInit, DoCheck, OnDestroy {
+  @ViewChild(RunActivityComponent) runActivity?: RunActivityComponent;
   private readonly documentTitle = inject(Title);
   private previousTitle = '';
   workbench = createWorkbench();
@@ -96,6 +100,21 @@ export class AppComponent implements AfterViewInit, DoCheck, OnDestroy {
 
   get latest() {
     return this.workbench.currentRun;
+  }
+
+  get nodeIssues() {
+    return currentNodeIssues(this.model);
+  }
+
+  openIssueNode(id: string) {
+    if (this.model.dirty || !this.workbench.nodes.some(node => node.id === id)) return;
+    this.handleWorkflowCanvasSelect(id);
+    queueMicrotask(() => {
+      const inspector = document.getElementById('inspector');
+      const content = inspector?.querySelector('.inspector-content');
+      if (content) content.scrollTop = 0;
+      inspector?.focus();
+    });
   }
 
   reportOutputOpen = false;

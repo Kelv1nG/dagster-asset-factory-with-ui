@@ -2,6 +2,8 @@ import { Component, Input } from '@angular/core';
 import { inheritedLabel, publicationOptions } from '../lib/publication';
 import { PreviewInputs } from '../lib/preview';
 import { api } from '../lib/api.js';
+import { WorkbenchIssue } from '../lib/issues';
+import { IssueListComponent } from './issue-list.component';
 import { TYPES, compatible, nodesFor, nodeTypes, wouldCycle } from '../lib/graph.mjs';
 import { addonFor, nodeAppearance, nodeType } from '../lib/addons.mjs';
 import { manifestDigest, panels } from '@workbench/addon-registry';
@@ -34,6 +36,7 @@ type PatternEntry = { type: 'header' | 'capture' | 'skip_blank'; name?: string }
   styleUrl: './node-settings.component.css',
   imports: [
     IconComponent,
+    IssueListComponent,
     SqlChecksComponent,
     AddOnFieldsComponent,
     AddOnPanelComponent,
@@ -50,6 +53,7 @@ export class NodeSettingsComponent {
   readonly publicationOptions = publicationOptions;
   readonly inheritedLabel = inheritedLabel;
   @Input() node: any;
+  @Input() issue?: WorkbenchIssue;
 
   @Input() registry: any;
 

@@ -1,0 +1,59 @@
+export interface WorkbenchIssue {
+  code: string;
+  severity: 'error' | 'warning' | 'info';
+  title: string;
+  message: string;
+  suggestion?: string;
+  asset_id?: string;
+  diagnostic_id?: string;
+}
+
+// Run Activity describes one launch. asset_nodes also includes earlier launches.
+export function activityIssues(run: any): WorkbenchIssue[] {
+  if (!run) return [];
+  const issues: WorkbenchIssue[] = [...(run.issues || [])];
+  if (run.status === 'CANCELED' || run.status === 'INTERRUPTED') return issues;
+
+  const explained = new Set(issues.filter(i => i.severity === 'error').map(i => i.asset_id));
+  for (const [asset_id, status] of Object.entries(run.nodes || {})) {
+    if (status === 'FAILURE' && !explained.has(asset_id)) {
+      issues.push({
+        asset_id, code: 'execution.unknown', severity: 'error', title: 'Step failed',
+        message: 'No explanation was recorded for this step.',
+        suggestion: 'Check the inputs or open Diagnostics for the process output.',
+      });
+    }
+  }
+  const failedCheck = Object.values(run.checks || {}).some((check: any) =>
+    check.status === 'ERROR' || (check.blocking && check.status === 'FAILED'));
+  if (run.status === 'FAILURE' && run.events_complete !== false && !run.error &&
+      !failedCheck && !issues.some(i => i.severity === 'error')) {
+    issues.push({
+      code: 'execution.failed', severity: 'error', title: 'Run failed',
+      message: 'The report engine did not identify a failed step.',
+      suggestion: 'Open Diagnostics or share the run ID with support.',
+    });
+  }
+  return issues;
+}
+
+// History is newest first. A selective run only supersedes the nodes it touched.
+export function currentNodeIssues(model: any): Map<string, WorkbenchIssue> {
+  const result = new Map<string, WorkbenchIssue>();
+  const seen = new Set<string>();
+  for (const run of model.runs) {
+    if (run.report_id !== model.reportId || run.month !== model.month ||
+        (run.report_location || 'local') !== model.reportLocation ||
+        (run.variant || null) !== model.browseVariant) continue;
+    if (run.source_revision && run.source_revision === model.revision) {
+      for (const issue of run.issues || []) {
+        const id = issue.asset_id;
+        if (id && !seen.has(id) && run.nodes?.[id] === 'FAILURE' && issue.severity === 'error') {
+          result.set(id, issue);
+        }
+      }
+    }
+    for (const id of Object.keys(run.nodes || {})) seen.add(id);
+  }
+  return result;
+}

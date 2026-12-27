@@ -13,6 +13,9 @@
           (keydown)="onTabKeydown($any($event), index)"
         >
           {{ tab.label }}
+          @if (tab.id === 'run-activity' && errorCount) {
+            <span class="issue-count">{{ errorCount }} {{ errorCount === 1 ? 'error' : 'errors' }}</span>
+          }
         </button>
       }
     </div>
@@ -53,7 +56,7 @@
     >
   }
   <div
-    id="run-activity-panel"
+    #activityPanel id="run-activity-panel"
     class="activity-content"
     role="tabpanel"
     aria-labelledby="tab-run-activity"
@@ -61,7 +64,27 @@
     tabindex="0"
   >
     @if (open && run) {
-      <div id="run-detail" class="activity-content">
+      <div #detail id="run-detail" class="activity-content">
+        @if (issues.length) {
+          <section class="run-issues" aria-label="Run issues" aria-live="polite">
+            <wb-issue-list mode="activity" [issues]="issues" [currentNodes]="currentNodes"
+              (openNode)="openNode.emit($event)" (diagnostics)="showDiagnostics()"></wb-issue-list>
+            @if (skipped.length) {
+              <details>
+                <summary>{{ skipped.length }} skipped {{ skipped.length === 1 ? 'step' : 'steps' }}</summary>
+                {{ skipped.join(', ') }}
+              </details>
+            }
+          </section>
+        }
+        @if (run.error) {
+          <p class="run-error">{{ run.error }}</p>
+        }
+        @if (run.engine_warning) {
+          <p class="file-note" role="status">Showing the last known run information.
+            <button type="button" class="link-button" (click)="showDiagnostics()">View engine warning</button>
+          </p>
+        }
         @for (check of checks; track check.target + ':' + check.name) {
           <div class="file-note">Check {{ check.target }} · {{ check.name }} — {{ check.status }}
             @if (check.count != null) { · {{ check.count }} discrepancies }
@@ -103,9 +126,6 @@
         }
         @for (item of oversizedCells; track item[0]) {
           <p class="file-note">{{ item[0] }} · {{ item[1] }} JSON {{ item[1] === 1 ? 'cell exceeds' : 'cells exceed' }} Excel’s text limit. View the full data in DuckDB.</p>
-        }
-        @if (run.error) {
-          <p class="run-error">{{ run.error }}</p>
         }
         @if (run.render_attempt && awaitingLogs) {
           <p class="file-note">Generating workbooks from validated inputs…</p>
@@ -190,20 +210,30 @@
     }
   </div>
   <div
-    id="diagnostics-panel"
+    #diagnosticsPanel id="diagnostics-panel"
     class="activity-content"
     role="tabpanel"
     aria-labelledby="tab-diagnostics"
     [hidden]="!open || selectedTab !== 'diagnostics'"
     tabindex="0"
   >
+    @if (run?.issues?.length) {
+      <div class="file-note issue-references">
+        Run <code>{{ run.id }}</code>
+        @for (issue of run.issues; track $index) {
+          <div>{{ issue.asset_id }} · <code>{{ issue.code }}</code>
+            @if (issue.diagnostic_id && issue.diagnostic_id !== run.id) { · {{ issue.diagnostic_id }} }
+          </div>
+        }
+      </div>
+    }
     @if (run?.engine_warning) {
       <p class="run-error">{{ run.engine_warning }} Showing the last known run information.</p>
     }
     @if (run?.console) {
       <pre class="run-logs">{{ run.console }}</pre>
     } @else {
-      @if (!run?.engine_warning) {
+      @if (!run?.engine_warning && !run?.issues?.length) {
         <div class="activity-empty">
           <wb-icon name="terminal" [size]="22"></wb-icon>
           <div>
