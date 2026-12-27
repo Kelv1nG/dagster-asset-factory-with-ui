@@ -24,13 +24,14 @@ class ReportComponentTest(unittest.TestCase):
             root = Path(directory)
             book = Workbook()
             book.active["A1"] = "{{ processed.regional_sales.amount }}"
+            book.active["B1"] = "{{ data.regional.amount }}"
             book.save(root / "template.xlsx")
             book.close()
             loaded = load_report(
                 root,
                 report_id="sales",
                 steps={
-                    "summary": {
+                    "regional": {
                         "type": "dbt_table",
                         "project_dir": str(BUNDLE / "dbt"),
                         "dbt_model": "summary",
@@ -38,7 +39,7 @@ class ReportComponentTest(unittest.TestCase):
                     },
                     "report": {
                         "type": "excel_report",
-                        "depends_on": ["summary"],
+                        "depends_on": ["regional"],
                         "template_path": "template.xlsx",
                         "output_filename": "report.xlsx",
                     },
@@ -67,6 +68,7 @@ class ReportComponentTest(unittest.TestCase):
             output = load_workbook(root / "storage/reports/2026-10/report.xlsx")
             try:
                 self.assertEqual(output.active["A1"].value, 77)
+                self.assertEqual(output.active["B1"].value, 77)
             finally:
                 output.close()
 
@@ -206,6 +208,29 @@ class ReportComponentTest(unittest.TestCase):
                     },
                 )
             self.assertIn("reserved or inaccessible", str(caught.exception.__cause__))
+
+    def test_ambiguous_data_schema_fails_only_for_workbook_connections(self):
+        with tempfile.TemporaryDirectory() as root:
+            steps = {"raw": source_step(target_table="data.sales")}
+            load_report(root, report_id="sales", steps=steps)
+        with (
+            tempfile.TemporaryDirectory() as root,
+            self.assertRaises(ComponentTreeException) as caught,
+        ):
+            load_report(
+                root,
+                report_id="sales",
+                steps={
+                    **steps,
+                    "report": {
+                        "type": "excel_report",
+                        "depends_on": ["raw"],
+                        "template_path": "template.xlsx",
+                        "output_filename": "report.xlsx",
+                    },
+                },
+            )
+        self.assertRegex(str(caught.exception.__cause__), "raw.*data.sales.*data.raw")
 
     def test_duplicate_yaml_step_names_fail_before_a_step_is_discarded(self):
         with tempfile.TemporaryDirectory() as root:

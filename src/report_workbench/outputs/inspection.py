@@ -8,7 +8,7 @@ from pathlib import Path
 import duckdb
 from openpyxl import Workbook
 
-from report_workbench.domain.identifiers import table_identifier
+from report_workbench.execution.relations import relation_sql
 from report_workbench.outputs.transactions import protect_output
 
 XLSX_TEXT_LIMIT = 32_767
@@ -43,7 +43,7 @@ def export_table(
     connection: duckdb.DuckDBPyConnection, table_name: str, output_path: Path
 ) -> int:
     """Export the current table as a viewing artifact, preserving native cell types."""
-    result = connection.execute(f"SELECT * FROM {table_identifier(table_name)}")
+    result = connection.execute(f"SELECT * FROM {relation_sql(connection, table_name)}")
     columns = [column[0] for column in result.description]
     nested = {
         i for i, column in enumerate(result.description) if str(column[1]) == "JSON"

@@ -14,6 +14,7 @@ from pydantic import Field
 from report_workbench.domain.artifacts import validate_single_row
 from report_workbench.domain.identifiers import identifier, table_identifier
 from report_workbench.execution.context import ReportWorkspace
+from report_workbench.execution.relations import relation_sql
 from report_workbench.outputs.transactions import protect_output
 from report_workbench.reports.period_headers import (
     resolve_path_template,
@@ -55,6 +56,18 @@ def template_table(table: str) -> tuple[str, str]:
     return schema, name
 
 
+def validate_template_input(asset_name: str, table: str) -> tuple[str, str]:
+    """Keep legacy data.* paths from silently resolving to another producer."""
+    schema, relation = template_table(table)
+    if schema == "data" and relation != asset_name:
+        raise ValueError(
+            f"Asset {asset_name!r} writes {table!r}, but Excel reserves 'data' "
+            f"for asset names. Use a destination outside 'data' or change it "
+            f"to 'data.{asset_name}' and update dependent SQL and templates."
+        )
+    return schema, relation
+
+
 class ExcelReportStep(dg.Model, dg.Resolvable):
     """Render an authored Excel template from directly connected tables.
 
@@ -65,8 +78,9 @@ class ExcelReportStep(dg.Model, dg.Resolvable):
         output_filename: .xlsx filename in the reports folder, with optional period dates.
         missing_output: Preserve unresolved output tags, blank them, or fail.
 
-    Direct DuckDB inputs appear under their schema and table names. The template
-    also receives report_name, partition and, for variant reports, run.variant.
+    Direct inputs appear under data.<asset_name> and their legacy schema.table
+    paths. The template also receives report_name, partition and run.variant
+    for variant reports.
     """
 
     type: Literal["excel_report"] = "excel_report"
@@ -84,17 +98,23 @@ class ExcelReportStep(dg.Model, dg.Resolvable):
     delivery_policy: Literal["complete_only", "include_partial"] | None = None
 
     def _context(self, workspace: ReportWorkspace) -> dict:
+        data: dict = {}
         context: dict = {
+            "data": data,
             "report_name": workspace.report_name,
             "partition": workspace.period.key,
         }
         if workspace.variant is not None:
             context["run"] = {"variant": workspace.variant}
-        names = [
-            name
-            for name in self.depends_on
-            if workspace.input_plan is None or available(workspace.input_plan[name])
-        ]
+        names = []
+        for name in self.depends_on:
+            if workspace.input_plan is not None:
+                item = workspace.input_plan[name]
+                if item.get("table"):
+                    validate_template_input(name, item["table"])
+                if not available(item):
+                    continue
+            names.append(name)
         if not names:
             return context
         if not workspace.database_path.is_file():
@@ -107,17 +127,18 @@ class ExcelReportStep(dg.Model, dg.Resolvable):
                 if not artifact or artifact.type != "duckdb" or not artifact.table:
                     raise ValueError(f"Missing connected DuckDB table for {name!r}")
                 table = artifact.table
-                schema, relation = template_table(table)
+                schema, relation = validate_template_input(name, table)
                 tables = context.setdefault(schema, {})
                 if relation in tables:
                     raise ValueError(f"Duplicate connected table {table!r}")
-                result = connection.execute(f"SELECT * FROM {table_identifier(table)}")
+                source = relation_sql(connection, table)
+                result = connection.execute(f"SELECT * FROM {source}")
                 columns = [column[0] for column in result.description]
                 if artifact.expected_output == "single_row":
                     rows = result.fetchmany(2)
                     if len(rows) != 1:
                         count = connection.execute(
-                            f"SELECT count(*) FROM {table_identifier(table)}"
+                            f"SELECT count(*) FROM {source}"
                         ).fetchone()
                         assert count is not None
                         validate_single_row(table, count[0])
@@ -127,6 +148,8 @@ class ExcelReportStep(dg.Model, dg.Resolvable):
                         dict(zip(columns, row, strict=True))
                         for row in result.fetchall()
                     ]
+                if schema != "data" and not name.startswith("_"):
+                    data[name] = tables[relation]
         return context
 
     def run(

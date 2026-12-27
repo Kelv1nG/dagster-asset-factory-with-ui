@@ -36,7 +36,10 @@ from report_workbench.components.dbt_table import (
     planned_model_relations,
 )
 from report_workbench.components.email_table import EmailTableStep
-from report_workbench.components.excel_report import ExcelReportStep, template_table
+from report_workbench.components.excel_report import (
+    ExcelReportStep,
+    validate_template_input,
+)
 from report_workbench.components.excel_table import ExcelTableStep
 from report_workbench.components.sql_check import (
     Checks,
@@ -707,7 +710,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                     consumer.check_input(upstream, producer.output_types, name)
                     if isinstance(step, ExcelReportStep):
                         if upstream in declared_tables:
-                            template_table(declared_tables[upstream])
+                            validate_template_input(upstream, declared_tables[upstream])
                         elif not isinstance(self.steps.get(upstream), DbtTableStep):
                             raise ValueError(
                                 f"Report input {upstream!r} must declare target_table"
