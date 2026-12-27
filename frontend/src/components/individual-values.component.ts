@@ -21,6 +21,7 @@ type Lookup = {
 export class IndividualValuesComponent {
   @Input({ required: true }) lookups!: Lookup[];
   @Input() busy = false;
+  @Input() issuePath?: string;
   @Output() edited = new EventEmitter<Lookup[]>();
   readonly error = individualValuesError;
   readonly offsets = [

@@ -319,7 +319,7 @@
           aria-live="polite"
         >
           @if (model.noticeIssues.length) {
-            <wb-issue-list [issues]="model.noticeIssues"></wb-issue-list>
+            <wb-issue-list [issues]="model.noticeIssues" [requestFields]="requestFields"></wb-issue-list>
           } @else {
             {{ model.notice }}
           }

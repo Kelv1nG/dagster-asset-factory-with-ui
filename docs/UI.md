@@ -543,6 +543,14 @@ Choose **Arrange nodes** to return to automatic placement.
   saved version and there are no unsaved edits. A successful rerun clears the
   error for that node. Running other nodes leaves it in place. Selecting an
   older run still shows its original errors in **Run Activity**.
+- When an Excel import error identifies a setting, **Open node** expands the
+  relevant section and focuses the highlighted field. For individual values,
+  it opens the affected row's options if needed. Use **Go to field** in the
+  settings panel to return to the field. If the error identifies only a row
+  or a column layout, the whole group is highlighted. Other errors open the
+  node summary. Editing the report clears the field highlight.
+- If a request fails validation for the report period or variant, choose
+  **Go to report period** or **Go to variant** to review the current selection.
 - To run several nodes together, choose a period and, if applicable, one variant.
   Clicking a node shows the **Ctrl + click** tip below the canvas.
   Hold **Ctrl** (Cmd on Mac) and click each node to add or remove it. Selected

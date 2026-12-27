@@ -67,3 +67,4 @@
 .suggestion { font-weight: 500; }
 .issue-actions { gap: 8px 14px; }
 .view-diagnostics { color: var(--text); font-size: 12px; text-decoration: underline; }
+.go-to-field { color: var(--ink); font-size: 13px; font-weight: 600; }

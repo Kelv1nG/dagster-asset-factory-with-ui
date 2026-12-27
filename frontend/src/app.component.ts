@@ -1,4 +1,4 @@
-import { AfterViewInit, Component, DoCheck, inject, OnDestroy, ViewChild } from '@angular/core';
+import { afterNextRender, AfterViewInit, Component, DoCheck, inject, Injector, OnDestroy, ViewChild } from '@angular/core';
 import { Title } from '@angular/platform-browser';
 import { loadTheme, setTheme, toggleTheme } from './lib/theme.js';
 import { title } from './lib/api.js';
@@ -53,6 +53,8 @@ import { FocusHeadingDirective } from './editor-directives';
 })
 export class AppComponent implements AfterViewInit, DoCheck, OnDestroy {
   @ViewChild(RunActivityComponent) runActivity?: RunActivityComponent;
+  @ViewChild(NodeSettingsComponent) private nodeSettings?: NodeSettingsComponent;
+  private readonly injector = inject(Injector);
   private readonly documentTitle = inject(Title);
   private previousTitle = '';
   workbench = createWorkbench();
@@ -109,12 +111,9 @@ export class AppComponent implements AfterViewInit, DoCheck, OnDestroy {
   openIssueNode(id: string) {
     if (this.model.dirty || !this.workbench.nodes.some(node => node.id === id)) return;
     this.handleWorkflowCanvasSelect(id);
-    queueMicrotask(() => {
-      const inspector = document.getElementById('inspector');
-      const content = inspector?.querySelector('.inspector-content');
-      if (content) content.scrollTop = 0;
-      inspector?.focus();
-    });
+    afterNextRender(() => {
+      if (this.nodeSettings?.node?.id === id) this.nodeSettings.focusIssue();
+    }, { injector: this.injector });
   }
 
   reportOutputOpen = false;
@@ -260,6 +259,12 @@ export class AppComponent implements AfterViewInit, DoCheck, OnDestroy {
   selectPeriodType = this.workbench.setPeriodType.bind(this.workbench);
 
   get variants(): string[] { return this.model.config?.variants || []; }
+
+  get requestFields() {
+    const fields = new Map([['month', { id: 'month', label: 'report period' }]]);
+    if (this.variants.length) fields.set('variant', { id: 'run-variant', label: 'variant' });
+    return fields;
+  }
 
   addVariant(event: Event, input: HTMLInputElement) {
     event.preventDefault();

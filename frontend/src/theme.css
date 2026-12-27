@@ -309,6 +309,16 @@ code {
   background: var(--danger-soft);
 }
 
+#inspector [aria-describedby="node-issue"] {
+  outline: 2px solid var(--danger);
+  outline-offset: 0;
+  scroll-margin-block: 32px;
+}
+
+#inspector [aria-describedby="node-issue"]:focus {
+  box-shadow: 0 0 0 4px var(--danger-soft);
+}
+
 .field small {
   display: block;
   margin-top: 7px;
