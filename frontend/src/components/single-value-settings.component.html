@@ -1,0 +1,61 @@
+<label class="field">
+  <span>Anchor text</span>
+  <input data-field="anchor" placeholder="Closing balance" [disabled]="busy" [value]="lookup.anchor"
+    (input)="change('anchor', $any($event.target).value)" />
+</label>
+<div class="pair">
+  @for (offset of offsets; track offset.key) {
+    <label class="field">
+      <span>{{ offset.label }}</span>
+      <input [attr.data-field]="offset.key" [disabled]="busy" [value]="lookup[offset.key] ?? offset.fallback"
+        (input)="change(offset.key, $any($event.target).value)" />
+    </label>
+  }
+</div>
+<p>Positive offsets move down or right. Negative offsets move up or left.
+  @if (direction) { <strong>Target relative to label — {{ direction }}.</strong> }
+</p>
+<div class="pair">
+  <label class="field">
+    <span>Search within</span>
+    <input data-field="within" placeholder="Whole sheet" [disabled]="busy" [value]="lookup.within ?? ''"
+      (input)="change('within', $any($event.target).value)" />
+  </label>
+  <label class="field">
+    <span>Match selection</span>
+    <select data-field="match_mode" [disabled]="busy" [ngModelOptions]="{ standalone: true }"
+      [ngModel]="mode" (change)="change('match_mode', $any($event.target).value)">
+      <option value="unique">Require unique match</option>
+      <option value="first">First occurrence</option>
+      <option value="last">Last occurrence</option>
+      <option value="number">Specific occurrence</option>
+    </select>
+  </label>
+</div>
+@if (mode === 'number') {
+  <label class="field">
+    <span>Matching occurrence</span>
+    <input data-field="occurrence" inputmode="numeric" [disabled]="busy" [value]="lookup.occurrence"
+      (input)="change('occurrence', $any($event.target).value)" />
+  </label>
+}
+<p>Include the label and target in the range, such as A1:F50.
+  Count from 1, left to right across each row, then top to bottom.</p>
+<div class="pair">
+  <label class="field">
+    <span>Output name</span>
+    <input data-field="output" [disabled]="busy" [value]="lookup.output ?? 'value'"
+      (input)="change('output', $any($event.target).value)" />
+  </label>
+  <label class="field">
+    <span>Data type</span>
+    <input data-field="value_type" list="excel-value-types" placeholder="Infer from cell" [disabled]="busy"
+      [value]="kind" (input)="change('value_type', $any($event.target).value)" />
+    <datalist id="excel-value-types">
+      @for (type of ['DECIMAL(18,2)', 'DOUBLE', 'INTEGER', 'BIGINT', 'BOOLEAN', 'DATE', 'VARCHAR']; track type) {
+        <option [value]="type"></option>
+      }
+    </datalist>
+  </label>
+</div>
+@if (error(lookup); as message) { <p role="status">{{ message }}</p> }

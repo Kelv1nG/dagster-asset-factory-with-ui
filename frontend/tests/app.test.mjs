@@ -746,6 +746,56 @@ async function dragPatternRow(app, source, target, after = false) {
   await tick();
 }
 
+test('Single value selects numbered anchors, isolates drafts and exposes one template field', async () => {
+  const app = await openApp();
+  const field = key => app.document.querySelector(`[data-field="${key}"]`);
+  const raw = () => app.report.configuration.steps.raw;
+  try {
+    await editSetting(app, 'occurrence', '2', 'input');
+    await editSetting(app, 'column_types', '{"region":"VARCHAR"}');
+    const mode = field('extraction_mode');
+    mode.focus();
+    await editSetting(app, 'extraction_mode', 'single_value');
+    assert.equal(app.document.activeElement, mode);
+    assert.ok(field('anchor'));
+    assert.equal(app.document.querySelector('[data-group="body"]'), null);
+    assert.equal(field('match_mode').value, 'unique');
+    assert.equal(field('row_offset').value, '0');
+    assert.equal(field('column_offset').value, '1');
+    await editSetting(app, 'anchor', 'Total', 'input');
+    await editSetting(app, 'row_offset', '-1', 'input');
+    await editSetting(app, 'within', 'A1:D8', 'input');
+    await editSetting(app, 'match_mode', 'number');
+    await editSetting(app, 'occurrence', '3', 'input');
+    await editSetting(app, 'value_type', 'DECIMAL(18,2)', 'input');
+    await editSetting(app, 'output', 'balance', 'input');
+    await editSetting(app, 'extraction_mode', 'table_name');
+    await editSetting(app, 'extraction_mode', 'columns');
+    assert.equal(field('occurrence').value, '2');
+    assert.deepEqual(JSON.parse(field('column_types').value), { region: 'VARCHAR' });
+    await editSetting(app, 'extraction_mode', 'single_value');
+    await app.click('#save');
+    assert.deepEqual(raw().single_value, { anchor:'Total', row_offset:-1, column_offset:1,
+      within:'A1:D8', occurrence:3, output:'balance' });
+    assert.deepEqual(raw().column_types, {balance:'DECIMAL(18,2)'});
+    assert.equal(raw().columns, undefined);
+    assert.equal(raw().occurrence, undefined);
+    await app.click('[data-report="monthly_sales"]');
+    assert.equal(field('match_mode').value, 'number');
+    assert.equal(field('occurrence').value, '3');
+    await editSetting(app, 'occurrence', '0', 'input');
+    await app.click('#save');
+    assert.equal(raw().single_value.occurrence, 3);
+    await editSetting(app, 'match_mode', 'last');
+    await app.click('#save');
+    assert.equal(raw().single_value.occurrence, 'last');
+    await app.click('[aria-label="Configure report"]');
+    await app.click('[data-dependency="raw"]');
+    assert.match(app.document.querySelector('[aria-label="Available tables"]').textContent, /inputs.sales.balance/);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
 test('Excel table selection persists, switches modes and clears both optional fields', async () => {
   const app = await openApp();
   const group = () => app.document.querySelector('[data-group="table-selection"]');

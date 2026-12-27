@@ -9,6 +9,7 @@ export const FIELD_LABELS = {
   sheet: 'Worksheet',
   columns: 'Column headers',
   column_pattern: 'Exact column layout',
+  single_value: 'Single value',
   table_name: 'Excel table name',
   extraction_mode: 'How to extract',
   within: 'Search within',
@@ -45,12 +46,16 @@ export function stopBodyMode(settings) {
   return 'default';
 }
 
+export const EXCEL_SELECTORS = ['table_name', 'columns', 'column_pattern', 'single_value'];
+
 export function excelSelectionMode(settings) {
+  if (settings.single_value != null) return 'single_value';
   if (settings.table_name != null) return 'table_name';
   return settings.column_pattern != null ? 'column_pattern' : 'columns';
 }
 
 export function excelOutputColumns(key, value) {
+  if (key === 'single_value') return [value?.output ?? 'value'];
   if (!Array.isArray(value)) return [];
   const names = key === 'column_pattern'
     ? value.filter((entry) => entry?.type === 'header' || entry?.type === 'capture').map((entry) => entry.name)
@@ -86,6 +91,24 @@ export function headerRangeError(settings) {
   if (end != null && (start == null || end < start)) {
     return 'Enter a From row and a To row at or after it.';
   }
+  return '';
+}
+
+export function singleValueError(lookup) {
+  if (!lookup.anchor?.trim()) return 'Enter the text label to find.';
+  if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(lookup.output ?? 'value')) {
+    return 'Start the output name with a letter and use only letters, numbers or underscores.';
+  }
+  const row = lookup.row_offset ?? 0;
+  const column = lookup.column_offset ?? 1;
+  if (!Number.isSafeInteger(row) || !Number.isSafeInteger(column)) return 'Use whole numbers for both offsets.';
+  if (!row && !column) return 'Choose a cell at least one row or column away.';
+  if (lookup.within != null) {
+    try { parseSetting('within', lookup.within); } catch (error) { return error.message; }
+  }
+  const position = lookup.occurrence;
+  if (position != null && !['first', 'last'].includes(position) &&
+      (!Number.isSafeInteger(position) || position < 1)) return 'Enter a matching occurrence starting at 1.';
   return '';
 }
 
@@ -158,7 +181,7 @@ export function fieldsFor(node) {
       'sheet',
       excelSelectionMode(settings),
       'target_table',
-      'column_types',
+      ...(settings.single_value ? [] : ['column_types']),
     ],
     dbt_table: [],
     excel_report: ['template_path', 'output_filename', 'delivery_folder'],

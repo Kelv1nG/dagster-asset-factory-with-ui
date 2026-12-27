@@ -158,11 +158,11 @@
       }
       @for (
         field of fields;
-        track node.type === 'excel_table' && (field.key === 'columns' || field.key === 'column_pattern' || field.key === 'table_name')
+        track node.type === 'excel_table' && excelSelectors.includes(field.key)
           ? 'excel_selector'
           : field.key
       ) {
-        @if (node.type === 'excel_table' && (field.key === 'columns' || field.key === 'column_pattern' || field.key === 'table_name')) {
+        @if (node.type === 'excel_table' && excelSelectors.includes(field.key)) {
           @let selectionMode = excelSelectionMode(node.settings);
           @let stopMode = stopBodyMode(node.settings);
           @let availableColumns = columnsFor(field);
@@ -194,9 +194,14 @@
                     <option value="table_name">Excel Table</option>
                     <option value="columns">Column headers</option>
                     <option value="column_pattern">Exact column layout</option>
+                    <option value="single_value">Single value</option>
                   </select>
                 </label>
-                @if (selectionMode === 'column_pattern') {
+                @if (selectionMode === 'single_value') {
+                  <wb-single-value-settings [lookup]="node.settings.single_value" [busy]="busy"
+                    [kind]="node.settings.column_types?.[node.settings.single_value.output ?? 'value'] ?? ''"
+                    (edited)="onfield(node, 'single_value', $event)" />
+                } @else if (selectionMode === 'column_pattern') {
                   @let entries = Array.isArray(field.value) ? field.value : [];
                   @let drag = patternDrag?.entries === entries ? patternDrag : null;
                   <p class="group-note">Match consecutive columns from left to right. Drag cards to reorder.</p>
@@ -261,7 +266,7 @@
                 }
               </div>
             </details>
-            @if (selectionMode !== 'table_name') {
+            @if (selectionMode === 'columns' || selectionMode === 'column_pattern') {
               @let rangeKey = `${node.id}:within`;
               @let occurrenceKey = `${node.id}:occurrence`;
               <details class="settings-group" data-group="table-selection">

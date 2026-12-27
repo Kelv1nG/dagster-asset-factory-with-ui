@@ -8,6 +8,7 @@ import { manifestDigest, panels } from '@workbench/addon-registry';
 import { AddOnFieldsComponent } from './addon-fields.component';
 import { AddOnPanelComponent } from './addon-panel.component';
 import {
+  EXCEL_SELECTORS,
   FIELD_LABELS,
   columnPatternError,
   excelOutputColumns,
@@ -21,6 +22,7 @@ import { IconComponent } from './icon.component';
 import { SettingFieldComponent } from './setting-field.component';
 import { AvailableTablesComponent } from './available-tables.component';
 import { EmailTableSettingsComponent } from './email-table-settings.component';
+import { SingleValueSettingsComponent } from './single-value-settings.component';
 import { FormsModule } from '@angular/forms';
 import { BodyDisclosureDirective, RevealInvalidDraftDirective } from '../editor-directives';
 
@@ -38,6 +40,7 @@ type PatternEntry = { type: 'header' | 'capture' | 'skip_blank'; name?: string }
     SettingFieldComponent,
     AvailableTablesComponent,
     EmailTableSettingsComponent,
+    SingleValueSettingsComponent,
     FormsModule,
     BodyDisclosureDirective,
     RevealInvalidDraftDirective,
@@ -238,6 +241,7 @@ export class NodeSettingsComponent {
   savedAddonSettings(): string { return JSON.stringify(this.node.settings, null, 2); }
 
   readonly FIELD_LABELS = FIELD_LABELS;
+  readonly excelSelectors = EXCEL_SELECTORS;
 
   readonly excelSelectionMode = excelSelectionMode;
 

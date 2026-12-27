@@ -6,6 +6,9 @@ reports and the [roadmap](docs/todo/README.md) for planned work.
 
 ## Unreleased
 
+- [Single value](docs/INGESTION.md#fetching-a-single-value) imports read a
+  cell relative to a worksheet label, with optional range and occurrence
+  selection. Use the result in SQL checks or directly in an Excel template.
 - [Repeated Excel tables](docs/INGESTION.md#choosing-between-repeated-tables)
   can be selected by worksheet range or matching occurrence. Existing
   imports still require a unique match by default.
