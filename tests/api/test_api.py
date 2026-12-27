@@ -14,6 +14,8 @@ from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 
 from report_workbench.api.app import create_app
+from report_workbench.dagster_backend.models import EngineUnavailable
+from report_workbench.domain.issues import IssueError, WorkbenchIssue
 from report_workbench.outputs.artifacts import ArtifactStore
 from report_workbench.outputs.delivery import DeliveryStore
 from report_workbench.outputs.layout import OutputPolicy
@@ -70,13 +72,59 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(status, 422, body)
         self.assertIn("report_id", json.loads(body)["error"])
         self.assertIn("month", json.loads(body)["error"])
+        issues = json.loads(body)["issues"]
+        self.assertEqual({i["field_path"] for i in issues}, {"report_id", "month"})
+        self.assertTrue(all(i["severity"] == "error" for i in issues))
         self.assertIsNone(self.workspace.execution.api)
         self.assertEqual(list((self.workspace.root / "runs").iterdir()), [])
+
+    def test_api_issues_preserve_known_errors_and_hide_internal_details(self):
+        issue = WorkbenchIssue(
+            "excel.invalid_range",
+            "Invalid range",
+            "Search range is reversed.",
+            "Enter the top left cell first.",
+            field_path="within",
+        )
+        with TestClient(
+            create_app(self.workspace), raise_server_exceptions=False
+        ) as client:
+            for error, status, code in [
+                (IssueError("secret", issue), 400, issue.code),
+                (EngineUnavailable("secret"), 503, "engine_unavailable"),
+                (PermissionError("secret"), 400, "file.access_denied"),
+                (RuntimeError("secret"), 500, "request.unexpected"),
+            ]:
+                with (
+                    self.subTest(code=code),
+                    patch.object(self.workspace, "runs", side_effect=error),
+                ):
+                    response = client.get("/api/runs")
+                    self.assertEqual(response.status_code, status)
+                    self.assertNotIn("secret", response.text)
+                    body = response.json()
+                    self.assertEqual(body["code"], code)
+                    self.assertEqual(body["issues"][0]["code"], code)
+                    self.assertTrue(body["error"])
+                    if status == 500:
+                        self.assertTrue(body["issues"][0]["diagnostic_id"])
 
     def test_unknown_location_is_rejected_with_a_json_error(self):
         status, body = http(self.workspace, "/api/report?location=unknown")
         self.assertEqual(status, 422, body)
         self.assertIn("location", json.loads(body)["error"])
+
+    def test_validator_crash_does_not_return_subprocess_stderr(self):
+        draft = self.workspace.report("monthly_sales")
+        with patch("report_workbench.workspace.subprocess.run") as worker:
+            worker.return_value.stdout = ""
+            worker.return_value.stderr = "private diagnostic"
+            status, body = http(self.workspace, "/api/report", "PUT", draft)
+        self.assertEqual(status, 400, body)
+        self.assertNotIn(b"private diagnostic", body)
+        self.assertEqual(
+            json.loads(body)["code"], "configuration.validation_unavailable"
+        )
 
     def test_origin_guard_preserves_settings_and_accepts_same_origin_requests(self):
         before = self.workspace.library.describe()
@@ -85,6 +133,7 @@ class ApiTest(unittest.TestCase):
             self.workspace, "/api/settings", "PUT", settings, "http://external.example"
         )
         self.assertEqual(status, 400, body)
+        self.assertEqual(json.loads(body)["issues"][0]["code"], "request.origin")
         self.assertEqual(self.workspace.library.describe(), before)
         self.assertEqual(
             http(
@@ -113,6 +162,9 @@ class ApiTest(unittest.TestCase):
                     )
                     self.assertEqual(response.status_code, 413, response.text)
                     self.assertIn("error", response.json())
+                    self.assertEqual(
+                        response.json()["issues"][0]["code"], "request.too_large"
+                    )
 
     def test_static_and_download_paths_cannot_escape_their_roots(self):
         for path in (

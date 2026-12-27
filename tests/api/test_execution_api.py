@@ -84,6 +84,9 @@ class ExecutionApiTest(unittest.TestCase):
         )
         self.assertEqual(status, 409)
         self.assertEqual(json.loads(body)["asset_ids"], ["raw"])
+        self.assertEqual(
+            json.loads(body)["issues"][0]["code"], "upstream_rebuild_required"
+        )
 
     def test_refresh_is_a_single_mail_asset_run_option(self):
         request = {

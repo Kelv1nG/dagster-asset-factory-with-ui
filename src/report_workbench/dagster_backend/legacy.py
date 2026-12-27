@@ -115,6 +115,7 @@ def read_runs(
                     for key, value in statuses.items()
                 }
             entry["nodes"], entry["logs"] = statuses, logs[-100:]
+            entry.setdefault("issues", [])
             log_path = root / "runs" / (entry["id"] + ".log")
             entry["console"] = (
                 log_path.read_text(encoding="utf-8", errors="replace")[-24000:]

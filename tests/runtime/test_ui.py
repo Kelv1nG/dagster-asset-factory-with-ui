@@ -155,6 +155,7 @@ class AnalystUITest(unittest.TestCase):
         )
         reopened = Workspace(self.workspace.root)
         self.assertEqual(reopened.runs()[0]["status"], "INTERRUPTED")
+        self.assertEqual(reopened.runs()[0]["issues"], [])
         self.assertIsNone(reopened.execution.api)
         self.assertFalse(reopened.outputs("monthly_sales", "2026-10"))
 

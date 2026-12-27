@@ -1,5 +1,6 @@
 """GraphQL contracts keep selection, ownership, errors, and log cursors explicit."""
 
+import json
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -129,6 +130,40 @@ class DagsterApiTest(unittest.TestCase):
             page.events[1]["table_schema"],
             {"table": "processed.sales", "columns": ["region", "amount"]},
         )
+
+    def test_step_failure_metadata_is_optional_and_validated(self):
+        issue = {
+            "code": "file.missing",
+            "title": "Missing file",
+            "message": "Input unavailable.",
+            "suggestion": "Check the file.",
+        }
+        events = []
+        for text in (None, "{", "[]", "{}", json.dumps({**issue, "extra": "private"})):
+            events.append(
+                {
+                    "eventType": "STEP_FAILURE",
+                    "stepKey": "report__raw",
+                    "failureMetadata": {
+                        "metadataEntries": [{"label": "workbench_issue", "text": text}]
+                    }
+                    if text is not None
+                    else None,
+                }
+            )
+        reply = {
+            "logsForRun": {
+                "__typename": "EventConnection",
+                "cursor": "c",
+                "hasMore": False,
+                "events": events,
+            }
+        }
+        with patch.object(self.api, "execute", return_value=reply):
+            page = self.api.events("run", None)
+        self.assertTrue(all("issue" not in event for event in page.events[:-1]))
+        self.assertEqual(page.events[-1]["issue"]["code"], "file.missing")
+        self.assertNotIn("private", str(page.events))
 
     def test_mail_materialization_uses_structured_outcome(self):
         event = {

@@ -404,6 +404,28 @@ class ExecutionServiceTest(unittest.TestCase):
         with self.assertRaises(UpstreamRebuildRequired):
             self.service.launch("monthly_sales", "2026-10", asset_id="report")
 
+    def test_replayed_failure_survives_log_rollover_without_duplicates(self):
+        self.service.launch("monthly_sales", "2026-10", asset_id="source:sales_pack")
+        self.api.get_run.return_value = self.native("FAILURE")
+        failure = {
+            "step_key": "monthly_sales__sources__sales_pack",
+            "event_type": "STEP_FAILURE",
+            "time": 1,
+            "issue": {"code": "file.missing"},
+        }
+        self.api.events.side_effect = [
+            EventPage([failure, failure], "more", True),
+            EventPage([{"message": "later"}] * 100, "done", False),
+        ]
+        for _ in range(2):
+            run = self.service.runs()[0]
+            self.assertEqual(len(run["logs"]), 100)
+            self.assertNotIn("step_issues", run)
+            self.assertEqual(
+                run["issues"],
+                [{"asset_id": "source:sales_pack", "code": "file.missing"}],
+            )
+
     def test_excel_limit_count_survives_log_rollover(self):
         self.service.launch("monthly_sales", "2026-10")
         self.api.get_run.return_value = self.native("SUCCESS")
@@ -445,6 +467,8 @@ class ExecutionServiceTest(unittest.TestCase):
         )
         result = self.service.runs()[0]
         self.assertEqual(result["status"], "FAILURE")
+        self.assertEqual(result["issues"][0]["code"], "execution.unexpected")
+        self.assertEqual(result["issues"][0]["diagnostic_id"], result["id"])
         self.assertFalse(self.service.busy())
         self.api.job_tags.assert_not_called()
         self.api.launch.assert_called_once()

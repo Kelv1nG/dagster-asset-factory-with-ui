@@ -1,7 +1,10 @@
 """Bounded loopback GraphQL transport; never accepts browser-supplied queries."""
 
 import json
+from dataclasses import asdict
 from urllib.request import ProxyHandler, Request, build_opener
+
+from pydantic import TypeAdapter, ValidationError
 
 from report_workbench.dagster_backend.models import (
     AssetKeyPath,
@@ -12,6 +15,7 @@ from report_workbench.dagster_backend.models import (
     NativeRun,
     PreparedReport,
 )
+from report_workbench.domain.issues import WorkbenchIssue
 from report_workbench.execution.context import native_partition_tags
 
 REPOSITORIES = """{
@@ -34,11 +38,37 @@ EVENTS = """query($id:ID!,$cursor:String,$limit:Int){
 logsForRun(runId:$id,afterCursor:$cursor,limit:$limit){__typename
 ...on EventConnection{cursor hasMore events{__typename
 ...on MessageEvent{message timestamp level stepKey eventType}
+...on ExecutionStepFailureEvent{failureMetadata{metadataEntries{label ...on TextMetadataEntry{text}}}}
 ...on LogsCapturedEvent{fileKey}
 ...on AssetCheckEvaluationEvent{evaluation{assetKey{path} checkName success metadataEntries{label ...on IntMetadataEntry{intValue}}}}
 ...on MaterializationEvent{assetKey{path} partition metadataEntries{label ...on TextMetadataEntry{text} ...on IntMetadataEntry{intValue}}}
 }} ...on PythonError{message}
 }}"""
+
+
+_ISSUE = TypeAdapter(WorkbenchIssue)
+
+
+def _failure_issue(event: dict) -> dict | None:
+    """A missing or incompatible optional payload must never break polling."""
+    metadata = event.get("failureMetadata") or {}
+    if not isinstance(metadata, dict) or not isinstance(
+        metadata.get("metadataEntries"), list
+    ):
+        return None
+    for field in metadata["metadataEntries"]:
+        if not isinstance(field, dict) or field.get("label") != "workbench_issue":
+            continue
+        text = field.get("text")
+        if not isinstance(text, str) or len(text) > 16000:
+            continue
+        try:
+            issue = _ISSUE.validate_json(text, strict=True)
+        except ValidationError:
+            continue
+        if issue.code.strip() and issue.title.strip() and issue.message.strip():
+            return asdict(issue)
+    return None
 
 
 class DagsterApi:
@@ -253,6 +283,10 @@ class DagsterApi:
                 "step_key": event.get("stepKey"),
                 "event_type": event.get("eventType"),
             }
+            if item["event_type"] == "STEP_FAILURE" and (
+                issue := _failure_issue(event)
+            ):
+                item["issue"] = issue
             if evaluation := event.get("evaluation"):
                 item["check"] = (
                     evaluation["assetKey"]["path"][-1] + ":" + evaluation["checkName"]
