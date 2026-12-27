@@ -43,6 +43,7 @@ These items have no assigned phase. Check them when planning the relevant featur
 
 | Area | Next decision or test |
 | --- | --- |
+| Excel templates | [Use `data.<asset_name>` for connected tables](../superpowers/plans/2026-12-28-template-data.md) and show the same name in the editor. |
 | Workflow canvas | [UX3 and UX4](workflow-canvas.md) cover dependency highlighting, adding connected nodes, fit to view, search and collapsible stages. |
 | API imports | [Select nested fields and expand a list](api-table-unnesting.md) with bounded row and cell counts. |
 | Report catalog | [Save reusable groups, search configuration fields and evaluate pinned or recent shortcuts](../history/plans/2026-12-09-reports-and-batch-runs.md#follow-ups-to-iterate-on). |
