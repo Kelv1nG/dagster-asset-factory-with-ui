@@ -1,10 +1,13 @@
-"""Resolve a worksheet occurrence only when matching blocks are distinct."""
+"""Select worksheet blocks and anchor-relative values from complete scans."""
 
 import re
 from itertools import combinations
 
 from excel_data_reader import (
+    AnchorValueMatch,
+    AnchorValueMatchSet,
     DiagnosticCode,
+    ExcelDataReaderError,
     ExcelReader,
     MatchSet,
     MatchSource,
@@ -23,6 +26,38 @@ def search_rectangle(value: str) -> Rectangle:
         if left <= right <= 16384 and top <= bottom <= 1048576:
             return Rectangle(top, left, bottom, right)
     raise ValueError("within must be an ordered worksheet range such as A3:G500")
+
+
+def select_value(
+    result: AnchorValueMatchSet, occurrence: int | str | None
+) -> AnchorValueMatch:
+    """Count eligible anchors in reader order, including those with blank targets."""
+    incomplete = tuple(
+        issue
+        for issue in result.diagnostics
+        if issue.code == DiagnosticCode.SCAN_LIMIT_EXCEEDED
+    )
+    if incomplete:
+        raise ExcelDataReaderError(incomplete)
+    matches = result.matches
+    if not matches:
+        return result.require_one()
+    if occurrence is None:
+        try:
+            return result.require_one()
+        except ExcelDataReaderError as error:
+            raise ValueError(
+                f"{error}. Narrow Search within or choose a matching occurrence."
+            ) from error
+    if occurrence == "first":
+        return matches[0]
+    if occurrence == "last":
+        return matches[-1]
+    if not isinstance(occurrence, int) or not 1 <= occurrence <= len(matches):
+        raise ValueError(
+            f"Occurrence {occurrence} is unavailable. Found {len(matches)} matching labels."
+        )
+    return matches[occurrence - 1]
 
 
 def _check_native_bounds(

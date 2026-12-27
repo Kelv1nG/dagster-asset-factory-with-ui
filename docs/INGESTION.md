@@ -7,8 +7,8 @@ remain authoritative for their respective libraries.
 
 ## Read, infer, persist
 
-The `excel_table` step selects either a workbook-authored Excel Table by name or a
-worksheet block by its headers. It converts the extracted, typed Python records into an
+The `excel_table` step selects a workbook-authored Excel Table by name, a
+worksheet block by its headers or a value beside a label. It converts the extracted, typed Python records into an
 eager Polars DataFrame, then registers that frame with DuckDB and replaces the
 destination table with `CREATE OR REPLACE TABLE … AS SELECT …` inside a transaction.
 The public Arrow PyCapsule stream interface supplies the interchange boundary;
@@ -80,7 +80,7 @@ column layouts support both Excel 97-2003 BIFF (`.xls`) and OOXML (`.xlsx`).
 For [typed add-ons](REPORTS.md#typed-sources-and-processing-nodes), Workbench
 checks the published artifact type before opening its file.
 `column_types` is optional. Omit it, or supply `{}`, to
-infer every selected column. Supply exactly one of `columns`, `column_pattern`, or `table_name`.
+infer every selected column. Supply exactly one of `columns`, `column_pattern`, `table_name` or `single_value`.
 
 ```yaml
 type: report_workbench.components.report.ReportComponent
@@ -151,6 +151,49 @@ The selected columns must sit next to each other, with no blank or unrelated
 column between them. They can appear in any order on the sheet. If two blocks
 still match, the import fails as ambiguous unless an occurrence is specified.
 The checkbox is off by default.
+
+### Fetching a single value
+
+Choose **Single value** under **How to extract**. Locate a text
+label on the selected worksheet and read one cell relative to it. For example,
+when “Total” occurs at A1, C1 and A3, the following import reads B3.
+
+```yaml
+type: excel_table
+source: sales_pack
+sheet: Summary
+single_value:
+  anchor: Total
+  row_offset: 0
+  column_offset: 1
+  output: balance
+  within: A1:F50
+  occurrence: 3
+column_types:
+  balance: DECIMAL(18,2)
+target_table: inputs.closing_balance
+```
+
+Only `anchor` is required inside `single_value`. It supports period and variant
+expressions and uses the reader's normalized exact text match. The default
+target is one column right. Signed whole numbers move down or right when
+positive and up or left when negative. Both offsets cannot be zero.
+Use a stable output name beginning with a letter, followed by letters,
+digits or underscores. It defaults to `value`. Type overrides are optional.
+
+The optional `within` range must contain both cells. Omit `occurrence` to
+require one match, or choose `first`, `last` or a number starting at 1.
+Count eligible labels left to right across each row, then top to bottom.
+Adding a label can shift that position. A blank or invalid target at the
+chosen position fails the import without skipping to another match.
+Incomplete scans, missing matches and out-of-range positions also fail.
+
+Zero and false are valid. Formula cells use the workbook's cached value,
+which may be stale. Recalculate and save in Excel if the cache is missing.
+Blank cells and Excel errors fail before publication. The result is a
+one-row, one-column DuckDB table for SQL checks and a single record for
+direct [Excel report inputs](REPORTS.md#excel-report-inputs). Table body
+settings do not apply. Inspect the run metadata for both cell addresses.
 
 ### Choosing between repeated tables
 
