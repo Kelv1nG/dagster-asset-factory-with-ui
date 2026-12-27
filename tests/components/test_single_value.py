@@ -134,18 +134,76 @@ class SingleValueTest(unittest.TestCase):
                     {**config, "single_value": {"anchor": "Total", **bad}}
                 )
 
+    def test_multiple_values_share_a_row_and_fail_together(self):
+        entries: list[dict[str, str | int]] = [
+            {"anchor": "Total", "occurrence": 3, "data_type": "DECIMAL(18,2)"},
+            {"anchor": "Total", "output": "flag", "within": "C1:D1"},
+            {"anchor": "October 1031"},
+        ]
+
+        def run():
+            return ExcelTableStep.model_validate(
+                {**self.base, "individual_values": entries}
+            ).run(self.workspace, "balance")
+
+        meta = run()
+        self.assertEqual(meta["row_count"], 1)
+        self.assertEqual(meta["Total anchor_cell"], "Summary!A2")
+        self.assertEqual(meta["flag value_cell"], "Summary!D1")
+        self.assertEqual(self.result(), [(Decimal("42.25"), False, 77)])
+        book = load_workbook(meta["preview_path"])
+        self.assertEqual(
+            list(book.active.values),
+            [("Total", "flag", "October 1031"), (42.25, False, 77)],
+        )
+        book.close()
+        preview = Path(meta["preview_path"]).read_bytes()
+        entries[0]["occurrence"] = 1
+        entries[-1]["anchor"] = "Missing"
+        with self.assertRaisesRegex(RuntimeError, "Missing.*ANCHOR_NOT_FOUND"):
+            run()
+        self.assertEqual(self.result(), [(Decimal("42.25"), False, 77)])
+        self.assertEqual(Path(meta["preview_path"]).read_bytes(), preview)
+
+    def test_value_list_requires_distinct_output_names(self):
+        for entries in (
+            [],
+            [{"anchor": "Total"}, {"anchor": "Other", "output": "total"}],
+        ):
+            with self.subTest(entries=entries), self.assertRaises(ValueError):
+                ExcelTableStep.model_validate(
+                    {**self.base, "individual_values": entries}
+                )
+
+    def test_period_labels_cannot_overwrite_another_output(self):
+        step = ExcelTableStep.model_validate(
+            {
+                **self.base,
+                "individual_values": [
+                    {"anchor": "October {{ reporting_period.calendar_end:MMDD }}"},
+                    {"anchor": "Total", "occurrence": "last", "output": "October 1031"},
+                ],
+            }
+        )
+        with self.assertRaisesRegex(RuntimeError, "Duplicate output.*October 1031"):
+            step.run(self.workspace, "balance")
+
     def test_direct_template_and_sql_checks_on_named_source(self):
         template = Workbook()
         template.active["A1"] = "{{ inputs.balance.amount }}"
+        template.active["B1"] = "{{ inputs.balance.other }}"
         template.save(self.root / "template.xlsx")
         raw = {
             **self.base,
             "source": "statement",
-            "single_value": {
-                "anchor": "October {{ reporting_period.calendar_end:MMDD }}",
-                "output": "amount",
-                "occurrence": 1,
-            },
+            "individual_values": [
+                {
+                    "anchor": "October {{ reporting_period.calendar_end:MMDD }}",
+                    "output": "amount",
+                    "occurrence": 1,
+                },
+                {"anchor": "Total", "output": "other", "occurrence": "last"},
+            ],
         }
         del raw["source_path"]
         loaded = load_report(
@@ -188,4 +246,5 @@ class SingleValueTest(unittest.TestCase):
         )
         output = load_workbook(self.root / "storage/reports/2026-10/report.xlsx")
         self.assertEqual(output.active["A1"].value, 77)
+        self.assertEqual(output.active["B1"].value, 50)
         output.close()

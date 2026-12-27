@@ -123,7 +123,7 @@ def text_column(
     )
 
 
-def single_value_frame(cell: CellData, output: str, kind: str | None) -> pl.DataFrame:
+def single_value_series(cell: CellData, output: str, kind: str | None) -> pl.Series:
     """Keep the typed cached value and its worksheet address for conversion errors."""
     location = f"{cell.sheet}!{cell.address}"
     value = cell.value
@@ -136,10 +136,10 @@ def single_value_frame(cell: CellData, output: str, kind: str | None) -> pl.Data
             )
         raise ValueError(f"{location} is blank")
     if kind is None:
-        return pl.DataFrame({output: [value]})
+        return pl.Series(output, [value])
     dtype = override_type(kind)
     converted = _override_value(value, kind, 1, output, location)
-    return pl.DataFrame({output: [converted]}, schema={output: dtype})
+    return pl.Series(output, [converted], dtype=dtype)
 
 
 def table_frame(table: TableData, column_types: dict[str, str]) -> pl.DataFrame:
