@@ -1,8 +1,8 @@
-import { Component, Input } from '@angular/core';
+import { Component, ElementRef, inject, Input } from '@angular/core';
 import { inheritedLabel, publicationOptions } from '../lib/publication';
 import { PreviewInputs } from '../lib/preview';
 import { api } from '../lib/api.js';
-import { WorkbenchIssue } from '../lib/issues';
+import { excelIssuePath, WorkbenchIssue } from '../lib/issues';
 import { IssueListComponent } from './issue-list.component';
 import { TYPES, compatible, nodesFor, nodeTypes, wouldCycle } from '../lib/graph.mjs';
 import { addonFor, nodeAppearance, nodeType } from '../lib/addons.mjs';
@@ -54,6 +54,29 @@ export class NodeSettingsComponent {
   readonly inheritedLabel = inheritedLabel;
   @Input() node: any;
   @Input() issue?: WorkbenchIssue;
+
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+
+  get issuePath() {
+    if (this.dirty || this.busy || this.node?.type !== 'excel_table') return;
+    return excelIssuePath(this.node.settings, this.issue?.field_path);
+  }
+
+  focusIssue() {
+    const inspector = this.host.nativeElement.querySelector<HTMLElement>('#inspector');
+    const target = inspector?.querySelector<HTMLElement>('[aria-describedby="node-issue"]');
+    if (!target || target.matches(':disabled')) {
+      const content = inspector?.querySelector('.inspector-content');
+      if (content) content.scrollTop = 0;
+      inspector?.focus();
+      return;
+    }
+    for (let group = target.closest('details'); group; group = group.parentElement?.closest('details')) {
+      group.open = true;
+    }
+    target.focus({ preventScroll: true });
+    target.scrollIntoView?.({ block: 'center', inline: 'nearest' });
+  }
 
   @Input() registry: any;
 

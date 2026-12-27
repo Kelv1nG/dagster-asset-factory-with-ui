@@ -1,10 +1,14 @@
 <p class="hint">One row, one column per value. Leave the alias blank to use the anchor as the column name.</p>
 @for (lookup of lookups; track $index; let index = $index) {
-  <section [attr.data-value-row]="index" [attr.aria-label]="'Value ' + (index + 1)">
+  @let row = 'individual_values.' + index;
+  @let occurrenceIssue = issuePath === row + '.occurrence';
+  <section [attr.data-value-row]="index" [attr.aria-label]="'Value ' + (index + 1)" tabindex="-1"
+    [attr.aria-describedby]="issuePath === row ? 'node-issue' : null">
     <div class="entry">
       <label class="field">
         <span>Anchor text</span>
         <input data-field="anchor" placeholder="Total" [disabled]="busy" [value]="lookup.anchor"
+          [attr.aria-describedby]="issuePath === row + '.anchor' ? 'node-issue' : null"
           (input)="change(index, 'anchor', $any($event.target).value)" />
       </label>
       <label class="field">
@@ -33,11 +37,13 @@
         <label class="field">
           <span>Search within</span>
           <input data-field="within" placeholder="Whole sheet" [disabled]="busy" [value]="lookup.within ?? ''"
+            [attr.aria-describedby]="issuePath === row + '.within' ? 'node-issue' : null"
             (input)="change(index, 'within', $any($event.target).value)" />
         </label>
         <label class="field">
           <span>Match selection</span>
           <select data-field="match_mode" [disabled]="busy" [ngModelOptions]="{ standalone: true }"
+            [attr.aria-describedby]="occurrenceIssue && mode(lookup) !== 'number' ? 'node-issue' : null"
             [ngModel]="mode(lookup)" (change)="change(index, 'match_mode', $any($event.target).value)">
             <option value="unique">Require unique match</option>
             <option value="first">First occurrence</option>
@@ -50,6 +56,7 @@
         <label class="field">
           <span>Matching occurrence</span>
           <input data-field="occurrence" inputmode="numeric" [disabled]="busy" [value]="lookup.occurrence"
+            [attr.aria-describedby]="occurrenceIssue ? 'node-issue' : null"
             (input)="change(index, 'occurrence', $any($event.target).value)" />
         </label>
       }

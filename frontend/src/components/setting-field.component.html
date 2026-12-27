@@ -17,6 +17,7 @@
     @if (field.kind === 'json') {
       <textarea
         [attr.data-field]="field.key"
+        [attr.aria-describedby]="issuePath === field.key ? 'node-issue' : null"
         [disabled]="disabled"
         [value]="value"
         rows="3"
@@ -28,6 +29,7 @@
     } @else {
       <input
         [attr.data-field]="field.key"
+        [attr.aria-describedby]="issuePath === field.key ? 'node-issue' : null"
         [disabled]="disabled"
         [value]="value"
         [required]="field.required"
