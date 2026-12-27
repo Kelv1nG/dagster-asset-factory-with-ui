@@ -43,6 +43,7 @@ from report_workbench.execution.context import (
     ReportWorkspace,
     native_partition_tags,
 )
+from report_workbench.execution.issues import UNKNOWN_FAILURE
 from report_workbench.execution.sql_checks import evaluate
 from report_workbench.ingestion.http.authentication import authenticator_digest
 from report_workbench.outputs.artifacts import ArtifactStore
@@ -575,8 +576,14 @@ class ExecutionService:
                 "input_plans",
                 "fingerprints",
                 "validated",
+                "step_issues",
             }
         }
+        result["issues"] = [
+            {**issue, "asset_id": name}
+            for name, issue in entry.get("step_issues", {}).items()
+            if entry["nodes"].get(name) == "FAILURE"
+        ]
         if entry.get("resolved_asset_ids"):
             result["selection_inputs"] = []
             for name, plan in entry["input_plans"].items():
@@ -912,6 +919,21 @@ class ExecutionService:
                     }.get(event.get("event_type"))
                     if status:
                         entry["nodes"][name] = status
+                        if status == "FAILURE":
+                            # A worker can stop before our asset wrapper emits metadata.
+                            issues = entry.setdefault("step_issues", {})
+                            if issue := event.get("issue"):
+                                issues[name] = issue
+                            if (
+                                name not in issues
+                                or issues[name]["code"] == UNKNOWN_FAILURE.code
+                            ):
+                                issues[name] = {
+                                    **asdict(UNKNOWN_FAILURE),
+                                    "diagnostic_id": entry["id"],
+                                }
+                        else:
+                            entry.get("step_issues", {}).pop(name, None)
                 if event.get("log_key"):
                     keys = entry.setdefault("log_keys", [])
                     if list(event["log_key"]) not in keys:

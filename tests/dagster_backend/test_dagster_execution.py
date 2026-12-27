@@ -13,6 +13,34 @@ from tests.report_helpers import SeededWorkspace as Workspace
 
 
 class NativeReportTest(unittest.TestCase):
+    def test_excel_failure_reaches_run_history_through_native_events(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        app = Workspace(root)
+        self.addCleanup(app.close)
+        name = "single_row_report"
+        draft = app.report(name)
+        step = draft["configuration"]["steps"]["raw"]
+        del step["table_name"], step["column_types"]
+        step["columns"] = ["region", "missing_metric"]
+        app.save(name, draft)
+        run = app.launch(name, "2026-10", asset_ids=("source:region_metrics", "raw"))
+        result = app.wait_for_run(run["id"])
+        self.assertEqual(result["status"], "FAILURE")
+        (issue,) = result["issues"]
+        self.assertEqual(issue["asset_id"], "raw")
+        self.assertEqual(issue["code"], "excel.table_missing")
+        self.assertEqual(issue["severity"], "error")
+        self.assertEqual(issue["field_path"], "columns")
+        self.assertIn("missing_metric", issue["message"])
+        self.assertIn("Metrics", issue["message"])
+        self.assertNotIn(str(root), str(issue))
+        app.close()
+        reopened = Workspace(root)
+        self.addCleanup(reopened.close)
+        saved = reopened.run(run["id"])
+        assert saved is not None
+        self.assertEqual(saved["issues"], [issue])
+
     def test_native_multi_selection(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         app = Workspace(root)

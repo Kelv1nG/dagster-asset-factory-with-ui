@@ -4,7 +4,7 @@ import json
 import os
 import re
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -15,6 +15,7 @@ from report_workbench.domain.artifacts import Artifact
 from report_workbench.domain.identifiers import identifier
 from report_workbench.domain.periods import PeriodType, ReportPeriod
 from report_workbench.domain.variants import validate_variants, variant_segment
+from report_workbench.execution.issues import describe_failure
 from report_workbench.ingestion.outlook.mailbox import (
     NO_MATCH_MESSAGE,
     NoMatchingOutlookEmail,
@@ -577,7 +578,10 @@ def component_definitions(
             if isinstance(error, (OutlookSearchError, NoMatchingOutlookEmail)):
                 context.log.error(f"{asset_key.path[-1]}: {error}")
             raise dg.Failure(
-                description=f"{asset_key.to_user_string()} [{context.partition_key}]: {error}"
+                description=f"{asset_key.to_user_string()} [{context.partition_key}]: {error}",
+                metadata={
+                    "workbench_issue": json.dumps(asdict(describe_failure(error)))
+                },
             ) from error
 
     return dg.Definitions(assets=[report_asset], executor=dg.in_process_executor)
