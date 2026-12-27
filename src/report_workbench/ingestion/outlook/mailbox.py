@@ -29,7 +29,7 @@ class OutlookSearchError(RuntimeError):
         "offline": "Classic Outlook is offline. Reconnect and retry the search.",
         "folder": (
             "Outlook could not open the folder. Check the folder path and your read permissions. "
-            r"Use a backslash for subfolders, for example Inbox\ORT."
+            r"Use a backslash for subfolders, for example Inbox\Reports."
         ),
         "denied": "Outlook access denied. Check that your account has permission to read the folder.",
         "read": "Outlook opened the folder but could not finish reading messages. Check folder access and retry.",

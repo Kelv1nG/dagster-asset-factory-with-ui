@@ -1,8 +1,20 @@
 import { AfterViewInit, Component, ElementRef, Input, OnDestroy, ViewChild } from '@angular/core';
 import { stepAppearance } from '../lib/addons.mjs';
+import { ATTACHMENT_CHOICE, OUTLOOK_CHOICE } from '../lib/graph.mjs';
 import { PERIOD_TYPES } from '../lib/periods.mjs';
 import { IconComponent } from './icon.component';
 import { FormsModule } from '@angular/forms';
+
+const NODE_NAME_HINTS = new Map([
+  ['source', 'source_workbook'],
+  [OUTLOOK_CHOICE, 'source_email'],
+  [ATTACHMENT_CHOICE, 'attachment'],
+  ['excel_table', 'raw_data'],
+  ['email_table', 'email_data'],
+  ['api_table', 'api_data'],
+  ['dbt_table', 'transformed_data'],
+  ['excel_report', 'output_report'],
+]);
 
 @Component({
   selector: 'wb-name-dialog',
@@ -59,6 +71,10 @@ export class NameDialogComponent implements AfterViewInit, OnDestroy {
 
   get reportAction() {
     return this.duplicate || this.creating;
+  }
+
+  get namePlaceholder() {
+    return this.reportAction ? 'my_report' : NODE_NAME_HINTS.get(this.request.type) ?? 'my_node';
   }
 
   private cleanup?: () => void;

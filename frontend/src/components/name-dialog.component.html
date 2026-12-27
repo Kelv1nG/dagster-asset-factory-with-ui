@@ -28,7 +28,7 @@
         required
         pattern="[A-Za-z_][A-Za-z0-9_]*"
         autocomplete="off"
-        placeholder="regional_summary"
+        [placeholder]="namePlaceholder"
         (input)="name = $any($event.target).value; nameInput.setCustomValidity('')"
       />
       <small>Letters, numbers, and underscores. Start with a letter or underscore.</small>

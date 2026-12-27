@@ -37,7 +37,7 @@
           @if (manualMessage; as override) {
             <label class="field">
               MSG filename
-              <input data-field="manual-msg" [disabled]="busy" required placeholder="Sales close.msg"
+              <input data-field="manual-msg" [disabled]="busy" required placeholder="message.msg"
                 [value]="override.filename" (input)="setManualMessage($any($event).target.value)" />
             </label>
           } @else {
@@ -476,7 +476,7 @@
         @if (node.type === 'excel_report' && field.key === 'output_filename') {
           <p class="group-note"
             >Use an .xlsx filename. To include the report's business period end, enter
-            {{ 'Sales_{{ reporting_period.business_end:YYYY-MM-DD }}.xlsx' }}.</p
+            {{ 'Report_{{ reporting_period.business_end:YYYY-MM-DD }}.xlsx' }}.</p
           >
           @if (datedFilename && !hasDelivery) {
             @if (outputError) {

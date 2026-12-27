@@ -1,6 +1,6 @@
 import { addonDefaults, addonFor, nodeType, parseAddonField, validateAddonSettings } from './addons.mjs';
 import { api, outputsUrl, reportUrl } from './api.js';
-import { connect, disconnect, nodesFor, edgesFor, layoutFor, removeNode, renameNode, OUTLOOK_CHOICE, ATTACHMENT_CHOICE, isWorkbookSource, validateConnections } from './graph.mjs';
+import { connect, disconnect, nodeChoice, nodesFor, edgesFor, layoutFor, removeNode, renameNode, OUTLOOK_CHOICE, ATTACHMENT_CHOICE, isWorkbookSource, validateConnections } from './graph.mjs';
 import { currentMonth, periodFor, PERIOD_TYPES } from './periods.mjs';
 import { EXCEL_SELECTORS, FIELD_LABELS, apiOrigin, columnPatternError, excelOutputColumns, excelSelectionMode, headerRangeError, normalizeExcelHeader, parseSetting, individualValuesError, stopBodyMode } from './settings.js';
 
@@ -25,7 +25,7 @@ export function createWorkbench() {
   const model = {
     workspace: null,
     inspection: null,
-    reportId: 'monthly_sales',
+    reportId: '',
     reportLocation: 'local',
     reportPath: '',
     reportWritable: true,
@@ -202,6 +202,7 @@ export function createWorkbench() {
     model.inspection = null;
     const target = preferred && canOpenReport(preferred) ? preferred : workspace.reports.find(canOpenReport);
     if (target) return loadReport(target.id, target.location || 'local');
+    model.reportId = '';
     model.config = null;
     model.dirty = false;
     model.selectedRun = null;
@@ -617,7 +618,7 @@ export function createWorkbench() {
         },
         excel_table: {
           source: Object.entries(config.sources || {}).find(([, source]) => isWorkbookSource(source, model.workspace.node_types))?.[0] || '',
-          sheet: 'Sales', columns: [], target_table: `inputs.${name}`,
+          sheet: 'Sheet1', columns: [], target_table: `inputs.${name}`,
         },
         dbt_table: { depends_on: firstInput ? [firstInput[0]] : [], dbt_model: name, target_table: `processed.${name}` },
         excel_report: {
@@ -837,7 +838,7 @@ export function createWorkbench() {
     },
     rename(node) {
       model.dialog = {
-        action: 'rename', type: node.type, nodeId: node.id, initialName: node.name,
+        action: 'rename', type: nodeChoice(node), nodeId: node.id, initialName: node.name,
       };
     },
     async selectMonth(month) {

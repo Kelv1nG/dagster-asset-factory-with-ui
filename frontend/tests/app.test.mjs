@@ -629,6 +629,7 @@ test('Create report opens an independent starter without copying the selected dr
     await app.click('#create-report');
     assert.match(app.byId('name-dialog').textContent, /Create report/);
     assert.equal(app.byId('new-name').value, '');
+    assert.equal(app.byId('new-name').placeholder, 'my_report');
     app.byId('new-name').value = 'new_report';
     app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
     app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
@@ -643,6 +644,29 @@ test('Create report opens an independent starter without copying the selected dr
     assert.equal(app.document.querySelector('[data-field="stop_body"]').value, 'default');
     assert.deepEqual(app.report.sql, {});
     assert.equal(app.reports.get('local/monthly_sales').sql.summary, 'select * from inputs.sales');
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('node name hints follow the selected type without filling in a name', async () => {
+  const app = await openApp();
+  try {
+    for (const [type, hint] of Object.entries({
+      source: 'source_workbook',
+      'source:outlook': 'source_email',
+      'source:attachment': 'attachment',
+      excel_table: 'raw_data',
+      email_table: 'email_data',
+      api_table: 'api_data',
+      dbt_table: 'transformed_data',
+      excel_report: 'output_report',
+    })) {
+      await app.click('#add-step');
+      await app.click(`[data-add="${type}"]`);
+      assert.equal(app.byId('new-name').placeholder, hint, type);
+      assert.equal(app.byId('new-name').value, '');
+      await app.click('#name-dialog .dialog-actions button[type="button"]');
+    }
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });
@@ -677,6 +701,9 @@ test('canvas stages group actions and neutral cards show specific types and outp
     app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
     app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
     await waitFor(() => app.document.querySelector('[data-node="incoming_rows"]'));
+    assert.equal(app.document.querySelector('[data-field="sheet"]').value, 'Sheet1');
+    await app.click('[aria-label="Configure raw"]');
+    assert.equal(app.document.querySelector('[data-field="sheet"]').value, 'Sales');
     assert.equal(app.document.querySelector('[data-node="incoming_rows"] .node-heading strong').textContent, 'incoming_rows');
     assert.equal(app.document.querySelector('[data-node="incoming_rows"] .node-category').textContent, 'Excel table');
     assert.equal(app.document.querySelector('[data-stage="Inputs"] .stage-count').textContent, '5');
@@ -794,7 +821,7 @@ test('Individual values isolate drafts and expose one template field per lookup'
     assert.equal(field('extraction_mode'), null);
     assert.equal(app.document.querySelector('[data-value-options]').open, false);
     await app.click('[data-value-options] summary');
-    assert.ok(field('anchor'));
+    assert.equal(field('anchor').placeholder, 'Total');
     assert.equal(app.document.querySelector('[data-group="body"]'), null);
     assert.equal(field('match_mode').value, 'unique');
     assert.equal(field('row_offset').value, '0');
@@ -1099,6 +1126,9 @@ for (const condition of ['failInitialReport', 'emptyReports']) {
   test(`Create report is available when ${condition}`, async () => {
     const app = await openApp(undefined, undefined, undefined, { [condition]: true });
     try {
+      assert.equal(app.byId('report-title').textContent, 'No report selected');
+      assert.match(app.document.title, /^No report selected/);
+      assert.equal(app.byId('report-location'), null);
       assert.equal(app.byId('create-report').disabled, false);
       await app.click('#create-report');
       app.byId('new-name').value = 'fresh_report';
@@ -1106,6 +1136,8 @@ for (const condition of ['failInitialReport', 'emptyReports']) {
       app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
       await waitFor(() => app.document.querySelectorAll('.node').length === 3);
       assert.equal(app.report.configuration.report_id, 'fresh_report');
+      assert.equal(app.byId('report-title').textContent, 'Fresh report');
+      assert.match(app.document.title, /^Fresh report/);
       assert.deepEqual(app.errors, []);
     } finally { app.close(); }
   });
@@ -1334,6 +1366,8 @@ test('API settings survive save and reopen without exposing authentication', asy
     await editSetting(app, 'url', 'https://sales.example.com/recent', 'input');
     assert.equal(inspector.querySelector('[data-trust-origin]'), null);
     await app.click('[data-group="api-advanced"] summary');
+    assert.ok(inspector.textContent.includes('data.records'));
+    assert.ok(inspector.textContent.includes('{"limit":"100"}'));
     await editSetting(app, 'records_path', 'data.orders', 'input');
     await editSetting(app, 'params', '{"region":2}');
     await app.click('#save');
@@ -1369,6 +1403,7 @@ test('email picker requires headers and saves an independent typed column mappin
     app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
     app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
     await waitFor(() => app.document.querySelector('[data-node="by_region"]'));
+    assert.equal(app.document.querySelector('[data-field="required_headers"]').placeholder, 'Column1\nColumn2');
     await app.click('#save');
     assert.equal(app.report.configuration.steps.by_region, undefined);
     await app.click('[data-preview-tables]');
@@ -1403,6 +1438,10 @@ test('Outlook Mail connects to independent workbook and PDF Outlook Attachment n
       await waitFor(() => app.document.querySelector(`[data-node="source:${name}"]`));
     };
     await add('source:outlook', 'close_mail');
+    await app.click('#rename-node');
+    assert.equal(app.byId('new-name').placeholder, 'source_email');
+    assert.equal(app.byId('new-name').value, 'close_mail');
+    await app.click('#name-dialog .dialog-actions button[type="button"]');
     assert.equal(app.document.querySelector('[data-field=mailbox]'), null);
     await editSetting(app, 'subject', 'Sales and inventory', 'input');
     const search = app.byId('inspector').querySelector('[data-field="sender"]').closest('details');
@@ -1607,6 +1646,7 @@ test('a date-named report has a preview and a downloadable published file', asyn
   try {
     await app.click('[aria-label="Configure report"]');
     const expression = 'Sales_{{ reporting_period.business_end:YYYY-MM-DD }}.xlsx';
+    assert.ok(app.byId('inspector').textContent.includes('Report_{{ reporting_period.business_end:YYYY-MM-DD }}.xlsx'));
     await editSetting(app, 'output_filename', expression, 'input');
     await waitFor(() => app.document.querySelector('[data-output-filename-preview]')?.textContent.includes(name));
     await app.click('#save');
@@ -3269,7 +3309,7 @@ test('Outlook pairs source with folder and keeps the date range together', async
     await editSetting(app, 'mail-mode', 'manual');
     assert.equal(field('folder'), null);
     assert.equal(field('require_match'), null);
-    assert.ok(field('manual-msg'));
+    assert.equal(field('manual-msg').placeholder, 'message.msg');
   } finally { app.close(); }
 });
 
@@ -3689,6 +3729,7 @@ test('workplace settings defaults, validation, and published previews use the ma
     await app.click('#add-step');
     assert.ok(app.document.querySelector('.choice-group[aria-label="Transform"] [data-add="toString"]'));
     await app.click('[data-add="toString"]');
+    assert.equal(app.byId('new-name').placeholder, 'my_node');
     app.byId('new-name').value = 'workplace';
     app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
     app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
