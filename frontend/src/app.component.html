@@ -155,10 +155,12 @@
         <div>
           <p class="eyebrow">REPORT WORKFLOW</p>
           <div class="report-title-row">
-            <h1 id="report-title">{{ title(model.reportId) }}</h1>
-            <span id="report-location" class="count-tag" [title]="model.reportPath"
-              >{{ title(model.reportLocation) }} report</span
-            >
+            <h1 id="report-title">{{ reportTitle }}</h1>
+            @if (model.config) {
+              <span id="report-location" class="count-tag" [title]="model.reportPath"
+                >{{ title(model.reportLocation) }} report</span
+              >
+            }
           </div>
           <p class="description">From source workbook to finished report, one step at a time.</p>
         </div>

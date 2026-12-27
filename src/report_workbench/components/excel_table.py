@@ -210,7 +210,7 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
         blank_rows: Consecutive blank selected rows ending a header-discovered body.
             Defaults to the reader's two-row boundary; exclusive with markers.
         column_types: Optional DuckDB-style type overrides; other columns are inferred.
-        target_table: Destination in schema.table form, such as inputs.sales.
+        target_table: Destination in schema.table form, such as inputs.data.
     """
 
     type: Literal["excel_table"] = "excel_table"

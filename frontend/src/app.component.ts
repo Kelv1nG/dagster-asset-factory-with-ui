@@ -59,6 +59,10 @@ export class AppComponent implements AfterViewInit, DoCheck, OnDestroy {
 
   batchState = this.batches.state;
 
+  get reportTitle() {
+    return this.model.config ? title(this.model.reportId) : 'No report selected';
+  }
+
   get dirtyReport() {
     return this.model.dirty ? { id: this.model.reportId, location: this.model.reportLocation } : null;
   }
@@ -122,7 +126,7 @@ export class AppComponent implements AfterViewInit, DoCheck, OnDestroy {
         ? 'Reports'
         : this.model.view === 'run-history'
           ? 'Run history'
-          : title(this.model.reportId);
+          : this.reportTitle;
     if (page === this.previousTitle) return;
     this.previousTitle = page;
     this.documentTitle.setTitle(page + ' · Report Workbench');

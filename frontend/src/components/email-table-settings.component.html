@@ -95,7 +95,7 @@
 <label class="field">
   <span>Required headers</span>
   <textarea data-field="required_headers" rows="3" required spellcheck="false" [disabled]="busy"
-    placeholder="Region&#10;Sales" [value]="settings.required_headers.join('\n')"
+    placeholder="Column1&#10;Column2" [value]="settings.required_headers.join('\n')"
     (input)="editHeaders($any($event.target).value)"></textarea>
   <small>One per line. Case and extra spaces are ignored. Period expressions are supported.</small>
 </label>

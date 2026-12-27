@@ -17,10 +17,14 @@ export function attachmentFilename(attachment) {
   return attachment.output_filename?.trim() ? attachment.output_filename : attachment.filename;
 }
 
+export function nodeChoice({ settings, type }) {
+  return type !== 'source' ? type : settings.addon?.id ??
+    (settings.attachment ? ATTACHMENT_CHOICE : settings.outlook ? OUTLOOK_CHOICE : 'source');
+}
+
 export function nodeTypes(node, registry) {
   const { settings, type } = node;
-  const kind = type !== 'source' ? type : settings.addon?.id ??
-    (settings.attachment ? ATTACHMENT_CHOICE : settings.outlook ? OUTLOOK_CHOICE : 'source');
+  const kind = nodeChoice(node);
   if (!registry || !Object.hasOwn(registry, kind)) return null;
   const declaration = registry[kind];
   if (type !== 'source' || settings.addon || settings.outlook) return declaration;
