@@ -83,7 +83,7 @@ class PartialReportTest(unittest.TestCase):
         try:
             self.assertEqual(book.active["A20"].value, "North")
             self.assertEqual(
-                book.active["C6"].value, "{{ processed.selected_region.actual_sales }}"
+                book.active["C6"].value, "{{ data.selected_region.actual_sales }}"
             )
         finally:
             book.close()
@@ -150,7 +150,7 @@ class PartialReportTest(unittest.TestCase):
                 try:
                     self.assertEqual(
                         book.active["C6"].value,
-                        "{{ processed.selected_region.actual_sales }}",
+                        "{{ data.selected_region.actual_sales }}",
                     )
                     self.assertEqual(book.active["A20"].value, "North")
                 finally:

@@ -100,6 +100,7 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
   }
   if (options.emptyReports) reports.clear();
   let report = reports.get('local/monthly_sales');
+  if (options.extraSteps) Object.assign(report.configuration.steps, options.extraSteps);
   if (options.mailSources) Object.assign(report.configuration.sources, options.mailSources);
   if (options.periodType) report.configuration.period_type = options.periodType;
   if (options.variants) report.configuration.variants = options.variants;
@@ -876,8 +877,8 @@ test('Individual values isolate drafts and expose one template field per lookup'
     await app.click('[aria-label="Configure report"]');
     await app.click('[data-dependency="raw"]');
     const tables = app.document.querySelector('[aria-label="Available tables"]');
-    assert.match(tables.textContent, /inputs.sales.balance/);
-    assert.ok(tables.textContent.includes('inputs.sales["Total Assets"]'));
+    assert.match(tables.textContent, /data.raw.balance/);
+    assert.ok(tables.textContent.includes('data.raw["Total Assets"]'));
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });
@@ -1873,6 +1874,65 @@ test('SQL model and dbt project fields live in collapsed Advanced settings', asy
     assert.equal(app.report.configuration.steps.summary.dbt_model, 'alternate_summary');
     assert.equal(app.report.configuration.steps.summary.project_dir, 'custom_dbt');
     assert.match(app.document.querySelector('[data-model-reference]').textContent, /alternate_summary/);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('Workbook references follow a rename and warn only direct consumers', async () => {
+  const book = fixture().configuration.steps.report;
+  const app = await openApp(undefined, undefined, undefined, { extraSteps: {
+    audit: { ...book, output_filename: 'audit.xlsx' },
+    other: { ...book, depends_on: ['products'], output_filename: 'other.xlsx' },
+  } });
+  try {
+    await app.click('[aria-label="Configure report"]');
+    const panel = () => app.document.querySelector('[aria-label="Available tables"]');
+    assert.match(panel().textContent, /for row in data.summary/);
+    await app.click('[aria-label="Configure summary"]');
+    await app.click('#rename-node');
+    await app.click('#name-dialog button.secondary');
+    assert.ok(app.document.querySelector('[data-node="summary"]'));
+    await app.click('#rename-node');
+    app.byId('new-name').value = 'regional_sales';
+    app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    await tick();
+    const warning = app.byId('name-dialog').textContent;
+    assert.match(warning, /data.summary.*data.regional_sales/s);
+    assert.match(warning, /report, audit/);
+    assert.doesNotMatch(warning, /other/);
+    app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => app.document.querySelector('[data-node="regional_sales"]'));
+    await app.click('[aria-label="Configure report"]');
+    assert.match(panel().textContent, /for row in data.regional_sales/);
+    await app.click('#save');
+    assert.deepEqual(app.report.configuration.steps.audit.depends_on, ['regional_sales']);
+    assert.equal(app.report.configuration.steps.regional_sales.dbt_model, 'summary');
+    assert.equal(app.report.sql.regional_sales, 'select * from inputs.sales');
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('Workbook references hide private names and block ambiguous data destinations', async () => {
+  const app = await openApp();
+  try {
+    await app.click('[aria-label="Configure summary"]');
+    await editSetting(app, 'target_table', 'data.sales', 'input');
+    await app.click('[aria-label="Configure report"]');
+    const panel = () => app.document.querySelector('[aria-label="Available tables"]');
+    assert.match(panel().textContent, /data.sales.*data.summary/s);
+    assert.equal(panel().querySelector('[data-copy-expression]'), null);
+    await app.click('#save');
+    assert.match(app.byId('notice').textContent, /data.sales/);
+    await app.click('[aria-label="Configure summary"]');
+    await editSetting(app, 'target_table', 'processed.summary', 'input');
+    await app.click('#rename-node');
+    app.byId('new-name').value = '_internal';
+    app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
+    await waitFor(() => app.document.querySelector('[data-node="_internal"]'));
+    await app.click('[aria-label="Configure report"]');
+    assert.match(panel().textContent, /private/i);
+    assert.equal(panel().querySelector('[data-copy-expression]'), null);
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });
@@ -3836,12 +3896,12 @@ test('Connected tables follow report edges, expose copyable expressions and pers
     assert.equal(app.document.querySelector('[data-field="missing_output"]').value, '');
     await editSetting(app, 'missing_output', 'error');
     await app.click('[data-dependency="raw"]');
-    assert.match(tables().textContent, /for row in inputs.sales/);
+    assert.match(tables().textContent, /for row in data.raw/);
     assert.match(tables().textContent, /{{ row.region }}/);
     let copied;
     Object.defineProperty(app.window.navigator, 'clipboard', {value: {writeText: async text => { copied = text; }}});
     await app.click('[data-table="inputs.sales"] [data-copy-expression]');
-    assert.match(copied, /for row in inputs.sales/);
+    assert.match(copied, /for row in data.raw/);
     await app.click('[data-dependency="raw"]');
     assert.doesNotMatch(tables().textContent, /inputs.sales/);
     await app.click('#save');
@@ -3887,8 +3947,12 @@ test('Connected tables use discovered columns for the selected run and hide disc
       nodes:{summary:'SUCCESS'}, table_schemas:{summary:{table:'processed.metrics',columns:['amount','total sales']}}});
     await app.poll();
     const tables = app.document.querySelector('[aria-label="Available tables"]');
-    assert.match(tables.textContent, /processed.metrics.amount/);
-    assert.ok(tables.textContent.includes('processed.metrics["total sales"]'));
+    assert.match(tables.textContent, /data.summary.amount/);
+    assert.ok(tables.textContent.includes('data.summary["total sales"]'));
+    let copied;
+    Object.defineProperty(app.window.navigator, 'clipboard', {value: {writeText: async text => { copied = text; }}});
+    await app.click('[data-table="processed.metrics"] [data-copy-expression]');
+    assert.equal(copied, '{{ data.summary.amount }}');
     await app.click('[data-dependency="summary"]');
     assert.match(tables.textContent, /Connect/);
     assert.doesNotMatch(tables.textContent, /processed.metrics/);

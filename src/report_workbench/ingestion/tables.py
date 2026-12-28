@@ -5,8 +5,9 @@ from pathlib import Path
 import duckdb
 import polars as pl
 
-from report_workbench.domain.identifiers import identifier, table_identifier
+from report_workbench.domain.identifiers import identifier
 from report_workbench.execution.context import ReportWorkspace
+from report_workbench.execution.relations import relation_sql
 from report_workbench.ingestion.frames import ArrowFrame
 from report_workbench.outputs.inspection import export_table
 
@@ -19,7 +20,6 @@ def publish_input(
     *,
     json_columns: tuple[str, ...] = (),
 ) -> tuple[Path, int]:
-    destination = table_identifier(target_table)
     projection = "*"
     if json_columns:
         if not set(json_columns).issubset(frame.columns):
@@ -28,6 +28,7 @@ def publish_input(
         casts = ", ".join(f"{name}::JSON AS {name}" for name in quoted)
         projection = f"* REPLACE ({casts})"
     with duckdb.connect(str(workspace.database_path)) as connection:
+        destination = relation_sql(connection, target_table)
         # Use the generic Arrow stream interface without requiring PyArrow.
         connection.register("_import_source", ArrowFrame(frame))
         # Validate the frame before replacing the table; roll back SQL failures.

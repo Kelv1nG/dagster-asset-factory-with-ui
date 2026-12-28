@@ -28,16 +28,19 @@ class MonthlySalesTest(unittest.TestCase):
             workbook.sheetnames,
             ["Monthly Sales", "Product Catalog", "Regional Targets"],
         )
+        self.assertEqual(
+            workbook["Monthly Sales"]["B5"].value, "{{ data.totals.total_sales }}"
+        )
         self.assertIn(
-            "for sale in processed.regional_sales",
+            "for sale in data.summary",
             workbook["Monthly Sales"]["A4"].value,
         )
         self.assertIn(
-            "for product in processed.product_catalog",
+            "for product in data.product_catalog",
             workbook["Product Catalog"]["A4"].value,
         )
         self.assertIn(
-            "for target in processed.regional_targets",
+            "for target in data.regional_targets",
             workbook["Regional Targets"]["A4"].value,
         )
 

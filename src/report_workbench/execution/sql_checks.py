@@ -9,11 +9,12 @@ from threading import Timer
 import duckdb
 
 from report_workbench.domain.identifiers import table_identifier
+from report_workbench.execution.relations import relation_sql
 
 
 def table_signature(connection, table: str) -> tuple[list[str], str]:
     """Fingerprint ordered, typed rows without keeping a second table in memory."""
-    result = connection.execute(f"SELECT * FROM {table_identifier(table)}")
+    result = connection.execute(f"SELECT * FROM {relation_sql(connection, table)}")
     columns = [column[0] for column in result.description]
     digest = hashlib.sha256(
         repr([(c[0], str(c[1])) for c in result.description]).encode()

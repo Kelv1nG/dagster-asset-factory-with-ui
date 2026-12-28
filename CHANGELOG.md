@@ -6,6 +6,12 @@ reports and the [roadmap](docs/todo/README.md) for planned work.
 
 ## Unreleased
 
+- Excel templates can reference connected assets as `data.<asset_name>`.
+  Copy expressions from **Available tables**. The rename dialog lists
+  affected reports. Legacy destinations still work unless a physical
+  `data` table uses a different name from its asset. See the
+  [migration steps](docs/WORKBENCH-MIGRATION.md#workbook-asset-names).
+
 - [Individual values](docs/INGESTION.md#fetching-individual-values) imports
   combine worksheet lookups into one row. Each column uses the anchor
   text or an optional alias. Set offsets, range, occurrence and type per value.

@@ -35,6 +35,24 @@ may have saved only the provider's file type. Refresh each affected
 source once before a downstream-only rerun so Workbench records its actual
 filename, type and checksum. Workbench does not migrate type-only records.
 
+## Workbook asset names
+
+Existing workbook paths such as `processed.regional_sales` still work.
+To adopt asset names, open **Available tables** on the report node and
+match each destination to its producer. If `summary` writes
+`processed.regional_sales`, change `{% for sale in processed.regional_sales %}`
+to `{% for sale in data.summary %}`. Leave `{{ sale.region }}`, the closing
+tag and downstream SQL alone. A blanket replacement of the schema would
+give the wrong name here.
+
+Check direct inputs that already use a schema called `data`. A producer
+named `sales` may write `data.sales`. A producer named `raw` writing
+`data.sales` would make the same expression ambiguous, so Workbench blocks
+that connection. Move its destination to another schema such as
+`inputs.sales`, update dependent SQL and use `data.raw` in Excel. Alternatively,
+align the asset name with the table after checking other dependencies.
+Test the changes on a copy with delivery disabled before replacing shared files.
+
 ## Excel bindings
 
 Remove `table_bindings`, `row_bindings` and `scalar_bindings` from every
@@ -48,10 +66,10 @@ users need a build that includes that writer.
 
 | Old binding | Action | New workbook expression |
 | --- | --- | --- |
-| Table selecting a whole import | Connect the import directly to the report | `{% for row in inputs.sales %}` ... `{{ row.region }}` ... `{% endfor %}` |
-| Table filtering, sorting or joining | Create a SQL transform with each input connected and `expected_output: table` | `{% for row in processed.regional_sales %}` ... `{% endfor %}` |
-| Row selecting one region | Set `expected_output: single_row` on the filtered transform | `{{ processed.selected_region.actual_sales }}` |
-| Scalar summing sales | Give the aggregate a column alias and set `expected_output: single_row` | `{{ processed.totals.total_sales }}` |
+| Table selecting a whole import | Connect the `raw` import directly to the report | `{% for row in data.raw %}` ... `{{ row.region }}` ... `{% endfor %}` |
+| Table filtering, sorting or joining | Create a `summary` SQL transform with each input connected and `expected_output: table` | `{% for row in data.summary %}` ... `{% endfor %}` |
+| Row selecting one region | Set `expected_output: single_row` on the filtered transform | `{{ data.selected_region.actual_sales }}` |
+| Scalar summing sales | Give the aggregate a column alias and set `expected_output: single_row` | `{{ data.totals.total_sales }}` |
 
 For example, move the query for `{{ total_sales }}` to `dbt/models/totals.sql`.
 
@@ -80,7 +98,7 @@ report:
 ```
 
 Remove all three old binding keys. Dependencies use step IDs. Excel expressions
-use the exact destination names, including the schema. Only direct inputs are
+use the same step IDs under `data`. Only direct inputs are
 visible. If separate consumers need different shapes, use separate transforms.
 For lookups, avoid `LIMIT 1` when duplicates should fail validation. SQL models
 use dbt variables `partition_start`, `partition_end` and, for a configured variant,

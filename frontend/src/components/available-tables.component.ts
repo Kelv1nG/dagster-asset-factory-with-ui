@@ -1,5 +1,5 @@
 import { Component, Input } from '@angular/core';
-import { excelOutputColumns, excelSelectionMode } from '../lib/settings.js';
+import { excelOutputColumns, excelSelectionMode, templateDestinationError } from '../lib/settings.js';
 import { StatusBadgeComponent } from './status-badge.component';
 
 type TableSchema = { table: string; columns: string[] };
@@ -27,6 +27,10 @@ export class AvailableTablesComponent {
     const step = this.steps[id];
     const previous = this.schemas[id];
     const name: string = step?.target_table || previous?.table || '';
+    const reference = 'data.' + id;
+    const issue = templateDestinationError(id, name) || (id.startsWith('_')
+      ? 'This asset name is private. Rename it without the leading underscore to use it under data.'
+      : '');
     const single = (step?.type === 'dbt_table' && step.expected_output === 'single_row')
       || (step?.type === 'excel_table' && step.individual_values != null);
     const mode = step && excelSelectionMode(step);
@@ -39,10 +43,10 @@ export class AvailableTablesComponent {
     const columns = discovered ? previous.columns : configured.filter(column => !column.includes('{{'));
     const fields = columns.map(column => {
       const key = /^[a-zA-Z][a-zA-Z0-9_]*$/.test(column) ? '.' + column : '[' + JSON.stringify(column) + ']';
-      return { column, expression: column.startsWith('_') ? '' : '{{ ' + (single ? name : 'row') + key + ' }}' };
+      return { column, expression: column.startsWith('_') ? '' : '{{ ' + (single ? reference : 'row') + key + ' }}' };
     });
-    const loop = '{% for row in ' + name + ' %}';
-    return { name, single, fields, loop, discovered, pending: dynamic && !discovered };
+    const loop = '{% for row in ' + reference + ' %}';
+    return { name, reference, issue, single, fields, loop, discovered, pending: dynamic && !discovered };
   }
 
   async copy(expression: string) {

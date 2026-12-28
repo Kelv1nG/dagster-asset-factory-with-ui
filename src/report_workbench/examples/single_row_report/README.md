@@ -20,8 +20,8 @@ publishes a separate `region_snapshot.partial.xlsx` with unresolved fields.
 The previous table, preview and complete report stay intact. Strict publication
 mode skips the dependent report instead.
 
-The template uses `{{ processed.selected_region.actual_sales }}`,
-`{{ processed.selected_region.sales_target }}` and `{{ processed.selected_region.variance }}` in
+The template uses `{{ data.selected_region.actual_sales }}`,
+`{{ data.selected_region.sales_target }}` and `{{ data.selected_region.variance }}` in
 separate cells. Copy the entire `single_row_report` folder into the reports folder
 shown in **Report folders**, then reopen Workbench and run it for a month.
 With the default layout, the workbook is published to

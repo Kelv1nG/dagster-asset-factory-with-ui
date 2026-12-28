@@ -33,6 +33,21 @@
       />
       <small>Letters, numbers, and underscores. Start with a letter or underscore.</small>
     </label>
+    @if (renaming && request.affectedReports?.length) {
+      <p aria-live="polite">
+        @if (templateConflict) {
+          {{ templateConflict }} Change the destination before renaming this asset.
+        } @else if (name.trim().startsWith('_')) {
+          Private names cannot be used under data. Check the templates for {{ request.affectedReports.join(', ') }}.
+        } @else if (name.trim() && name.trim() !== request.initialName && !request.initialName.startsWith('_')) {
+          Update <code>data.{{ request.initialName }}</code> to <code>data.{{ name.trim() }}</code>
+          in the templates for {{ request.affectedReports.join(', ') }}. Workbench leaves workbook files unchanged.
+        } @else {
+          Renaming changes the Excel reference for {{ request.affectedReports.join(', ') }}.
+          Workbench leaves workbook files unchanged.
+        }
+      </p>
+    }
     @if (reportAction) {
       <label class="field"
         >Save to
@@ -64,7 +79,7 @@
     }
     <div class="dialog-actions">
       <button type="button" class="button secondary" (click)="oncancel($event)">Cancel</button>
-      <button type="submit" class="button primary">{{
+      <button type="submit" class="button primary" [disabled]="!!templateConflict">{{
         creating ? 'Create report' : duplicate ? 'Save copy' : renaming ? 'Rename asset' : 'Add node'
       }}</button>
     </div>

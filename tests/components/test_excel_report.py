@@ -7,6 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import duckdb
+import polars as pl
 from excel_template_writer.diagnostics import (
     TemplateCompilationError,
     TemplateRenderError,
@@ -15,6 +16,8 @@ from openpyxl import Workbook, load_workbook
 
 from report_workbench.components.excel_report import ExcelReportStep
 from report_workbench.domain.artifacts import Artifact
+from report_workbench.execution.sql_checks import table_signature
+from report_workbench.ingestion.tables import publish_input
 from report_workbench.reports.publication import PublicationSettings
 from tests.report_helpers import workspace
 
@@ -91,6 +94,138 @@ class ExcelReportTest(unittest.TestCase):
             ],
         )
 
+    def test_public_paths_share_only_direct_values_and_follow_renames(self):
+        path = self.target.database_path
+        with duckdb.connect(str(path)) as db:
+            db.execute(
+                "CREATE TABLE main.sales AS SELECT 12 amount UNION ALL SELECT 38"
+            )
+            db.execute('CREATE TABLE main.info AS SELECT 50 AS "Total Sales"')
+        inputs = {
+            "regional": Artifact("duckdb", path, "main.sales"),
+            "totals": Artifact("duckdb", path, "main.info", "single_row"),
+        }
+        step = ExcelReportStep(
+            depends_on=list(inputs),
+            template_path=str(self.template),
+            output_filename="test.xlsx",
+        )
+        context = step._context(
+            replace(self.target, inputs={**inputs, "other": inputs["regional"]})
+        )
+        self.assertEqual(set(context["data"]), set(inputs))
+        self.assertIs(context["data"]["regional"], context["main"]["sales"])
+        self.assertIs(context["data"]["totals"], context["main"]["info"])
+        self.render(
+            ["{% for row in data.regional %}{{ row.amount }}{% endfor %}"],
+            ['{{ data.totals["Total Sales"] }}'],
+            inputs=inputs,
+        )
+        self.assertEqual(self.values(), [(12,), (38,), (50,)])
+        with duckdb.connect(str(path)) as db:
+            db.execute("ALTER TABLE main.sales RENAME TO relocated")
+        inputs["regional"] = Artifact("duckdb", path, "main.relocated")
+        self.render(
+            ["{% for row in data.regional %}{{ row.amount }}{% endfor %}"],
+            inputs=inputs,
+        )
+        self.assertEqual(self.values(), [(12,), (38,)])
+        self.render(
+            [
+                '{{ data.totals["Total Sales"] }}',
+                '{{ data.New["Total Sales"] }}',
+                '{{ main.info["Total Sales"] }}',
+            ],
+            inputs={"New": inputs["totals"]},
+        )
+        self.assertEqual(self.values(), [('{{ data.totals["Total Sales"] }}', 50, 50)])
+
+    def test_variant_and_connected_rows_follow_the_same_selection(self):
+        for variant, amount in (("PH", 12), ("SG", 38)):
+            self.target = replace(self.target, variant=variant)
+            self.target.create()
+            self.output = self.target.report_path("test.xlsx")
+            path = self.target.database_path
+            with duckdb.connect(str(path)) as db:
+                db.execute(
+                    "CREATE OR REPLACE TABLE main.sales AS SELECT ? AS amount", [amount]
+                )
+            self.render(
+                ["{% for r in data.raw %}{{ r.amount }}{% endfor %}"],
+                ["{{ run.variant }}"],
+                inputs={"raw": Artifact("duckdb", path, "main.sales")},
+            )
+            self.assertEqual(self.values(), [(amount,), (variant,)])
+
+    def test_data_schema_requires_exact_match_even_for_unavailable_inputs(self):
+        path = self.target.database_path
+        publish_input(self.target, "sales", "data.sales", pl.DataFrame({"amount": [5]}))
+        with duckdb.connect(str(path)) as db:
+            self.assertEqual(table_signature(db, "data.sales")[0], ["amount"])
+            db.execute("CREATE TABLE main.reported AS SELECT 99 AS amount")
+        sales = Artifact("duckdb", path, "data.sales", "single_row")
+        other = Artifact("duckdb", path, "main.reported", "single_row")
+        self.render(["{{ data.sales.amount }}"], inputs={"sales": sales})
+        self.assertEqual(self.values(), [(5,)])
+        for names in (["sales", "raw"], ["raw", "sales"]):
+            step = ExcelReportStep(
+                depends_on=names,
+                template_path=str(self.template),
+                output_filename="test.xlsx",
+            )
+            for plan in (
+                None,
+                {
+                    "sales": {"status": "success"},
+                    "raw": {"status": "failed", "table": "data.sales"},
+                },
+            ):
+                with self.assertRaisesRegex(ValueError, "raw.*data.sales.*data.raw"):
+                    step._context(
+                        replace(
+                            self.target,
+                            inputs={"raw": sales, "sales": other},
+                            input_plan=plan,
+                        )
+                    )
+        self.render(["{{ main.reported.amount }}"], inputs={"_private": other})
+        self.assertEqual(self.values(), [(99,)])
+
+    def test_partial_omits_both_names_for_stale_rows(self):
+        path = self.target.database_path
+        with duckdb.connect(str(path)) as db:
+            db.execute("CREATE TABLE main.stale AS SELECT 99 AS amount")
+            db.execute("CREATE TABLE main.current_sales AS SELECT 7 AS amount")
+        self.target = replace(
+            self.target,
+            input_plan={
+                "old": {"status": "stale", "table": "main.stale"},
+                "new": {"status": "success", "table": "main.current_sales"},
+            },
+        )
+        inputs = {
+            "old": Artifact("duckdb", path, "main.stale", "single_row"),
+            "new": Artifact("duckdb", path, "main.current_sales", "single_row"),
+        }
+        row = [
+            "{{ data.new.amount }}",
+            "{{ data.old.amount }}",
+            "{{ main.stale.amount }}",
+        ]
+        for policy in ("preserve", "blank"):
+            result = self.render(row, inputs=inputs, missing_output=policy)
+            self.assertTrue(result["partial"])
+            book = load_workbook(result["report_path"])
+            try:
+                self.assertEqual(
+                    [book.active.cell(1, col).value for col in (1, 2, 3)],
+                    [7, *(row[1:] if policy == "preserve" else [None, None])],
+                )
+            finally:
+                book.close()
+        with self.assertRaises(TemplateRenderError):
+            self.render(row, inputs=inputs, missing_output="error")
+
     def test_single_row_is_checked_even_on_report_only_runs(self):
         path = self.target.database_path
         self.render(["previous"])
@@ -103,7 +238,7 @@ class ExcelReportTest(unittest.TestCase):
                 ValueError, f"main.sales.*exactly one row.*{count}"
             ):
                 self.render(
-                    ["{{ main.sales.range }}"],
+                    ["{{ data.s.range }}", "{{ main.sales.range }}"],
                     inputs={"s": Artifact("duckdb", path, "main.sales", "single_row")},
                 )
             self.assertEqual(self.values(), [("previous",)])
@@ -113,16 +248,17 @@ class ExcelReportTest(unittest.TestCase):
         with duckdb.connect(str(path)) as db:
             db.execute("CREATE TABLE main.empty_sales(amount INTEGER)")
         self.render(
+            ["{% for r in data.s %}{{ r.amount }}{% endfor %}"],
             ["{% for r in main.empty_sales %}{{ r.amount }}{% endfor %}"],
             ["end"],
             inputs={"s": Artifact("duckdb", path, "main.empty_sales")},
         )
-        self.assertEqual(self.values(), [(None,), ("end",)])
+        self.assertEqual(self.values(), [(None,), (None,), ("end",)])
         with self.assertRaisesRegex(duckdb.Error, "missing_sales"):
             self.render(
                 ["test"], inputs={"s": Artifact("duckdb", path, "main.missing_sales")}
             )
-        self.assertEqual(self.values(), [(None,), ("end",)])
+        self.assertEqual(self.values(), [(None,), (None,), ("end",)])
 
     def test_strict_and_invalid_templates_preserve_published_report(self):
         self.render(["previous"])

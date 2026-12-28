@@ -4,6 +4,7 @@ import { ATTACHMENT_CHOICE, OUTLOOK_CHOICE } from '../lib/graph.mjs';
 import { PERIOD_TYPES } from '../lib/periods.mjs';
 import { IconComponent } from './icon.component';
 import { FormsModule } from '@angular/forms';
+import { templateDestinationError } from '../lib/settings.js';
 
 const NODE_NAME_HINTS = new Map([
   ['source', 'source_workbook'],
@@ -73,6 +74,12 @@ export class NameDialogComponent implements AfterViewInit, OnDestroy {
     return this.duplicate || this.creating;
   }
 
+  get templateConflict(): string {
+    return this.request.affectedReports?.length && this.name.trim() !== this.request.initialName
+      ? templateDestinationError(this.name.trim(), this.request.destination)
+      : '';
+  }
+
   get namePlaceholder() {
     return this.reportAction ? 'my_report' : NODE_NAME_HINTS.get(this.request.type) ?? 'my_node';
   }
@@ -95,6 +102,7 @@ export class NameDialogComponent implements AfterViewInit, OnDestroy {
 
   submit(event: any) {
     event.preventDefault();
+    if (this.templateConflict) return;
     const names = this.reportAction
       ? this.reportNames
           .filter((report) => (report.location || 'local') === this.destination)

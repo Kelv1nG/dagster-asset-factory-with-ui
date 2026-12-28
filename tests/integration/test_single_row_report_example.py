@@ -31,9 +31,9 @@ class SingleRowReportExampleTest(unittest.TestCase):
             self.assertEqual(
                 [sheet[cell].value for cell in ("C6", "C7", "C8")],
                 [
-                    "{{ processed.selected_region.actual_sales }}",
-                    "{{ processed.selected_region.sales_target }}",
-                    "{{ processed.selected_region.variance }}",
+                    "{{ data.selected_region.actual_sales }}",
+                    "{{ data.selected_region.sales_target }}",
+                    "{{ data.selected_region.variance }}",
                 ],
             )
         finally:

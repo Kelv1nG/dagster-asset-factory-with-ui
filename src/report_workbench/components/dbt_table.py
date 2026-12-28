@@ -15,6 +15,7 @@ from pydantic import Field
 from report_workbench.dbt_cli import parse_project, run_model
 from report_workbench.domain.artifacts import validate_single_row
 from report_workbench.domain.identifiers import identifier, table_identifier
+from report_workbench.execution.relations import relation_sql
 from report_workbench.outputs.inspection import export_table
 from report_workbench.outputs.transactions import (
     protect_output,
@@ -347,7 +348,7 @@ class DbtTableStep(dg.Model, dg.Resolvable):
             with duckdb.connect(str(database), read_only=True) as connection:
                 if single_row:
                     row = connection.execute(
-                        f"SELECT count(*) FROM {table_identifier(table)}"
+                        f"SELECT count(*) FROM {relation_sql(connection, table)}"
                     ).fetchone()
                     assert row is not None
                     validate_single_row(table, row[0])

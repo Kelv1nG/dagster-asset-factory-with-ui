@@ -144,8 +144,9 @@ own file. Reload Dagster definitions after changing YAML configuration.
 - **Transformation** runs four SQL models to aggregate completed sales, list
   products, compare targets with actual sales and calculate a single-row total.
 - **Rendering** reads those four destinations through the report connections.
-  The template loops over `processed.regional_sales`, `processed.product_catalog`
-  and `processed.regional_targets`. It prints `{{ processed.totals.total_sales }}`
+  The template uses the asset names shown on the canvas. It loops over
+  `data.summary`, `data.product_catalog` and `data.regional_targets`.
+  It prints `{{ data.totals.total_sales }}`
   directly. `report_name` and `partition` are built in.
 
 One source add-on can fetch both `.xls` and `.xlsx` files. See the

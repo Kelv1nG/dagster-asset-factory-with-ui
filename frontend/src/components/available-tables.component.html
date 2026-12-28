@@ -4,14 +4,14 @@
     @let table = describe(id);
     <details [attr.data-table]="table.name">
       <summary>
-        <strong>{{ table.name || id }}</strong>
+        <strong>{{ table.issue ? id : table.reference }}</strong>
         <span class="meta">
-          <span>{{ table.single ? 'Single row' : 'Table' }} · {{ id }}</span>
+          <span>{{ table.single ? 'Single row' : 'Table' }} · {{ table.name || 'Destination pending' }}</span>
           <wb-status-badge [status]="statuses[id]"></wb-status-badge>
         </span>
       </summary>
-      @if (!table.name) {
-        <p>Set a destination table or run the upstream node to discover its dbt name.</p>
+      @if (table.issue) {
+        <p>{{ table.issue }}</p>
       } @else {
         @if (!table.single) {
           <button type="button" data-copy-expression (click)="copy(table.loop)">

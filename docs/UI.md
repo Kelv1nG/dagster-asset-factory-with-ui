@@ -508,10 +508,13 @@ Choose **Arrange nodes** to return to automatic placement.
 - Under **Expected output**, choose **Single row** for a SQL lookup or total.
   The transform fails on zero or multiple matches. Use **Table** for lists.
 - In a **Report** node, connect tables using **Inputs** or draw connections on
-  the canvas. Expand a destination in **Available tables** to see its shape,
-  upstream status, and fields. Copy the loop and field expressions into Excel.
-  A single row exposes fields directly. For example, use
-  `{{ processed.totals.total_sales }}`. Run the producer to discover columns
+  the canvas. Expand **Available tables** and find the asset by its workbook
+  reference, such as `data.summary`. Its DuckDB destination appears underneath.
+  Copy `{% for row in data.summary %}` even before the first run. Use
+  `{{ row.region }}` inside the loop and close it with `{% endfor %}`.
+  For a single row, copy a field such as `{{ data.totals.total_sales }}`.
+  When renaming a connected asset, check the listed reports and update their
+  workbook references manually. Run the producer to discover columns
   when they are unavailable from settings. Previously discovered fields
   describe the last successful run for that selection.
 - **Missing template values** defaults to **Preserve template text**. Choose
