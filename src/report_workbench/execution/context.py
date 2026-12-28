@@ -475,11 +475,7 @@ def component_definitions(
                 or context.run.tags.get("analyst_launch"),
             )
             journal_data = {}
-            if (
-                workspace.sandbox_path
-                and workspace.launch_id
-                and len(asset_key.path) == 2
-            ):
+            if workspace.sandbox_path and workspace.launch_id:
                 if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", workspace.launch_id):
                     raise ValueError("Invalid launch ID")
                 journal = (
@@ -487,7 +483,12 @@ def component_definitions(
                 )
                 if journal.exists():
                     journal_data = json.loads(journal.read_text(encoding="utf-8"))
-                    plan = journal_data.get("input_plans", {}).get(asset_key.path[-1])
+                    # Sources need the launch fingerprint, but only steps have input plans.
+                    plan = (
+                        journal_data.get("input_plans", {}).get(asset_key.path[-1])
+                        if len(asset_key.path) == 2
+                        else None
+                    )
                     workspace = replace(
                         workspace,
                         input_plan=plan,
@@ -496,7 +497,8 @@ def component_definitions(
                         ),
                     )
                 if (
-                    context.run.tags.get("workbench/parent_launch")
+                    len(asset_key.path) == 2
+                    and context.run.tags.get("workbench/parent_launch")
                     and workspace.input_plan is None
                 ):
                     raise ValueError("Missing input selection for partial render")

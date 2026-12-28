@@ -1,5 +1,6 @@
 """Exercise a shared API source, independent JSON extractions, SQL and Excel."""
 
+import json
 import os
 import shutil
 import tempfile
@@ -12,8 +13,10 @@ from dagster.components.core.component_tree import ComponentTreeException
 from openpyxl import Workbook, load_workbook
 
 from report_workbench.dagster_backend.freshness import node_revisions
+from report_workbench.ingestion.http.authentication import authenticator_digest
+from report_workbench.outputs.layout import OutputPolicy
 from tests.report_helpers import BUNDLE
-from tests.support.definitions import load_report, source_step
+from tests.support.definitions import asset_definitions, load_report, source_step
 from tests.support.http_source import URL, response
 
 SOURCES = {
@@ -126,6 +129,54 @@ class ApiExecutionTests(unittest.TestCase):
             book = load_workbook(self.root / "storage" / file)
             self.assertEqual(book.active[cell].value, expected)
             book.close()
+
+    def test_workbench_source_checks_authenticator_against_launch_journal(self):
+        self.auth.write_text("AUTH = ('test', 'local')")
+        journal = self.root / "runs/launch.json"
+        journal.parent.mkdir()
+        journal.write_text(
+            json.dumps({"api_authenticator_digest": authenticator_digest()})
+        )
+        self.enterContext(
+            patch.dict(
+                os.environ,
+                REPORT_OUTPUT_POLICY=json.dumps(
+                    OutputPolicy(self.root / "output").as_dict()
+                ),
+                REPORT_SANDBOX_ROOT=str(self.root),
+                REPORT_LOCATION="local",
+            )
+        )
+        loaded = load_report(
+            self.root / "config",
+            report_id="sales",
+            storage_path=None,
+            sources=SOURCES,
+            steps={},
+        )
+
+        def run_source():
+            return dg.materialize(
+                asset_definitions(loaded),
+                partition_key="2026-10-01",
+                tags={"analyst_launch": "launch"},
+                raise_on_error=False,
+            )
+
+        with patch(
+            "requests.adapters.HTTPAdapter.send", return_value=response()
+        ) as send:
+            self.assertTrue(run_source().success)
+            send.assert_called_once()
+            self.assertIn("Authorization", send.call_args.args[0].headers)
+
+            self.auth.write_text("AUTH = ('test', 'changed')")
+            send.reset_mock()
+            failed = run_source()
+            self.assertFalse(failed.success)
+            failure = failed.failure_data_for_node("sales__sources__feed")
+            self.assertIn("API authentication changed", str(failure.error))
+            send.assert_not_called()
 
     def test_source_without_table_preserves_all_branches(self):
         loaded = load_report(self.root, report_id="sales", sources=SOURCES, steps={})
