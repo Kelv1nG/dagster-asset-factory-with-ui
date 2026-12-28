@@ -12,7 +12,7 @@ from dagster_dbt.errors import DagsterDbtCliRuntimeError
 from report_workbench.components.email_table import select_table
 from report_workbench.execution.issues import UNKNOWN_FAILURE, describe_failure
 from report_workbench.ingestion.http.client import fetch_json
-from report_workbench.ingestion.http.records import api_frame
+from report_workbench.ingestion.json_records import json_frame
 from tests.support.http_source import URL, response
 
 
@@ -68,7 +68,7 @@ class FailureTranslationTest(unittest.TestCase):
             ([{"x": "secret"}], "", {"x": "INTEGER"}, "api.conversion", "fields"),
         ):
             with self.subTest(code=code), self.assertRaises(ValueError) as caught:
-                api_frame(data, path, fields)
+                json_frame(data, path, fields)
             issue = describe_failure(caught.exception)
             self.assertEqual((issue.code, issue.field_path), (code, target))
             self.assertNotIn("secret", str(asdict(issue)))

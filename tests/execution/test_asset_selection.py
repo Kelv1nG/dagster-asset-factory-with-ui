@@ -7,12 +7,13 @@ from report_workbench.dagster_backend.selection import resolve_selection
 def graph():
     return {
         "sources": {
+            "feed": {"api": {"url": "https://example.com"}},
             "mail": {"outlook": {}},
             "attachment": {"attachment": {"mail": "mail"}},
         },
         "steps": {
             "raw": {"type": "excel_table", "source": "attachment"},
-            "api": {"type": "api_table"},
+            "api": {"type": "json_table", "depends_on": ["source:feed"]},
             "summary": {"type": "dbt_table", "depends_on": ["raw", "api"]},
             "book": {"type": "excel_report", "depends_on": ["summary", "api"]},
             "other": {"type": "excel_report", "depends_on": ["api"]},

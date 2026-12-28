@@ -29,7 +29,6 @@ from report_workbench.addons import (
     load_registry,
     unavailable_message,
 )
-from report_workbench.components.api_table import ApiTableStep
 from report_workbench.components.dbt_table import (
     DbtTableStep,
     assert_target_does_not_replace_dbt,
@@ -41,6 +40,7 @@ from report_workbench.components.excel_report import (
     validate_template_input,
 )
 from report_workbench.components.excel_table import ExcelTableStep
+from report_workbench.components.json_table import JsonTableStep
 from report_workbench.components.sql_check import (
     Checks,
     build_check,
@@ -79,7 +79,7 @@ from report_workbench.reports.yaml import validate_mapping_names
 from report_workbench.runtime.filesystem import project_path
 
 ReportStep = (
-    ApiTableStep
+    JsonTableStep
     | EmailTableStep
     | ExcelTableStep
     | DbtTableStep
@@ -88,7 +88,7 @@ ReportStep = (
 )
 
 _STEP_TYPES = {
-    "api_table": ApiTableStep,
+    "json_table": JsonTableStep,
     "excel_table": ExcelTableStep,
     "email_table": EmailTableStep,
     "dbt_table": DbtTableStep,
@@ -291,10 +291,10 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 source.filename_for(name, reporting_period, variant=workspace.variant),
             )
             for name, source in self.sources.items()
-            if source.path is not None
+            if source.path is not None or source.api
         ]
         for name, step in self.steps.items():
-            if isinstance(step, (ApiTableStep, ExcelTableStep, EmailTableStep)):
+            if isinstance(step, (JsonTableStep, ExcelTableStep, EmailTableStep)):
                 outputs.append(workspace.inputs_dir / f"{name}.xlsx")
                 if isinstance(step, ExcelTableStep) and step.source_path is not None:
                     originals.append(
@@ -528,7 +528,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 )
             expected = plan.get(parent, {}).get("file_checksum") if plan else None
             if expected and checksum(artifact.path) != expected:
-                raise ValueError(f"Rerun {parent!r}: saved workbook changed")
+                raise ValueError(f"Rerun {parent!r}: saved file changed")
             if current and plan is not None:
                 plan[parent] = {"status": "success", "table": artifact.table}
             if (
@@ -583,7 +583,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
         if len({name.casefold() for name in self.steps}) != len(self.steps):
             raise ValueError("Step names must be unique ignoring case")
         if not self.steps and not any(
-            source.outlook or source.attachment or source.addon
+            source.api or source.outlook or source.attachment or source.addon
             for source in self.sources.values()
         ):
             raise ValueError("Steps should have at least 1 item")
@@ -612,7 +612,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 if isinstance(
                     step,
                     (
-                        ApiTableStep,
+                        JsonTableStep,
                         ExcelTableStep,
                         EmailTableStep,
                         DbtTableStep,
@@ -755,6 +755,8 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 run_source = partial(
                     source.addon.fetch, source_name=name, registry=registry
                 )
+            elif source.api:
+                run_source = partial(source.api.fetch, source_name=name)
             elif source.outlook:
                 run_source = partial(
                     fetch_outlook_mail,
@@ -815,7 +817,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 "asset_name": name,
                 "base_path": context.path,
             }
-            if isinstance(step, (ApiTableStep, ExcelTableStep, EmailTableStep)):
+            if isinstance(step, (JsonTableStep, ExcelTableStep, EmailTableStep)):
                 run_kwargs["dbt_models"] = dbt_models
             if isinstance(step, DbtTableStep):
                 run_kwargs["protected_tables"] = {
@@ -865,7 +867,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                             (
                                 ExcelTableStep,
                                 EmailTableStep,
-                                ApiTableStep,
+                                JsonTableStep,
                                 DbtTableStep,
                                 ExcelReportStep,
                             ),

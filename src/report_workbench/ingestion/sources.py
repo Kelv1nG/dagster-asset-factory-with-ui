@@ -25,6 +25,11 @@ from report_workbench.domain.identifiers import IDENTIFIER, identifier
 from report_workbench.domain.issues import MissingFileIssue, WorkbenchIssue
 from report_workbench.domain.periods import ReportPeriod
 from report_workbench.execution.context import ReportWorkspace
+from report_workbench.ingestion.http.authentication import (
+    authenticator_digest,
+    load_authenticator,
+)
+from report_workbench.ingestion.http.client import fetch_snapshot, validate_url
 from report_workbench.outputs.inspection import atomic_output
 from report_workbench.outputs.layout import (
     exact_path,
@@ -501,9 +506,58 @@ class SourceAddOn(dg.Model, dg.Resolvable):
         return publish_file(workspace, source_name, entry.descriptor, produce)
 
 
-class ReportSource(dg.Model, dg.Resolvable):
-    """A workbook, Outlook mail or attachment, or a registered file provider."""
+class ApiSource(dg.Model, dg.Resolvable):
+    """Acquire one complete JSON document. Row selection belongs to consumers."""
 
+    url: Annotated[str, dg.Resolver.passthrough()]
+    params: Annotated[dict[str, str], dg.Resolver.passthrough()] = Field(
+        default_factory=dict
+    )
+
+    @model_validator(mode="after")
+    def validate_request(self) -> Self:
+        validate_url(self.url)
+        if any(not key.strip() for key in self.params):
+            raise ValueError("Use nonblank query parameter names.")
+        return self
+
+    @publication_transaction()
+    def fetch(
+        self, workspace: ReportWorkspace, source_name: str
+    ) -> dict[str, str | int]:
+        params = {
+            key: resolve_period_header(
+                value, workspace.period, variant=workspace.variant
+            )
+            for key, value in self.params.items()
+        }
+        digest = (
+            workspace.api_authenticator_digest
+            if workspace.launch_id
+            else authenticator_digest()
+        )
+        filename = f"{identifier(source_name)}.json"
+        path = workspace.source_path(source_name, filename)
+        data = fetch_snapshot(self.url, params, auth=load_authenticator(digest))
+        with source_output(workspace, "source:" + source_name, path) as temporary:
+            temporary.write_bytes(data)
+            record = FileRecord(
+                artifact_type="json", filename=filename, sha256=checksum(temporary)
+            )
+        if not workspace.sandbox_path:
+            write_file_record(type_record(workspace, source_name, True), record)
+        return {
+            "artifact_type": "json",
+            "source_path": str(path),
+            "size_bytes": len(data),
+            "output_version": record.sha256,
+        }
+
+
+class ReportSource(dg.Model, dg.Resolvable):
+    """A workbook, API response, Outlook mail or attachment, or a registered file provider."""
+
+    api: ApiSource | None = None
     addon: SourceAddOn | None = None
     path: OptionalPeriodText = None
     outlook: OutlookMailSettings | None = None
@@ -516,12 +570,18 @@ class ReportSource(dg.Model, dg.Resolvable):
         if (
             sum(
                 value is not None
-                for value in (self.path, self.outlook, self.attachment, self.addon)
+                for value in (
+                    self.path,
+                    self.outlook,
+                    self.attachment,
+                    self.addon,
+                    self.api,
+                )
             )
             != 1
         ):
             raise ValueError(
-                "Configure exactly one workbook path, Outlook Mail source, Attachment source or source add-on"
+                "Configure exactly one workbook path, API source, Outlook Mail source, Attachment source or source add-on"
             )
         if self.path is None and (
             self.filename_mode is not None or self.output_filename is not None
@@ -538,6 +598,8 @@ class ReportSource(dg.Model, dg.Resolvable):
         return self
 
     def types(self, registry: AddOnRegistry) -> NodeTypes | None:
+        if self.api:
+            return BUILTINS["source:api"]
         if self.addon:
             return registry.types_for(self.addon.id)
         if self.outlook:
@@ -560,6 +622,8 @@ class ReportSource(dg.Model, dg.Resolvable):
         *,
         variant: str | None = None,
     ) -> str:
+        if self.api:
+            return f"{identifier(source_name)}.json"
         if self.addon:
             raise ValueError("Use the published artifact for a source add-on")
         if self.attachment:
@@ -629,6 +693,8 @@ def source_original_path_templates(settings: dict) -> tuple[str, ...]:
 def configured_source_filenames(
     name: str, settings: dict, period: ReportPeriod, *, variant: str | None = None
 ) -> tuple[str, ...]:
+    if settings.get("api"):
+        return (f"{identifier(name)}.json",)
     # A provider's declared types do not predict its published basename.
     if settings.get("outlook") or settings.get("addon"):
         return ()

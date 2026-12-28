@@ -69,16 +69,19 @@ def node_revisions(
             models[name] = [common, own[model]]
     revisions = {}
     for name, settings in config.get("sources", {}).items():
-        revisions["source:" + name] = digest(
-            [str(folder), settings, addons if settings.get("addon") else None]
-        )
+        extra = None
+        if settings.get("api"):
+            extra = api_authenticator_digest
+        elif settings.get("addon"):
+            extra = addons
+        revisions["source:" + name] = digest([str(folder), settings, extra])
     for name, step in config["steps"].items():
         extra = None
         if step["type"] == "dbt_table":
             extra = [report["sql"].get(name), models.get(name)]
-        elif step["type"] == "api_table":
+        elif step["type"] == "json_table":
             # Sorted JSON alone loses the requested column order.
-            extra = [api_authenticator_digest, list(step.get("fields") or {})]
+            extra = list(step.get("fields") or {})
         elif step["type"] not in {"excel_report", "excel_table", "email_table"}:
             extra = addons
         revisions[name] = digest([str(folder), step, extra])
@@ -141,7 +144,8 @@ def input_plan(state: dict, entry: dict, name: str, *, current_run: bool) -> dic
     for parent in steps[name].get("depends_on", []):
         step = steps.get(parent)
         if not step or (
-            step["type"] not in {"excel_table", "email_table", "api_table", "dbt_table"}
+            step["type"]
+            not in {"excel_table", "email_table", "json_table", "dbt_table"}
             and not step.get("target_table")
         ):
             continue
@@ -201,13 +205,17 @@ def selection_plans(state: dict, entry: dict, selection: "ResolvedSelection") ->
                 source = config.get("sources", {}).get(
                     parent.removeprefix("source:"), {}
                 )
-                if parent.startswith("source:") and source.get("path") and not cause:
+                if (
+                    parent.startswith("source:")
+                    and (source.get("path") or source.get("api"))
+                    and not cause
+                ):
                     fingerprint = state["validated"][parent].get("fingerprint")
                     if fingerprint:
                         plan[parent]["file_checksum"] = fingerprint
                     else:
                         plan[parent].update(
-                            status="stale", reason="Unverified source workbook"
+                            status="stale", reason="Unverified source file"
                         )
             if not partial and not available(plan[parent]):
                 blocked.add(parent)

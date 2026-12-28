@@ -107,7 +107,8 @@ BUILTINS = {
         input_types=("mail",), output_types=("xls", "xlsx", "pdf", "ppt", "pptx")
     ),
     "email_table": NodeTypes(input_types=("mail",), output_types=("duckdb",)),
-    "api_table": NodeTypes(output_types=("duckdb",)),
+    "source:api": NodeTypes(output_types=("json",)),
+    "json_table": NodeTypes(input_types=("json",), output_types=("duckdb",)),
     "excel_table": NodeTypes(input_types=("xls", "xlsx"), output_types=("duckdb",)),
     "dbt_table": NodeTypes(input_types=("duckdb",), output_types=("duckdb",)),
     "excel_report": NodeTypes(input_types=("duckdb",), output_types=("xlsx",)),

@@ -28,6 +28,15 @@ class OutputPreview(FolderSettings):
     variant: StrictStr | None = None
 
 
+class JsonPreviewRequest(BaseModel, extra="forbid"):
+    report_id: str
+    location: Location = "local"
+    month: str = Field(pattern=PERIOD_PATTERN)
+    variant: StrictStr | None = None
+    settings: dict[str, Any]
+    source: dict[str, Any]
+
+
 class EmailTablesRequest(BaseModel):
     report_id: str
     source: str

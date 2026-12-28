@@ -47,6 +47,41 @@ class SourceAddOnTest(unittest.TestCase):
             )
         )
 
+    def test_json_table_reads_registered_source_without_an_http_request(self):
+        import dagster as dg
+
+        from tests.support.definitions import asset_definitions, load_report
+
+        source = {
+            "addon": {"id": "period_json", "settings": {"payload": '[{"a":{"b":42}}]'}}
+        }
+        table = {
+            "type": "json_table",
+            "depends_on": ["source:feed"],
+            "records_path": "payload",
+            "fields": {"answer": {"path": ["a", "b"]}},
+            "target_table": "inputs.answers",
+        }
+        with (
+            patch.dict(os.environ, REPORT_WORKSPACE_ROOT=str(self.root / "workspaces")),
+            patch("requests.adapters.HTTPAdapter.send") as send,
+        ):
+            loaded = load_report(
+                self.root,
+                report_id="demo",
+                sources={"feed": source},
+                steps={"answers": table},
+            )
+            self.assertTrue(
+                dg.materialize(
+                    asset_definitions(loaded), partition_key="2026-10-01"
+                ).success
+            )
+            send.assert_not_called()
+        book = load_workbook(self.root / "storage/inputs/2026-10/answers.xlsx")
+        self.assertEqual(list(book.active.values), [("answer",), (42,)])
+        book.close()
+
     def test_fetch_uses_resolved_source_name_once(self):
         registry = load_registry()
         entry = registry.get("period_json")
