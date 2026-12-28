@@ -40,11 +40,10 @@ def publish_input(
             connection.execute(
                 f"CREATE OR REPLACE TABLE {destination} AS SELECT {projection} FROM _import_source"
             )
+            preview = workspace.inputs_dir / f"{asset_name}.xlsx"
+            count = export_table(connection, target_table, preview)
             connection.execute("COMMIT")
         except Exception:
             connection.execute("ROLLBACK")
             raise
-        # Export after commit; an export failure requires a rerun of this asset.
-        preview = workspace.inputs_dir / f"{asset_name}.xlsx"
-        count = export_table(connection, target_table, preview)
     return preview, count

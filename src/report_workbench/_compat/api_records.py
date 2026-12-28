@@ -1,7 +1,7 @@
-"""Compatibility alias for report_workbench.ingestion.http.records."""
+"""Compatibility alias for report_workbench.ingestion.json_records."""
 
 import sys
 
-from report_workbench.ingestion.http import records
+from report_workbench.ingestion import json_records as records
 
 sys.modules[__name__] = records

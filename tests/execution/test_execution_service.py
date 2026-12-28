@@ -352,6 +352,67 @@ class ExecutionServiceTest(unittest.TestCase):
         with self.assertRaises(UpstreamRebuildRequired):
             self.service.launch("monthly_sales", "2026-10", asset_id="report")
 
+    def test_preview_uses_verified_source_without_network_or_table(self):
+        from report_workbench.outputs.artifacts import ArtifactStore
+        from report_workbench.outputs.layout import OutputPolicy
+        from report_workbench.outputs.transactions import checksum
+
+        draft = self.workspace.report("monthly_sales")
+        source = {"api": {"url": "https://example.test/orders"}}
+        draft["configuration"]["sources"]["feed"] = source
+        self.workspace.save("monthly_sales", draft)
+        settings = {
+            "type": "json_table",
+            "target_table": "inputs.detail",
+            "depends_on": ["source:feed"],
+            "fields": {"id": "INTEGER", "item": {"path": ["items"]}},
+            "expand": ["items"],
+        }
+
+        def preview():
+            return self.service.preview_json(
+                "monthly_sales", "local", "2026-10", None, settings, source
+            )
+
+        with self.assertRaises(ValueError):
+            preview()
+        self.api.get_run.return_value = self.native("SUCCESS")
+        launch = self.service.launch("monthly_sales", "2026-10", asset_id="source:feed")
+        policy = OutputPolicy(self.workspace.root / "external")
+        path = policy.file_path("monthly_sales", "2026-10", "sources", "feed.json")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b'[{"id":1,"items":[1,2]},{"id":2,"items":[]}]')
+        ArtifactStore(self.workspace.root).publish(
+            policy,
+            "monthly_sales",
+            "2026-10",
+            "local",
+            "source:feed",
+            launch["id"],
+            [("sources", path)],
+        )
+        self.api.events.return_value = EventPage(
+            [
+                {
+                    "step_key": "monthly_sales__sources__feed",
+                    "event_type": "STEP_SUCCESS",
+                    "time": time.time(),
+                    "output_version": checksum(path),
+                }
+            ],
+            "success",
+            False,
+        )
+        self.service.runs()
+        with patch("requests.adapters.HTTPAdapter.send") as send:
+            self.assertEqual(preview()["output_rows"], 3)
+            settings["keep_empty"] = False
+            self.assertEqual(preview()["output_rows"], 2)
+            path.write_bytes(b"[]")
+            with self.assertRaises((ValueError, FileNotFoundError)):
+                preview()
+            send.assert_not_called()
+
     def test_api_authentication_is_private_and_changes_invalidate_saved_tables(self):
         auth = self.workspace.root / "checkout/api_authenticator.py"
         auth.parent.mkdir()
@@ -363,9 +424,12 @@ class ExecutionServiceTest(unittest.TestCase):
         )
         draft = self.workspace.report("monthly_sales")
         steps = draft["configuration"]["steps"]
+        draft["configuration"]["sources"]["feed"] = {
+            "api": {"url": "https://sales.example.com/orders"}
+        }
         steps["orders"] = {
-            "type": "api_table",
-            "url": "https://sales.example.com/orders",
+            "type": "json_table",
+            "depends_on": ["source:feed"],
             "target_table": "inputs.orders",
         }
         steps["report"].update(depends_on=["orders"], publication_mode="strict")
@@ -375,16 +439,24 @@ class ExecutionServiceTest(unittest.TestCase):
         self.assertEqual(self.service.runs()[0]["status"], "SUCCESS")
 
         auth.write_text("AUTH = ('user', 'sentinel-secret')")
-        launch = self.service.launch("monthly_sales", "2026-10", asset_id="orders")
+        launch = self.service.launch(
+            "monthly_sales", "2026-10", asset_ids=("source:feed", "orders")
+        )
         self.api.events.return_value = EventPage(
             [
+                {
+                    "step_key": "monthly_sales__sources__feed",
+                    "event_type": "STEP_SUCCESS",
+                    "time": time.time(),
+                    "output_version": "json-file",
+                },
                 {
                     "step_key": "monthly_sales__orders",
                     "event_type": "STEP_SUCCESS",
                     "time": time.time(),
                     "output_version": "example",
                     "table_schema": {"table": "inputs.orders", "columns": ["id"]},
-                }
+                },
             ],
             "success",
             False,

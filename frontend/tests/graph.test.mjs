@@ -38,7 +38,7 @@ test('node actions share workflow stages and keep network detection independent'
     source: ['Workbook source', 'Sources'],
     excel_table: ['Import workbook data', 'Extraction'],
     email_table: ['Import email table', 'Extraction'],
-    api_table: ['Import API table', 'Extraction'],
+    json_table: ['JSON Table', 'Extraction'],
     dbt_table: ['Transform with SQL', 'Processing'],
     excel_report: ['Build Excel report', 'Reports'],
   });
@@ -52,10 +52,18 @@ test('node actions share workflow stages and keep network detection independent'
   assert.equal(graph.isNetworkSource({ type: 'excel_table', settings: { source_path: String.raw`\\server\share\book.xlsx` } }), false);
 });
 
-test('API import starts a graph and feeds both SQL and reports', () => {
+test('API sources and JSON add-ons feed JSON tables, SQL and reports', () => {
   const config = sample();
-  config.steps.orders = { type: 'api_table' };
+  config.steps.orders = { type: 'json_table' };
+  config.sources.feed = { api: { url: 'https://example.test/orders' } };
+  config.sources.other = { addon: { id: 'data' } };
   assert.throws(() => connect(config, 'raw', 'orders'), /accepts/);
+  assert.throws(() => connect(config, 'source:feed', 'raw'), /accepts/);
+  connect(config, 'source:other', 'orders');
+  connect(config, 'source:feed', 'orders');
+  graph.renameNode(config, 'source:feed', 'sales');
+  assert.deepEqual(config.sources.sales, { api: { url: 'https://example.test/orders' } });
+  assert.deepEqual(config.steps.orders.depends_on, ['source:sales']);
   connect(config, 'orders', 'summary');
   connect(config, 'orders', 'report');
   assert.deepEqual(config.steps.summary.depends_on, ['raw', 'orders']);
@@ -148,18 +156,19 @@ test('layout follows dependency levels and removal cleans dependent connections'
 
 test('arrange groups stages even with independent nodes, unequal branches and a direct report', () => {
   const config = sample();
+  config.sources.feed = { api: {} };
   config.sources.inbox = { outlook: {} };
   config.sources.file = { attachment: { mail: 'inbox' } };
   Object.assign(config.steps, {
     late: { type: 'excel_table', source: 'file' },
-    api: { type: 'api_table' },
+    api: { type: 'json_table', depends_on: ['source:feed'] },
     direct: { type: 'excel_report', depends_on: ['api'] },
     total: { type: 'dbt_table', depends_on: ['summary'] },
     custom: { type: 'normalize' },
   });
   const positions = layoutFor(config);
   const bands = graph.stageBands(nodesFor(config), positions);
-  assert.deepEqual(bands.map(b => [b.stage, b.count]), [['Sources', 3], ['Extraction', 4], ['Processing', 3], ['Reports', 2]]);
+  assert.deepEqual(bands.map(b => [b.stage, b.count]), [['Sources', 4], ['Extraction', 4], ['Processing', 3], ['Reports', 2]]);
   for (const { source, target } of edgesFor(config)) assert.ok(positions[source].x < positions[target].x);
   assert.ok(positions.late.x < positions.custom.x);
   assert.ok(positions.total.x < positions.direct.x);
@@ -170,9 +179,9 @@ test('arrange groups stages even with independent nodes, unequal branches and a 
   assert.deepEqual(layoutFor(config), positions);
 });
 
-test('an API table can feed a report without a source or processing stage', () => {
+test('a direct workbook import can feed a report without separate source or processing stages', () => {
   const config = { steps: {
-    orders: { type: 'api_table' },
+    orders: { type: 'excel_table', source_path: 'orders.xlsx' },
     report: { type: 'excel_report', depends_on: ['orders'] },
   } };
   const before = structuredClone(config);

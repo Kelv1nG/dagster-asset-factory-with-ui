@@ -663,7 +663,8 @@ test('node name hints follow the selected type without filling in a name', async
       'source:attachment': 'attachment',
       excel_table: 'raw_data',
       email_table: 'email_data',
-      api_table: 'api_data',
+      'source:api': 'source_api',
+      json_table: 'json_data',
       dbt_table: 'transformed_data',
       excel_report: 'output_report',
     })) {
@@ -697,8 +698,8 @@ test('canvas stages group actions and neutral cards show specific types and outp
     assert.deepEqual([...app.document.querySelectorAll('.choice-group')].map(group => [
       group.getAttribute('aria-label'), ...[...group.querySelectorAll('[data-add]')].map(button => button.textContent),
     ]), [
-      ['Sources', 'Workbook source', 'Outlook Mail', 'Outlook Attachment'],
-      ['Extraction', 'Import workbook data', 'Import email table', 'Import API table'],
+      ['Sources', 'Workbook source', 'Outlook Mail', 'Outlook Attachment', 'API Source'],
+      ['Extraction', 'Import workbook data', 'Import email table', 'JSON Table'],
       ['Processing', 'Transform with SQL'],
       ['Reports', 'Build Excel report'],
     ]);
@@ -1348,53 +1349,68 @@ test('new workbook nodes keep the original filename and existing nodes can choos
   } finally { app.close(); }
 });
 
-test('API settings survive save and reopen without exposing authentication', async () => {
+test('API source and independent JSON tables save separately and preview without fetching', async () => {
   const app = await openApp();
-  try {
+  const add = async (type, name) => {
     await app.click('#add-step');
-    await app.click('[data-add="api_table"]');
-    app.byId('new-name').value = 'orders';
-    app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    await app.click(`[data-add="${type}"]`);
+    await editInput(app, '#new-name', name);
     app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
-    await waitFor(() => app.document.querySelector('[data-node="orders"]'));
+    await waitFor(() => app.document.querySelector(`[data-node="${type.startsWith('source:') ? 'source:' : ''}${name}"]`));
+  };
+  try {
+    await add('source:api', 'feed');
     const inspector = app.byId('inspector');
-    assert.match(inspector.textContent, /fetches JSON and extracts a table/i);
     assert.doesNotMatch(inspector.textContent, /authenticator|credentials|authentication/i);
-    assert.equal(inspector.querySelector('[data-group="api-advanced"]').open, false);
-    assert.equal(app.document.querySelector('[data-node="orders"] .port-in'), null);
-    assert.equal(inspector.querySelector('[data-dependency]'), null);
-    await editSetting(app, 'url', 'https://sales.example.com/orders', 'input');
-    await app.click('#save');
-    await waitFor(() => app.report.configuration.steps.orders);
-    assert.deepEqual(JSON.parse(JSON.stringify(app.report.configuration.steps.orders)), {
-      type: 'api_table', url: 'https://sales.example.com/orders', target_table: 'inputs.orders',
-    });
-    assert.equal(app.calls.some(call => call.url === '/api/trusted-origins'), false);
-    assert.equal(inspector.querySelector('[data-trust-origin]'), null);
-    await editSetting(app, 'url', 'https://sales.example.com/recent', 'input');
-    assert.equal(inspector.querySelector('[data-trust-origin]'), null);
-    await app.click('[data-group="api-advanced"] summary');
-    assert.ok(inspector.textContent.includes('data.records'));
+    assert.equal(app.document.querySelector('[data-node="source:feed"] .port-in'), null);
+    assert.equal(inspector.querySelector('[data-field="filename_mode"]'), null);
+    assert.equal(inspector.querySelector('[data-field="target_table"]'), null);
     assert.ok(inspector.textContent.includes('{"limit":"100"}'));
-    await editSetting(app, 'records_path', 'data.orders', 'input');
+    await editSetting(app, 'url', 'https://sales.example.com/orders', 'input');
     await editSetting(app, 'params', '{"region":2}');
     await app.click('#save');
-    assert.equal(app.report.configuration.steps.orders.records_path, undefined);
+    assert.equal(app.report.configuration.sources.feed, undefined);
     await editSetting(app, 'params', '{"region":"North"}');
-    await editSetting(app, 'fields', '{"id":"VARCHAR","items":"JSON"}');
     await app.click('#save');
-    await waitFor(() => app.report.configuration.steps.orders.fields);
-    const step = app.report.configuration.steps.orders;
-    assert.equal(step.records_path, 'data.orders');
-    assert.equal(step.params.region, 'North');
-    assert.equal(step.fields.items, 'JSON');
-    await app.click('[aria-label="Configure raw"]');
+    await waitFor(() => app.report.configuration.sources.feed);
+    assert.equal(app.report.configuration.sources.feed.api.params.region, 'North');
+    await add('json_table', 'orders');
+    assert.ok(app.document.querySelector('[data-node="orders"] .port-in'));
+    assert.equal(inspector.querySelector('[data-field="url"]'), null);
+    assert.ok(inspector.textContent.includes('data.records'));
+    await editSetting(app, 'records_path', 'data.orders', 'input');
+    await editSetting(app, 'fields', '{"id":"VARCHAR","items":"JSON"}');
+    await add('json_table', 'detail');
+    await editSetting(app, 'records_path', 'data.orders', 'input');
+    await editSetting(app, 'fields', '{"id":"VARCHAR","sku":{"path":["items","sku"]}}');
+    await editSetting(app, 'expand', '["items"]');
+    await app.click('[data-field="keep_empty"]');
+    await app.click('#save');
+    await waitFor(() => app.report.configuration.steps.detail);
+    const {orders, detail} = app.report.configuration.steps;
+    assert.equal(orders.depends_on[0], 'source:feed');
+    assert.equal(detail.depends_on[0], 'source:feed');
+    assert.equal(orders.fields.items, 'JSON');
+    assert.equal(orders.expand, undefined);
+    assert.equal(detail.expand[0], 'items');
+    assert.equal(detail.keep_empty, false);
+    const fetch = app.window.fetch;
+    app.window.fetch = async (url, options) => {
+      if (url !== '/api/json-preview') return fetch(url, options);
+      assert.equal(JSON.parse(options.body).settings.fields.sku.path[1], 'sku');
+      return {ok:true,json:async()=>({revision:'abc123',input_rows:2,output_rows:3,cells:6,repeated_bytes:4,columns:['id','sku']})};
+    };
+    await app.click('[data-json-preview]');
+    await waitFor(() => inspector.textContent.includes('abc123'));
+    assert.match(inspector.textContent, /1.5.*×/);
     await app.click('[aria-label="Configure orders"]');
-    assert.equal(app.byId('inspector').querySelector('[data-field="records_path"]').value, 'data.orders');
+    assert.equal(inspector.querySelector('[data-field="records_path"]').value, 'data.orders');
+    assert.ok(!inspector.textContent.includes('abc123'));
+    await app.click('[aria-label="Configure feed"]');
     await editSetting(app, 'url', 'https://other.example.com/orders', 'input');
     assert.equal(inspector.querySelector('[data-trust-origin]'), null);
     await app.click('#save');
-    await waitFor(() => app.report.configuration.steps.orders.url === 'https://other.example.com/orders');
+    await waitFor(() => app.report.configuration.sources.feed.api.url === 'https://other.example.com/orders');
     assert.equal(app.calls.some(call => call.url === '/api/trusted-origins'), false);
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
@@ -2780,7 +2796,7 @@ test('Add node menu remains usable when the canvas is short', async () => {
     assert.equal(app.window.getComputedStyle(menu).position, 'fixed');
     assert.equal(app.window.getComputedStyle(menu).overflowY, 'auto');
     assert.equal(menu.style.maxHeight, '98px');
-    assert.equal(menu.querySelectorAll('button').length, 8);
+    assert.equal(menu.querySelectorAll('button').length, 9);
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });
@@ -3272,11 +3288,12 @@ test('E3 links request errors only to available report controls', async () => {
 test('E4 opens API, SQL, email, template and Excel conversion settings for the affected asset', async () => {
   const app = await openApp(undefined, undefined, undefined, {
     mailSources: {
+      feed: { api: { url: 'https://example.test/orders' } },
       closing: { outlook: { folder: 'Inbox', subject: ['Closing'] } },
       totals: { attachment: { mail: 'closing', filename: 'totals.xlsx', output_filename: 'totals.xlsx' } },
     },
     steps: {
-      orders: { type: 'api_table', url: 'https://example.test/orders', target_table: 'inputs.orders' },
+      orders: { type: 'json_table', depends_on: ['source:feed'], target_table: 'inputs.orders' },
       prices: { type: 'email_table', depends_on: [], required_headers: ['Item', 'Price'], target_table: 'inputs.prices' },
     },
   });
@@ -3287,6 +3304,8 @@ test('E4 opens API, SQL, email, template and Excel conversion settings for the a
       ['source:closing', 'outlook.folder', '[data-field="folder"]'],
       ['source:totals', 'attachment.filename', '[data-field="filename"]'],
       ['source:totals', 'attachment.fallback_path', '[data-field="fallback_path"]'],
+      ['source:feed', 'url', '[data-field="url"]'],
+      ['source:feed', 'params', '[data-field="params"]'],
       ['orders', 'records_path', '[data-field="records_path"]'],
       ['orders', 'fields', '[data-field="fields"]'],
       ['raw', 'column_types', '[data-field="column_types"]'],

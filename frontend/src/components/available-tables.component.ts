@@ -34,7 +34,7 @@ export class AvailableTablesComponent {
     const single = (step?.type === 'dbt_table' && step.expected_output === 'single_row')
       || (step?.type === 'excel_table' && step.individual_values != null);
     const mode = step && excelSelectionMode(step);
-    const configured: string[] = step?.type === 'api_table' ? Object.keys(step.fields || {})
+    const configured: string[] = step?.type === 'json_table' ? Object.keys(step.fields || {})
       : step?.type === 'email_table'
       ? (step.mappings?.map(column => column.output || column.source) ?? step.required_headers)
       : step?.type === 'excel_table' ? excelOutputColumns(mode, step[mode]) : [];

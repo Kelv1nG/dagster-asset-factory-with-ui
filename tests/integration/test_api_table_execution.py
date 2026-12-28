@@ -1,4 +1,4 @@
-"""The API input is a real root asset, reusable by SQL and Excel."""
+"""Exercise a shared API source, independent JSON extractions, SQL and Excel."""
 
 import os
 import shutil
@@ -16,10 +16,17 @@ from tests.report_helpers import BUNDLE
 from tests.support.definitions import load_report, source_step
 from tests.support.http_source import URL, response
 
+SOURCES = {
+    "feed": {
+        "api": {
+            "url": URL,
+            "params": {"month": "{{ reporting_period.calendar_start:YYYY-MM }}"},
+        }
+    }
+}
 STEP = {
-    "type": "api_table",
-    "url": URL,
-    "params": {"month": "{{ reporting_period.calendar_start:YYYY-MM }}"},
+    "type": "json_table",
+    "depends_on": ["source:feed"],
     "target_table": "inputs.orders",
 }
 
@@ -59,8 +66,23 @@ class ApiExecutionTests(unittest.TestCase):
             loaded = load_report(
                 self.root,
                 report_id="sales",
+                sources=SOURCES,
                 steps={
                     "orders": STEP,
+                    "detail": {
+                        **STEP,
+                        "target_table": "inputs.detail",
+                        "expand": ["items"],
+                        "fields": {
+                            "id": "VARCHAR",
+                            "item": {"path": ["items"], "type": "INTEGER"},
+                        },
+                    },
+                    "ids": {
+                        **STEP,
+                        "target_table": "inputs.ids",
+                        "fields": {"id": "VARCHAR"},
+                    },
                     "summary": {
                         "type": "dbt_table",
                         "dbt_model": "summary",
@@ -88,10 +110,15 @@ class ApiExecutionTests(unittest.TestCase):
             dg.materialize(
                 assets,
                 partition_key="2026-10-01",
-                selection=[dg.AssetKey(["sales", "report"])],
+                selection=[
+                    dg.AssetKey(["sales", "detail"]),
+                    dg.AssetKey(["sales", "report"]),
+                ],
             )
             self.assertEqual(send.call_count, 1)
         for file, cell, expected in (
+            ("inputs/2026-10/detail.xlsx", "B3", 2),
+            ("inputs/2026-10/ids.xlsx", "A2", "A1"),
             ("inputs/2026-10/orders.xlsx", "B2", "[1,2]"),
             ("processed/2026-10/summary.xlsx", "A2", 1),
             ("reports/2026-10/report.xlsx", "A1", "A1"),
@@ -100,12 +127,50 @@ class ApiExecutionTests(unittest.TestCase):
             self.assertEqual(book.active[cell].value, expected)
             book.close()
 
+    def test_source_without_table_preserves_all_branches(self):
+        loaded = load_report(self.root, report_id="sales", sources=SOURCES, steps={})
+        assets = [a for a in loaded.assets or [] if isinstance(a, dg.AssetsDefinition)]
+        body = b'{"orders":[{"id":1}],"customers":[{"id":2}]}'
+        with patch(
+            "requests.adapters.HTTPAdapter.send", return_value=response(body)
+        ) as send:
+            self.assertTrue(dg.materialize(assets, partition_key="2026-10-01").success)
+            send.assert_called_once()
+        self.assertEqual(
+            (self.root / "storage/sources/2026-10/feed.json").read_bytes(), body
+        )
+
+    def test_api_source_rejects_invalid_settings(self):
+        for invalid in (
+            {"auth": "inline"},
+            {"authenticator": None},
+            {"headers": {}},
+            {"url": "http://bad.test"},
+            {"params": {"": "value"}},
+            {"records_path": "data.items"},
+        ):
+            with (
+                self.subTest(invalid=invalid),
+                self.assertRaises(ComponentTreeException),
+            ):
+                load_report(
+                    self.root,
+                    report_id="sales",
+                    sources={"feed": {"api": {"url": URL, **invalid}}},
+                    steps={"orders": STEP},
+                )
+
     def test_invalid_settings(self):
         for override in (
             {"auth": "inline"},
             {"authenticator": None},
             {"headers": {}},
             {"depends_on": ["source:book"]},
+            {"depends_on": []},
+            {"depends_on": ["source:feed", "source:feed"]},
+            {"depends_on": ["raw"]},
+            {"expand": ["items"]},
+            {"row_limit": 100001},
             {"url": "http://bad.test"},
             {"target_table": "inputs.sales"},
         ):
@@ -116,6 +181,7 @@ class ApiExecutionTests(unittest.TestCase):
                 load_report(
                     self.root,
                     report_id="sales",
+                    sources=SOURCES,
                     steps={
                         "raw": source_step(target_table="inputs.sales"),
                         "orders": {**STEP, **override},
@@ -123,7 +189,9 @@ class ApiExecutionTests(unittest.TestCase):
                 )
 
     def test_public_import_skips_saved_credentials(self):
-        loaded = load_report(self.root, report_id="sales", steps={"orders": STEP})
+        loaded = load_report(
+            self.root, report_id="sales", sources=SOURCES, steps={"orders": STEP}
+        )
         assets = [a for a in loaded.assets or [] if isinstance(a, dg.AssetsDefinition)]
         with (
             patch(
@@ -143,7 +211,9 @@ class ApiExecutionTests(unittest.TestCase):
         book.close()
 
     def test_broken_authenticator_is_scoped(self):
-        loaded = load_report(self.root, report_id="sales", steps={"orders": STEP})
+        loaded = load_report(
+            self.root, report_id="sales", sources=SOURCES, steps={"orders": STEP}
+        )
         assets = [a for a in loaded.assets or [] if isinstance(a, dg.AssetsDefinition)]
         for code in ("AUTH = None", "raise RuntimeError('sentinel-secret')"):
             self.auth.write_text(code)
@@ -152,7 +222,7 @@ class ApiExecutionTests(unittest.TestCase):
                     assets, partition_key="2026-10-01", raise_on_error=False
                 )
                 self.assertFalse(result.success)
-                failure = result.failure_data_for_node("sales__orders")
+                failure = result.failure_data_for_node("sales__sources__feed")
                 assert failure is not None
                 error = str(failure.error)
                 self.assertIn("authentication is unavailable", error)
@@ -161,18 +231,24 @@ class ApiExecutionTests(unittest.TestCase):
 
     def test_api_revision_changes(self):
         step = {**STEP, "fields": {"id": "VARCHAR", "items": "JSON"}}
-        report = {"configuration": {"steps": {"orders": step}}, "path": str(self.root)}
+        source = {"api": {"url": URL}}
+        report = {
+            "configuration": {"sources": {"feed": source}, "steps": {"orders": step}},
+            "path": str(self.root),
+        }
 
         def revision(digest):
             return node_revisions(report, None, api_authenticator_digest=digest)[
-                "orders"
+                "source:feed"
             ]
 
         before = revision("first")
         self.assertNotEqual(before, revision(None))
         self.assertNotEqual(before, revision("other"))
+        original = node_revisions(report, None)["orders"]
         step["fields"] = {"items": "JSON", "id": "VARCHAR"}
-        self.assertNotEqual(before, revision("first"))
+        self.assertEqual(before, revision("first"))
+        self.assertNotEqual(original, node_revisions(report, None)["orders"])
         swapped = revision("first")
-        step["url"] = URL + "/recent"
+        source["api"]["url"] = URL + "/recent"
         self.assertNotEqual(swapped, revision("first"))

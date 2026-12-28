@@ -10,6 +10,7 @@ from report_workbench.api.schemas import (
     CopyReportRequest,
     CreateReportRequest,
     EmailTablesRequest,
+    JsonPreviewRequest,
     Location,
     ReportDraft,
 )
@@ -19,6 +20,13 @@ from report_workbench.execution.context import ReportWorkspace
 from report_workbench.ingestion.outlook.publication import saved_mail_body
 
 router = APIRouter(prefix="/api", tags=["Reports"])
+
+
+@router.post(
+    "/json-preview", summary="Estimate a JSON Table from its last verified source"
+)
+def json_preview(request: JsonPreviewRequest, workspace: WorkspaceDependency) -> dict:
+    return workspace.execution.preview_json(**request.model_dump())
 
 
 @router.post(

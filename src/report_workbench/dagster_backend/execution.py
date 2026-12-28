@@ -19,6 +19,7 @@ from report_workbench.dagster_backend.checks import (
 )
 from report_workbench.dagster_backend.freshness import (
     input_plan,
+    invalid_reason,
     node_revisions,
     selection_plans,
 )
@@ -144,6 +145,80 @@ class ExecutionService:
                 entry["status"] not in TERMINAL for entry in self.entries()
             )
 
+    def preview_json(
+        self,
+        report_id: str,
+        location: str,
+        month: str,
+        variant: str | None,
+        settings: dict,
+        source: dict,
+    ) -> dict:
+        """Use only a current, registered snapshot. Never fetch during preview."""
+        from report_workbench.components.json_table import JsonTableStep
+        from report_workbench.outputs.transactions import checksum
+
+        with self.mutation_lock:
+            if self.busy():
+                raise RunSlotBusy("Wait for the active run before previewing JSON")
+            report = self.library.read(report_id, location)
+            config = report["configuration"]
+            validate_run_period(month, config.get("period_type", "monthly"))
+            validate_run_variant(config.get("variants", []), variant)
+            step = JsonTableStep.model_validate(settings)
+            parent = step.depends_on[0]
+            if (
+                not parent.startswith("source:")
+                or config.get("sources", {}).get(parent[7:]) != source
+            ):
+                raise ValueError("Save and run the selected JSON source first.")
+            state = self.projection.read(
+                {
+                    "report_id": report_id,
+                    "report_location": location,
+                    "month": month,
+                    "variant": variant,
+                }
+            )
+            revisions = node_revisions(
+                report,
+                self.library.addons.digest,
+                api_authenticator_digest=authenticator_digest()
+                if source.get("api")
+                else None,
+            )
+            if invalid_reason(state, {"node_revisions": revisions}, False)(parent):
+                raise ValueError(
+                    "Run the JSON source for this period and variant before previewing."
+                )
+            period = ReportPeriod.parse(month)
+            scope = ReportWorkspace(
+                self.root / "workspaces",
+                report_id,
+                datetime.combine(period.start, midnight.min),
+                datetime.combine(period.end, midnight.min),
+                period_type=period.period_type,
+                report_location=location,
+                variant=variant,
+            )
+            artifact = ArtifactStore(self.root).published_file(scope, parent, "sources")
+            fingerprint = state["validated"][parent].get("fingerprint")
+            if (
+                artifact.type != "json"
+                or not fingerprint
+                or checksum(artifact.path) != fingerprint
+            ):
+                raise ValueError("Refresh the JSON source before previewing.")
+            result = step.extract(artifact.path)
+            return {
+                "revision": fingerprint[:12],
+                "input_rows": result.input_rows,
+                "output_rows": result.frame.height,
+                "cells": result.frame.height * result.frame.width,
+                "repeated_bytes": result.repeated_bytes,
+                "columns": result.frame.columns,
+            }
+
     def preview_check(
         self,
         report_id: str,
@@ -182,7 +257,7 @@ class ExecutionService:
                 report,
                 self.library.addons.digest,
                 api_authenticator_digest=authenticator_digest()
-                if any(step["type"] == "api_table" for step in config["steps"].values())
+                if any(s.get("api") for s in config.get("sources", {}).values())
                 else None,
             )
             checks = plan_checks(config, set(), (asset_id, check_name))
@@ -406,7 +481,7 @@ class ExecutionService:
                 keys = prepared.asset_keys
             auth_digest = (
                 authenticator_digest()
-                if any(step["type"] == "api_table" for step in config["steps"].values())
+                if any(s.get("api") for s in config.get("sources", {}).values())
                 else None
             )
             revisions = node_revisions(
@@ -426,6 +501,12 @@ class ExecutionService:
             context = {"configuration": config, "node_revisions": revisions}
             if selection is not None:
                 plans = selection_plans(self.projection.read(scope), context, selection)
+            elif not only and asset_id and selected.get("type") == "json_table":
+                plans = selection_plans(
+                    self.projection.read(scope),
+                    context,
+                    resolve_selection(config, (asset_id,)),
+                )
             elif not only and asset_id and selected.get("depends_on"):
                 plan = input_plan(
                     self.projection.read(scope),

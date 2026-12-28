@@ -1,15 +1,12 @@
 """One bounded HTTPS request. Never include transport or provider errors in run history."""
 
-import json
-from decimal import Decimal
 from urllib.parse import urlsplit
 
 import requests
 
 from report_workbench.domain.issues import IssueError, WorkbenchIssue
 from report_workbench.ingestion.http.authentication import RequestAuth
-
-MAX_BYTES = 10 * 1024 * 1024
+from report_workbench.ingestion.json_document import MAX_BYTES, parse_json
 
 _PAGINATION = WorkbenchIssue(
     "api.pagination",
@@ -82,17 +79,6 @@ def origin(url: str) -> str:
     return f"https://{host}{port}"
 
 
-def _unique(pairs: list[tuple[str, object]]) -> dict:
-    result = dict(pairs)
-    if len(result) != len(pairs):
-        raise ValueError
-    return result
-
-
-def _invalid_number(_: str):
-    raise ValueError
-
-
 class _ApiSession(requests.Session):
     def __init__(self, url: str):
         super().__init__()
@@ -115,6 +101,19 @@ def _anonymous(request: requests.PreparedRequest) -> requests.PreparedRequest:
 
 
 def fetch_json(url: str, params: dict[str, str], *, auth: RequestAuth | None) -> object:
+    return _request(url, params, auth=auth)[0]
+
+
+def fetch_snapshot(
+    url: str, params: dict[str, str], *, auth: RequestAuth | None
+) -> bytes:
+    """Return the exact validated response body without rounding or re-encoding."""
+    return _request(url, params, auth=auth)[1]
+
+
+def _request(
+    url: str, params: dict[str, str], *, auth: RequestAuth | None
+) -> tuple[object, bytes]:
     url = validate_url(url)
     issue = WorkbenchIssue(
         "api.request",
@@ -163,12 +162,7 @@ def fetch_json(url: str, params: dict[str, str], *, auth: RequestAuth | None) ->
                         "Check that the endpoint returns UTF-8 JSON with unique keys and valid numbers.",
                         field_path="url",
                     )
-                    payload = json.loads(
-                        data.decode("utf-8-sig"),
-                        parse_float=Decimal,
-                        parse_constant=_invalid_number,
-                        object_pairs_hook=_unique,
-                    )
+                    payload = parse_json(data)
                     if isinstance(payload, dict) and (
                         payload.get("next")
                         or payload.get("next_cursor")
@@ -176,7 +170,7 @@ def fetch_json(url: str, params: dict[str, str], *, auth: RequestAuth | None) ->
                     ):
                         issue = _PAGINATION
                     else:
-                        return payload
+                        return payload, bytes(data)
     except requests.Timeout:
         issue = WorkbenchIssue(
             "api.timeout",
