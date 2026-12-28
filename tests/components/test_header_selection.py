@@ -635,6 +635,7 @@ class HeaderSelectionTest(unittest.TestCase):
         header = (
             "Sales {{ (reporting_period - 1M).calendar_end:MMDDYYYY }}"
             " - {{ reporting_period.business_end:MMDDYYYY }}"
+            ' ({{ run.quarter.label }}, {{ run.period.calendar_end | date("MMM D, YYYY") }})'
         )
         with tempfile.TemporaryDirectory() as root:
             source = Path(root) / "period.xlsx"
@@ -646,8 +647,8 @@ class HeaderSelectionTest(unittest.TestCase):
                 marker_header=header,
             )
             for month, marker_column, expected in (
-                (10, "D", "Sales 09302026 - 10302026"),
-                (11, "C", "Sales 10312026 - 11302026"),
+                (10, "D", "Sales 09302026 - 10302026 (Q4 2026, Oct 31, 2026)"),
+                (11, "C", "Sales 10312026 - 11302026 (Q4 2026, Nov 30, 2026)"),
             ):
                 with self.subTest(month=month):
                     scattered_source(source)

@@ -31,6 +31,7 @@ from report_workbench.reports.publication import (
     blocked_inputs,
     partial_filename,
 )
+from report_workbench.reports.run_values import run_values
 from report_workbench.runtime.filesystem import PROJECT_ROOT, project_path
 
 
@@ -84,8 +85,8 @@ class ExcelReportStep(dg.Model, dg.Resolvable):
         missing_output: Preserve unresolved output tags, blank them, or fail.
 
     Direct inputs appear under data.<asset_name> and their legacy schema.table
-    paths. The template also receives report_name, partition and run.variant
-    for variant reports.
+    paths. Templates also receive report_name, partition and run values
+    for the selected period, current and previous quarters and optional variant.
     """
 
     type: Literal["excel_report"] = "excel_report"
@@ -108,9 +109,8 @@ class ExcelReportStep(dg.Model, dg.Resolvable):
             "data": data,
             "report_name": workspace.report_name,
             "partition": workspace.period.key,
+            "run": run_values(workspace.period, workspace.variant),
         }
-        if workspace.variant is not None:
-            context["run"] = {"variant": workspace.variant}
         names = []
         for name in self.depends_on:
             if workspace.input_plan is not None:

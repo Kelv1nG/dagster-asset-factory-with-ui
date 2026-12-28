@@ -39,3 +39,9 @@ code {
 button span {
   color: var(--muted);
 }
+button .example {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  color: inherit;
+}

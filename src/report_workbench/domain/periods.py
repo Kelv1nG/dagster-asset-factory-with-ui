@@ -1,12 +1,23 @@
 """Calendar periods and the keys used for report databases and outputs."""
 
 import re
+from calendar import monthrange
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Literal
 
 PeriodType = Literal["daily", "monthly", "quarterly", "annual"]
 PERIOD_PATTERN = r"^[0-9]{4}(?:-[0-9]{2}(?:-[0-9]{2})?|-Q[1-4])?$"
+
+
+def quarter_bounds(day: date) -> tuple[date, date]:
+    """Inclusive bounds, including the quarter ending on date.max."""
+    first_month = ((day.month - 1) // 3) * 3 + 1
+    last_month = first_month + 2
+    return (
+        date(day.year, first_month, 1),
+        date(day.year, last_month, monthrange(day.year, last_month)[1]),
+    )
 
 
 @dataclass(frozen=True)

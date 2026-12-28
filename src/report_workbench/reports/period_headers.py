@@ -1,19 +1,26 @@
-"""Resolve a restricted reporting-period date language in Excel header text."""
+"""Resolve restricted runtime expressions in report settings."""
 
+import ast
 import re
 from calendar import monthrange
 from datetime import date
 
 import dagster as dg
+from excel_template_writer.date_formats import format_date, parse_date_format
 
 from report_workbench.domain.business_calendar import BusinessCalendar
 from report_workbench.domain.periods import ReportPeriod
-from report_workbench.domain.variants import validate_variant
 from report_workbench.outputs.layout import validate_workbook_filename
+from report_workbench.reports.run_values import RunValues, run_values
 
 _PLACEHOLDER = re.compile(r"\{\{(.*?)\}\}", re.DOTALL)
 _RUNTIME_START = re.compile(r"\{\{\s*(?:\(?\s*reporting_period\b|run\s*\.)", re.DOTALL)
-_VARIANT_EXPRESSION = re.compile(r"run\s*\.\s*variant")
+_RUN_EXPRESSION = re.compile(
+    r"run\s*\.\s*(?P<group>variant|period|quarter|previous_quarter)"
+    r"(?:\s*\.\s*(?P<field>[a-z_]+))?"
+    r"(?:\s*\|\s*date\s*\(\s*"
+    r"""(?P<format>"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*\))?"""
+)
 _EXPRESSION = re.compile(
     r"(?:reporting_period|\(\s*reporting_period\s*"
     r"(?P<sign>[+-])\s*(?P<months>[0-9]+)M\s*\))"
@@ -22,6 +29,32 @@ _EXPRESSION = re.compile(
 )
 _SEPARATORS = re.compile(r"[/ ._\-]*")
 _TOKEN = re.compile(r"YYYY|YY|MM|DD")
+
+
+def _run_text(expression: re.Match[str], values: RunValues) -> str:
+    """Only traverse the run mapping. Accept one literal date pattern."""
+    group, field = expression["group"], expression["field"]
+    value = values.get(group)
+    if group == "variant" and value is None:
+        raise ValueError("run.variant requires a selected variant")
+    if group == "previous_quarter" and value is None:
+        raise ValueError("previous quarter is outside years 1-9999")
+    if isinstance(value, dict) and field in value:
+        scalar = value[field]
+    elif isinstance(value, str) and field is None:
+        scalar = value
+    else:
+        raise ValueError("unsupported placeholder")
+    if expression["format"] is None:
+        return str(scalar)
+    if not isinstance(scalar, date):
+        raise TypeError("date filter requires a date field")
+    # Match the writer's quoted string escaping without evaluating expressions.
+    try:
+        pattern = ast.literal_eval(expression["format"])
+        return format_date(scalar, parse_date_format(pattern))
+    except (SyntaxError, ValueError) as error:
+        raise ValueError(f"invalid date format: {error}") from error
 
 
 def resolve_header_reference_template(
@@ -79,8 +112,7 @@ def resolve_period_header(
 ) -> str:
     """Inject formatted dates relative to the selected report period.
 
-    The grammar only permits reporting_period, an optional signed month offset,
-    a date rule, and date-format tokens. It never evaluates expression code.
+    Accept run fields and legacy reporting_period expressions with month offsets.
     """
     return _resolve_period_text(header, reporting_period, calendar, "header", variant)
 
@@ -163,14 +195,18 @@ def _resolve_period_text(
         return text
 
     parts: list[str] = []
+    values = None
     position = 0
     for placeholder in _PLACEHOLDER.finditer(value):
         parts.append(literal(value[position : placeholder.start()]))
         token = placeholder[1].strip()
-        if _VARIANT_EXPRESSION.fullmatch(token):
-            if variant is None:
-                raise fail("run.variant requires a selected variant")
-            parts.append(validate_variant(variant))
+        if run_expression := _RUN_EXPRESSION.fullmatch(token):
+            if values is None:
+                values = run_values(reporting_period, variant, calendar)
+            try:
+                parts.append(_run_text(run_expression, values))
+            except (TypeError, ValueError) as error:
+                raise fail(f"{error} in {placeholder[0]!r}") from error
             position = placeholder.end()
             continue
         expression = _EXPRESSION.fullmatch(token)

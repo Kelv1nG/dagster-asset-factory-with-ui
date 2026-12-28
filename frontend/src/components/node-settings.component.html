@@ -507,7 +507,8 @@
         @if (node.type === 'excel_report' && field.key === 'output_filename') {
           <p class="group-note"
             >Use an .xlsx filename. To include the report's business period end, enter
-            {{ 'Report_{{ reporting_period.business_end:YYYY-MM-DD }}.xlsx' }}.</p
+            {{ 'Report_{{ reporting_period.business_end:YYYY-MM-DD }}.xlsx' }}.
+            See <strong>Dates, quarters and variants</strong> below for more expressions.</p
           >
           @if (datedFilename && !hasDelivery) {
             @if (outputError) {

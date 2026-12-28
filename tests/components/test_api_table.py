@@ -147,6 +147,33 @@ class ApiTableTests(unittest.TestCase):
             )
             return meta
 
+    def test_api_source_resolves_quarter_end_and_variant_before_fetch(self):
+        workspace = replace(
+            self.workspace,
+            period_type="quarterly",
+            partition_start=datetime(2026, 7, 1, tzinfo=UTC),
+            partition_end=datetime(2026, 10, 1, tzinfo=UTC),
+        )
+        workspace.create()
+        source = ApiSource(
+            url=URL,
+            params={
+                "account": "{{ run.variant }}",
+                "endDate": "{{ run.period.calendar_end }}",
+                "quarter": "{{ run.quarter.key }}",
+                "month": '{{ run.quarter.calendar_end | date("MMM") }}',
+            },
+        )
+        with patch(
+            "requests.adapters.HTTPAdapter.send",
+            return_value=response(json.dumps(ORDERS).encode()),
+        ) as send:
+            source.fetch(workspace, "feed")
+        self.assertEqual(
+            send.call_args.args[0].url,
+            URL + "?account=East&endDate=2026-09-30&quarter=2026-Q3&month=Sep",
+        )
+
     def test_configured_url_is_used_immediately(self):
         for url in (URL, "https://elsewhere.example.com:8443/v2/orders"):
             with self.subTest(url=url):

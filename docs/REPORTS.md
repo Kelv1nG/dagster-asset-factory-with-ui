@@ -253,6 +253,11 @@ the response before replacing the JSON snapshot for that report, period and
 variant. Each JSON Table reads one saved source, including a compatible
 JSON source add-on, and publishes its own DuckDB table and inspection workbook.
 
+Use [run expressions](DATES.md) in API Source parameter values. For example,
+`{"account":"{{ run.variant }}","endDate":"{{ run.period.calendar_end }}"}`
+sends the selected variant and `2026-09-30` for a `2026-Q3` report.
+The source resolves these values once when fetching the snapshot.
+
 ```yaml
 sources:
   feed:
@@ -653,8 +658,8 @@ field inherits its app setting. The layout still includes `{report}`,
 `{period}`, and `{stage}`. The effective storage policy is pinned when a run
 starts.
 
-Excel Report filenames can use the same reporting period expressions as
-workbook paths. For example:
+Excel Report filenames accept the same [date, quarter and variant
+expressions](DATES.md) as workbook paths. For example:
 
 ```yaml
 output_filename: 'Sales_{{ reporting_period.business_end:YYYY-MM-DD }}.xlsx'
@@ -755,8 +760,11 @@ Use simple identifiers for both parts of each destination. Names beginning with
 `_` are private. Avoid schemas named `report_name`, `partition`, `run`, `true`,
 `false`, `none`, `null`, `and`, `or` or `not`. Use bracket access such as
 `{{ row["Sales amount"] }}` for column names with spaces. Alias private columns
-in SQL. The built-in values `report_name` and `partition`, plus `run.variant`
-when configured, are available even without any connected tables.
+in SQL. The built-in values `report_name`, `partition`, `run.period`,
+`run.quarter`, `run.previous_quarter` and, when configured, `run.variant`
+are available even without any connected tables. Open **Dates, quarters
+and variants** in Excel Report settings to copy [expressions](DATES.md)
+such as `{{ run.period.calendar_end | date("MMMM D, YYYY") }}`.
 
 ## SQL asset checks
 

@@ -59,6 +59,23 @@ class OutputSettingsTest(unittest.TestCase):
             Path(preview["delivery_path"]), self.root / "delivery/Sales_2026-10-30.xlsx"
         )
 
+    def test_quarter_and_date_filter_match_preview_and_delivery(self):
+        status, body = http(
+            self.app,
+            "/api/output-preview",
+            "POST",
+            {
+                "report_id": "monthly_sales",
+                "month": "2026-02",
+                "output_filename": '{{ run.quarter.label }} - {{ run.period.business_end | date("MMM D, YYYY") }}.xlsx',
+                "delivery_folder": str(self.root / "delivery"),
+            },
+        )
+        self.assertEqual(status, 200, body)
+        preview = json.loads(body)
+        for field in ("report_path", "delivery_path"):
+            self.assertEqual(Path(preview[field]).name, "Q1 2026 - Feb 27, 2026.xlsx")
+
     def test_dated_report_filename_cannot_introduce_a_folder(self):
         status, body = http(
             self.app,
