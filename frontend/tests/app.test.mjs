@@ -116,6 +116,7 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
     raw.column_types = { value: 'DOUBLE' };
   }
   if (options.importColumns) report.configuration.steps.raw.columns = options.importColumns;
+  if (options.steps) Object.assign(report.configuration.steps, options.steps);
   if (options.extraction) {
     delete report.configuration.steps.raw.columns;
     Object.assign(report.configuration.steps.raw, options.extraction);
@@ -3266,6 +3267,43 @@ test('E3 links request errors only to available report controls', async () => {
   } finally { app.close(); }
 });
 
+test('E4 opens API, SQL, email, template and Excel conversion settings for the affected asset', async () => {
+  const app = await openApp(undefined, undefined, undefined, {
+    mailSources: {
+      closing: { outlook: { folder: 'Inbox', subject: ['Closing'] } },
+      totals: { attachment: { mail: 'closing', filename: 'totals.xlsx', output_filename: 'totals.xlsx' } },
+    },
+    steps: {
+      orders: { type: 'api_table', url: 'https://example.test/orders', target_table: 'inputs.orders' },
+      prices: { type: 'email_table', depends_on: [], required_headers: ['Item', 'Price'], target_table: 'inputs.prices' },
+    },
+  });
+  try {
+    await app.click('#run');
+    for (const [asset, path, selector] of [
+      ['source:sales_pack', 'path', '[data-field="path"]'],
+      ['source:closing', 'outlook.folder', '[data-field="folder"]'],
+      ['source:totals', 'attachment.filename', '[data-field="filename"]'],
+      ['source:totals', 'attachment.fallback_path', '[data-field="fallback_path"]'],
+      ['orders', 'records_path', '[data-field="records_path"]'],
+      ['orders', 'fields', '[data-field="fields"]'],
+      ['raw', 'column_types', '[data-field="column_types"]'],
+      ['summary', 'sql', '#model-sql'],
+      ['summary', 'expected_output', '[data-field="expected_output"]'],
+      ['prices', 'occurrence', '[data-field="occurrence"]'],
+      ['prices', 'mappings.1.data_type', '[data-field="type-1"]'],
+      ['report', 'template_path', '[data-field="template_path"]'],
+    ]) {
+      await failImport(app, path, asset);
+      await app.click('#run-detail .open-node');
+      const target = app.byId('inspector').querySelector(selector);
+      assert.ok(target && app.document.activeElement === target, path);
+      if (target.closest('details')) assert.equal(target.closest('details').open, true);
+    }
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
 test('bottom tabs separate run activity from diagnostics and support keyboard navigation', async () => {
   const files = [{ name: 'monthly_sales.xlsx', stage: 'reports', path: '/report.xlsx', url: '/api/output-files/report' }];
   const app = await openApp(undefined, undefined, undefined, {
@@ -3526,9 +3564,17 @@ test('Excel report delivery previews the copy and retries a failed delivery from
     }] });
     await app.poll();
     await waitFor(() => app.byId('run-detail')?.textContent.includes('Delivery failed'));
+    assert.match(app.byId('run-detail').textContent, /Folder unavailable/);
+    app.runs[0].deliveries[0].issue = { severity: 'warning', code: 'delivery.folder',
+      title: 'Delivery folder unavailable', message: 'The folder could not be reached.', suggestion: 'Check the network.' };
+    await app.poll();
+    assert.match(app.byId('run-detail').textContent, /Check the network/);
+    assert.doesNotMatch(app.byId('run-detail').textContent, /Folder unavailable/);
+    assert.equal(app.document.querySelector('.issue-count'), null);
     const retry = [...app.byId('run-detail').querySelectorAll('button')].find(button => button.textContent === 'Retry delivery');
     retry.click();
     await waitFor(() => app.byId('run-detail').textContent.includes('Delivered'));
+    assert.doesNotMatch(app.byId('run-detail').textContent, /Check the network/);
     assert.ok(app.calls.some(call => call.url === '/api/runs/launch-one/deliveries/report/retry'));
     assert.equal(app.runs.length, 1);
     assert.deepEqual(app.errors, []);

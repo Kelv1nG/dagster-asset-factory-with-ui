@@ -15,13 +15,41 @@ export interface WorkbenchIssue {
 export function excelIssuePath(settings: any, path?: string | null): string | undefined {
   if (!path) return;
   const mode = excelSelectionMode(settings);
-  if (path === 'sheet') return path;
+  if (path === 'source_path' && settings.source_path !== undefined) return path;
+  if (path === 'sheet' || (path === 'column_types' && mode !== 'individual_values')) return path;
   if (mode !== 'individual_values') {
     if (path === mode || (mode !== 'table_name' && (path === 'within' || path === 'occurrence'))) return path;
     return;
   }
   const match = /^individual_values\.(0|[1-9]\d*)(?:\.(anchor|within|occurrence))?$/.exec(path);
   if (match && settings.individual_values[match[1]]) return path;
+}
+
+// Backend paths are data, never selectors. Only map controls owned by this editor.
+export function nodeIssuePath(node: any, path?: string | null): string | undefined {
+  if (!node || !path) return;
+  const settings = node.settings;
+  switch (node.type) {
+    case 'excel_table':
+      return excelIssuePath(settings, path);
+    case 'excel_report':
+      return path === 'template_path' ? path : undefined;
+    case 'api_table':
+      return ['url', 'records_path', 'params', 'fields'].includes(path) ? path : undefined;
+    case 'dbt_table':
+      return ['sql', 'target_table', 'expected_output'].includes(path) ? path : undefined;
+    case 'email_table': {
+      if (['required_headers', 'header_row', 'occurrence'].includes(path)) return path;
+      const match = /^mappings\.(0|[1-9]\d*)\.(source|data_type)$/.exec(path);
+      const columns = settings.mappings ?? settings.required_headers.filter((name: string) => name.trim());
+      if (match && columns[match[1]]) return path;
+      return;
+    }
+    case 'source':
+      if (settings.path !== undefined && path === 'path') return path;
+      if (settings.attachment && ['attachment.filename', 'attachment.fallback_path'].includes(path)) return path;
+      if (settings.outlook && ['outlook.folder', 'outlook.manual_overrides'].includes(path)) return path;
+  }
 }
 
 // Run Activity describes one launch. asset_nodes also includes earlier launches.

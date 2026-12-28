@@ -2,7 +2,7 @@ import { Component, ElementRef, inject, Input } from '@angular/core';
 import { inheritedLabel, publicationOptions } from '../lib/publication';
 import { PreviewInputs } from '../lib/preview';
 import { api } from '../lib/api.js';
-import { excelIssuePath, WorkbenchIssue } from '../lib/issues';
+import { nodeIssuePath, WorkbenchIssue } from '../lib/issues';
 import { IssueListComponent } from './issue-list.component';
 import { TYPES, compatible, nodesFor, nodeTypes, wouldCycle } from '../lib/graph.mjs';
 import { addonFor, nodeAppearance, nodeType } from '../lib/addons.mjs';
@@ -58,8 +58,12 @@ export class NodeSettingsComponent {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
 
   get issuePath() {
-    if (this.dirty || this.busy || this.node?.type !== 'excel_table') return;
-    return excelIssuePath(this.node.settings, this.issue?.field_path);
+    if (this.dirty || this.busy) return;
+    const path = nodeIssuePath(this.node, this.issue?.field_path);
+    if (path === 'sql' && this.sql[this.node.id] === undefined) return;
+    if (path === 'outlook.folder' && this.manualMessage) return;
+    if (path === 'outlook.manual_overrides' && !this.manualMessage) return;
+    return path;
   }
 
   focusIssue() {

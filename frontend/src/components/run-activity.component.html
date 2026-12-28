@@ -159,10 +159,12 @@
               }}</strong
             >
             <div class="delivery-path">{{ result.path }}</div>
-            @if (result.error) {
-              <div>{{ result.error }}</div>
-            }
             @if (['failed', 'interrupted'].includes(result.status)) {
+              @if (result.issue) {
+                <wb-issue-list [issues]="[result.issue]"></wb-issue-list>
+              } @else if (result.error) {
+                <div>{{ result.error }}</div>
+              }
               <button
                 class="button small secondary"
                 [disabled]="retrying || awaitingLogs || canCancel"
