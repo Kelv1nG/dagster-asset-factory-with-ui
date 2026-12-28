@@ -26,5 +26,6 @@ def validate_single_row(table: str, count: int) -> None:
                 "Expected exactly one row",
                 f"The query for {table} returned {count} rows.",
                 "Check the query filters or change the expected output to a table.",
+                field_path="expected_output",
             ),
         )

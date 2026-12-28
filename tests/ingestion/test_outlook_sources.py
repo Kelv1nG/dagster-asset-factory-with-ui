@@ -16,6 +16,7 @@ import duckdb
 from openpyxl import Workbook
 
 from report_workbench.execution.context import ReportWorkspace
+from report_workbench.execution.issues import describe_failure
 from report_workbench.ingestion.outlook import mailbox as outlook_mailbox
 from report_workbench.ingestion.outlook.mailbox import (
     ClassicOutlookMailbox,
@@ -515,8 +516,11 @@ class OutlookSourceTest(unittest.TestCase):
                 "manual_overrides": [{"period": "2026-10", "filename": "bad.msg"}],
             }
         )
-        with self.assertRaisesRegex(ValueError, "manual MSG"):
+        with self.assertRaisesRegex(ValueError, "manual MSG") as caught:
             fetch_outlook_mail(self.workspace, "close_mail", settings)
+        issue = describe_failure(caught.exception)
+        self.assertEqual(issue.code, "outlook.manual_msg")
+        self.assertNotIn("bad.msg", str(issue))
         self.adapter.find_messages.assert_not_called()
         with self.assertRaisesRegex(ValueError, "successfully"):
             fetch_attachment(self.workspace, "sales", self.sales)
@@ -963,6 +967,17 @@ class OutlookSourceTest(unittest.TestCase):
             first, second = workers.map(claim, ("a" * 32, "b" * 32))
         self.assertEqual(first, second)
 
+    def test_failed_fallback_identifies_the_correct_file_setting(self):
+        self.adapter.find_messages.return_value = []
+        self.acquire()
+        settings = self.sales.model_copy(update={"fallback_path": "private.xlsx"})
+        with self.assertRaises(FileNotFoundError) as caught:
+            fetch_attachment(self.workspace, "sales", settings)
+        issue = describe_failure(caught.exception)
+        self.assertEqual(issue.code, "outlook.fallback_missing")
+        self.assertEqual(issue.field_path, "attachment.fallback_path")
+        self.assertNotIn("private.xlsx", str(issue))
+
     def test_no_match_allows_independent_fallback_and_history_keeps_origin(self):
         fallback = self.root / "fallback.xlsx"
         write_workbook(fallback, 1)
@@ -1226,9 +1241,12 @@ class OutlookSourceTest(unittest.TestCase):
             patch(
                 "report_workbench.ingestion.outlook.publication._fallback_file"
             ) as fallback,
-            self.assertRaisesRegex(ValueError, "contained 0 matches"),
+            self.assertRaisesRegex(ValueError, "contained 0 matches") as caught,
         ):
             fetch_attachment(self.workspace, "sales", missing)
+        issue = describe_failure(caught.exception)
+        self.assertEqual(issue.code, "outlook.attachment_missing")
+        self.assertNotIn("missing.xlsx", str(issue))
         fallback.assert_not_called()
 
     def test_attachment_requires_a_refresh_after_mail_search_changes(self):

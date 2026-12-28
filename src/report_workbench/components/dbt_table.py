@@ -15,6 +15,7 @@ from pydantic import Field
 from report_workbench.dbt_cli import parse_project, run_model
 from report_workbench.domain.artifacts import validate_single_row
 from report_workbench.domain.identifiers import identifier, table_identifier
+from report_workbench.domain.issues import IssueError, WorkbenchIssue
 from report_workbench.execution.relations import relation_sql
 from report_workbench.outputs.inspection import export_table
 from report_workbench.outputs.transactions import (
@@ -37,7 +38,15 @@ def _selected_model(manifest: dict, name: str) -> tuple[dict, str]:
         if node["resource_type"] == "model" and node["name"] == name
     ]
     if len(models) != 1:
-        raise ValueError(f"Expected one materialized dbt model named {name!r}")
+        raise IssueError(
+            f"Expected one materialized dbt model named {name!r}",
+            WorkbenchIssue(
+                "sql.model_missing",
+                "SQL model not resolved",
+                "The project does not contain exactly one model with the configured name.",
+                "Check the model name and project folder in SQL settings.",
+            ),
+        )
     node = models[0]
     table = f"{node['schema']}.{node['alias']}"
     table_identifier(table)
@@ -283,10 +292,17 @@ class DbtTableStep(dg.Model, dg.Resolvable):
             self.target_table is not None
             and planned_table.casefold() != self.target_table.casefold()
         ):
-            raise ValueError(
+            raise IssueError(
                 f"Configured SQL destination {self.target_table!r} does not match "
                 f"dbt model {self.dbt_model!r} output {planned_table!r}. "
-                "Set the model's dbt schema and alias to match the destination."
+                "Set the model's dbt schema and alias to match the destination.",
+                WorkbenchIssue(
+                    "sql.destination",
+                    "SQL destination mismatch",
+                    "The configured destination differs from the model's output table.",
+                    "Match the destination table to the dbt schema and alias.",
+                    field_path="target_table",
+                ),
             )
         for other_name, (other_model, _other_dir, other_target) in (
             peer_models or {}
@@ -336,8 +352,14 @@ class DbtTableStep(dg.Model, dg.Resolvable):
                 and result["status"] == "success"
                 for result in results
             ):
-                raise ValueError(
-                    f"dbt did not successfully materialize {self.dbt_model!r}"
+                raise IssueError(
+                    f"dbt did not successfully materialize {self.dbt_model!r}",
+                    WorkbenchIssue(
+                        "sql.not_materialized",
+                        "SQL model did not produce a table",
+                        "The model was skipped or did not finish successfully.",
+                        "Check the model and its upstream dependencies, then rerun the SQL step.",
+                    ),
                 )
             if table.casefold() != planned_table.casefold():
                 raise ValueError(

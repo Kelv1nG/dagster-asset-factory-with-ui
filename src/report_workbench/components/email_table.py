@@ -14,6 +14,7 @@ from pydantic import Field, field_validator, model_validator
 
 from report_workbench.components.dbt_table import assert_target_does_not_replace_dbt
 from report_workbench.domain.identifiers import identifier
+from report_workbench.domain.issues import IssueError, WorkbenchIssue
 from report_workbench.execution.context import ReportWorkspace
 from report_workbench.ingestion.frames import override_type, text_column
 from report_workbench.ingestion.tables import publish_input
@@ -192,21 +193,50 @@ def select_table(
         raise ValueError("Enter at least one required header.")
     matches, _ = _tables(html, header_row, header_row_end, required)
     if not matches:
-        raise ValueError(f"No email table contains all required headers {required!r}.")
+        raise IssueError(
+            f"No email table contains all required headers {required!r}.",
+            WorkbenchIssue(
+                "email.table_missing",
+                "Email table not found",
+                "No table in the email contains all required headers.",
+                "Preview the email and check the required headers and header rows.",
+                field_path="required_headers",
+            ),
+        )
     if occurrence is None:
         if len(matches) != 1:
-            raise ValueError(
-                f"{len(matches)} email tables match {required!r}. Choose a matching occurrence."
+            raise IssueError(
+                f"{len(matches)} email tables match {required!r}. Choose a matching occurrence.",
+                WorkbenchIssue(
+                    "email.table_ambiguous",
+                    "Multiple email tables matched",
+                    f"{len(matches)} tables contain the required headers.",
+                    "Choose a matching occurrence, counting from 1, or require more headers.",
+                    field_path="occurrence",
+                ),
             )
         occurrence = 1
     if not 1 <= occurrence <= len(matches):
-        raise ValueError(
-            f"Occurrence {occurrence} is unavailable. Found {len(matches)} matching email tables."
+        raise IssueError.public(
+            WorkbenchIssue(
+                "email.occurrence",
+                "Email table occurrence unavailable",
+                f"Occurrence {occurrence} is unavailable. Found {len(matches)} matching email tables.",
+                "Review the table preview and select an available occurrence.",
+                field_path="occurrence",
+            )
         )
     table = matches[occurrence - 1]
     if duplicates := _duplicates(table, header_row, header_row_end):
-        raise ValueError(
-            f"Duplicate flattened headers {duplicates!r}. Check the header rows."
+        raise IssueError(
+            f"Duplicate flattened headers {duplicates!r}. Check the header rows.",
+            WorkbenchIssue(
+                "email.duplicate_headers",
+                "Duplicate email headers",
+                "Combining the selected header rows produced duplicate names.",
+                "Adjust the start and end header rows to make each column unique.",
+                field_path="header_row",
+            ),
         )
     return table
 
@@ -287,25 +317,43 @@ class EmailTableStep(dg.Model, dg.Resolvable):
         ]
         columns = []
         outputs = set()
-        for mapping in mappings:
+        for position, mapping in enumerate(mappings, 1):
             name = resolve(mapping.source)
             output = mapping.output.strip() if mapping.output else name
             if not name or keys.count(_key(name)) != 1:
-                raise ValueError(
-                    f"Expected exactly one column named {name!r} in email table {table.source_index + 1}."
+                raise IssueError(
+                    f"Expected exactly one column named {name!r} in email table {table.source_index + 1}.",
+                    WorkbenchIssue(
+                        "email.mapping",
+                        "Email column not found",
+                        f"Mapping {position} did not match exactly one source column.",
+                        "Check the source header against the selected email table.",
+                        field_path=f"mappings.{position - 1}.source",
+                    ),
                 )
             if _key(output) in outputs:
                 raise ValueError(f"Duplicate email output column {output!r}.")
             outputs.add(_key(output))
             index = keys.index(_key(name))
-            columns.append(
-                text_column(
+            try:
+                column = text_column(
                     output,
                     [row[index] or None for row in table.rows],
                     mapping.data_type,
                     f"email table {table.source_index + 1}, header {name!r}",
                 )
-            )
+            except (ValueError, pl.exceptions.PolarsError) as error:
+                raise IssueError(
+                    str(error),
+                    WorkbenchIssue(
+                        "email.conversion",
+                        "Email column type mismatch",
+                        f"Column {position} could not be converted to the selected type.",
+                        "Review the column mapping and choose a type that fits every row.",
+                        field_path=f"mappings.{position - 1}.data_type",
+                    ),
+                ) from error
+            columns.append(column)
         frame = pl.DataFrame(columns)
         assert_target_does_not_replace_dbt(
             workspace,

@@ -1,6 +1,12 @@
 """Translate asset errors without forwarding exception text or input data."""
 
-from report_workbench.domain.issues import IssueError, WorkbenchIssue
+import errno
+
+from report_workbench.domain.issues import (
+    IssueError,
+    MissingFileIssue,
+    WorkbenchIssue,
+)
 from report_workbench.ingestion.outlook.mailbox import (
     NoMatchingOutlookEmail,
     OutlookSearchError,
@@ -20,7 +26,7 @@ def describe_failure(error: BaseException) -> WorkbenchIssue:
     seen = set()
     while id(error) not in seen:
         seen.add(id(error))
-        if isinstance(error, IssueError):
+        if isinstance(error, (IssueError, MissingFileIssue)):
             return error.issue
         if isinstance(error, OutlookSearchError):
             return WorkbenchIssue(
@@ -28,6 +34,8 @@ def describe_failure(error: BaseException) -> WorkbenchIssue:
                 "Outlook search failed",
                 OutlookSearchError.MESSAGES[error.code],
                 "Run the mail source again after correcting the problem.",
+                retryable=error.code in {"timeout", "offline", "read", "capture"},
+                field_path="outlook.folder" if error.code == "folder" else None,
             )
         if isinstance(error, NoMatchingOutlookEmail):
             return WorkbenchIssue(
@@ -35,6 +43,14 @@ def describe_failure(error: BaseException) -> WorkbenchIssue:
                 "No matching email",
                 "This step requires a message that the search could not find.",
                 "Check the folder, subject, date range and sender filters.",
+            )
+        if isinstance(error, OSError) and error.errno == errno.ENOSPC:
+            return WorkbenchIssue(
+                "file.disk_full",
+                "Not enough disk space",
+                "There was not enough space to finish writing the report files.",
+                "Free space on the working drive and destination, then run the step again.",
+                retryable=True,
             )
         if isinstance(error, PermissionError):
             return WorkbenchIssue(
@@ -50,6 +66,11 @@ def describe_failure(error: BaseException) -> WorkbenchIssue:
                 "Workbench could not find a file needed by this step.",
                 "Check the configured path, network connection and upstream outputs.",
             )
+        # Keep worker-only dependencies out of API startup and file errors.
+        from report_workbench.execution.worker_issues import worker_issue
+
+        if issue := worker_issue(error):
+            return issue
         if error.__cause__ is None:
             break
         error = error.__cause__

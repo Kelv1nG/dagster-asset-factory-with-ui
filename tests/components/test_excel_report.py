@@ -16,6 +16,7 @@ from openpyxl import Workbook, load_workbook
 
 from report_workbench.components.excel_report import ExcelReportStep
 from report_workbench.domain.artifacts import Artifact
+from report_workbench.execution.issues import describe_failure
 from report_workbench.execution.sql_checks import table_signature
 from report_workbench.ingestion.tables import publish_input
 from report_workbench.reports.publication import PublicationSettings
@@ -259,6 +260,29 @@ class ExcelReportTest(unittest.TestCase):
                 ["test"], inputs={"s": Artifact("duckdb", path, "main.missing_sales")}
             )
         self.assertEqual(self.values(), [(None,), (None,), ("end",)])
+
+    def test_missing_template_identifies_the_setting_without_the_path(self):
+        step = ExcelReportStep(
+            template_path=str(self.template), output_filename="test.xlsx"
+        )
+        with self.assertRaises(FileNotFoundError) as caught:
+            step.run(self.target, "report")
+        issue = describe_failure(caught.exception)
+        self.assertEqual(issue.code, "template.missing")
+        self.assertEqual(issue.field_path, "template_path")
+        self.assertNotIn(str(self.template), str(issue))
+
+    def test_template_errors_locate_the_cell_without_echoing_expressions(self):
+        for cell, kind, code in (
+            ("{{ secret }}", TemplateRenderError, "template.missing_value"),
+            ("{% secret %}", TemplateCompilationError, "template.syntax"),
+        ):
+            with self.subTest(cell=cell), self.assertRaises(kind) as caught:
+                self.render(["test", cell], missing_output="error")
+            issue = describe_failure(caught.exception)
+            self.assertEqual(issue.code, code)
+            self.assertIn("Sheet!B1", issue.message)
+            self.assertNotIn("secret", str(issue))
 
     def test_strict_and_invalid_templates_preserve_published_report(self):
         self.render(["previous"])

@@ -10,8 +10,15 @@ from typing import Any, cast
 
 from requests import PreparedRequest
 
+from report_workbench.domain.issues import IssueError, WorkbenchIssue
+
 type RequestAuth = Callable[[PreparedRequest], PreparedRequest] | tuple[str, str]
-_UNAVAILABLE = "API authentication is unavailable. Check the local setup."
+_UNAVAILABLE = WorkbenchIssue(
+    "api.authentication",
+    "API authentication unavailable",
+    "API authentication is unavailable. Check the local setup.",
+    "Ask the administrator to verify the local API authenticator before running the import again.",
+)
 
 
 def private_directory() -> Path:
@@ -41,7 +48,7 @@ def _source() -> bytes | None:
             return file.read_bytes()
     except (ValueError, OSError):
         pass
-    raise ValueError(_UNAVAILABLE)
+    raise IssueError.public(_UNAVAILABLE)
 
 
 def authenticator_digest() -> str | None:
@@ -58,7 +65,15 @@ def load_authenticator(expected_digest: str | None) -> RequestAuth | None:
     if source is None and expected_digest is None:
         return None
     if source is None or hashlib.sha256(source).hexdigest() != expected_digest:
-        raise ValueError("API authentication changed. Start a new run.")
+        raise IssueError.public(
+            WorkbenchIssue(
+                "api.authentication_changed",
+                "API authentication changed",
+                "API authentication changed. Start a new run.",
+                "Verify the local setup before rerunning the import.",
+                retryable=True,
+            )
+        )
     return _execute(source)
 
 
@@ -86,4 +101,4 @@ def _execute(source: bytes) -> RequestAuth:
     except Exception:  # noqa: BLE001, S110
         # Never chain Python, import or credential errors into Dagster history.
         pass
-    raise ValueError(_UNAVAILABLE)
+    raise IssueError.public(_UNAVAILABLE)

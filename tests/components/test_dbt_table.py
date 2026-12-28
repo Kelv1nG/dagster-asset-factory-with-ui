@@ -12,6 +12,7 @@ from dagster_dbt.errors import DagsterDbtCliRuntimeError
 from openpyxl import load_workbook
 
 from report_workbench.components.dbt_table import DbtPreflight
+from report_workbench.execution.issues import describe_failure
 from tests.report_helpers import BUNDLE, dbt_component, raw_component, workspace
 
 
@@ -201,8 +202,12 @@ class DbtTableTest(unittest.TestCase):
             (project / "models/summary.sql").write_text(
                 "select * from missing_source_table"
             )
-            with self.assertRaises(DagsterDbtCliRuntimeError):
+            with self.assertRaises(DagsterDbtCliRuntimeError) as caught:
                 dbt_component(project_dir=str(project)).run(target, "summary")
+            issue = describe_failure(caught.exception)
+            self.assertEqual(issue.code, "sql.dbt_failed")
+            self.assertEqual(issue.field_path, "sql")
+            self.assertNotIn(str(project), str(issue))
             with duckdb.connect(
                 str(target.database_path), read_only=True
             ) as connection:
