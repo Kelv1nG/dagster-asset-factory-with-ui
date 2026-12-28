@@ -61,6 +61,24 @@ class ExcelReportTest(unittest.TestCase):
         self.assertEqual(result["diagnostic_count"], 2)
         self.assertFalse(self.target.database_path.exists())
 
+    def test_run_dates_survive_missing_variant_and_invalid_formats_preserve_output(
+        self,
+    ):
+        row = [
+            '{{ run.period.business_end | date("MMM D, YYYY") }} / {{ run.variant }}'
+        ]
+        for policy, suffix in (("preserve", "{{ run.variant }}"), ("blank", "")):
+            result = self.render(row, missing_output=policy)
+            self.assertEqual(result["diagnostic_count"], 1)
+            self.assertEqual(self.values(), [("Oct 30, 2026 / " + suffix,)])
+        previous = self.output.read_bytes()
+        with self.assertRaises(TemplateRenderError):
+            self.render(row, missing_output="error")
+        with self.assertRaises(TemplateCompilationError) as caught:
+            self.render(['{{ run.period.calendar_end | date("YYY") }}'])
+        self.assertIn("Sheet!A1", describe_failure(caught.exception).message)
+        self.assertEqual(self.output.read_bytes(), previous)
+
     def test_direct_relations_share_schemas_and_preserve_native_types(self):
         path = self.target.database_path
         with duckdb.connect(str(path)) as db:

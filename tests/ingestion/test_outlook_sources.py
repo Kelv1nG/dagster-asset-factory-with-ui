@@ -298,6 +298,11 @@ class OutlookSourceTest(unittest.TestCase):
             ("Sales.xlsx", "{{ run.variant }} - Sales.xlsx", "UK - Sales.xlsx"),
             (
                 "Sales.xlsx",
+                'Sales_{{ run.previous_quarter.key }}_{{ run.period.calendar_end | date("MMM D, YYYY") }}.xlsx',
+                "Sales_2026-Q3_Oct 31, 2026.xlsx",
+            ),
+            (
+                "Sales.xlsx",
                 "Sales_{{ (reporting_period - 1M).calendar_end:YYYY-MM-DD }}.xlsx",
                 "Sales_2026-09-30.xlsx",
             ),

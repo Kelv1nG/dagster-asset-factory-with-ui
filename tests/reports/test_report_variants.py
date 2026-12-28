@@ -71,14 +71,18 @@ class ReportVariantsTest(unittest.TestCase):
                 book.active.title = variant
                 book.active.append(["quantity"])
                 book.active.append([value])
-                book.save(root / f"source-{variant}.xlsx")
+                book.save(root / f"source-{variant}-Oct.xlsx")
                 book.close()
 
             for variant, quantity in (("A", 10), ("B", 20)):
                 write_source(variant, quantity)
             template = Workbook()
             template.active.append(
-                ["{{ run.variant }}", "{{ inputs.sales[0].quantity }}"]
+                [
+                    "{{ run.variant }}",
+                    "{{ inputs.sales[0].quantity }}",
+                    "{{ run.quarter.label }}",
+                ]
             )
             template.save(root / "template.xlsx")
             template.close()
@@ -86,7 +90,11 @@ class ReportVariantsTest(unittest.TestCase):
                 root,
                 report_id="sales",
                 variants=["A", "B"],
-                sources={"pack": {"path": "source-{{ run.variant }}.xlsx"}},
+                sources={
+                    "pack": {
+                        "path": 'source-{{ run.variant }}-{{ run.period.calendar_end | date("MMM") }}.xlsx'
+                    }
+                },
                 steps={
                     "raw": {
                         "type": "excel_table",
@@ -99,7 +107,7 @@ class ReportVariantsTest(unittest.TestCase):
                         "type": "excel_report",
                         "depends_on": ["raw"],
                         "template_path": "template.xlsx",
-                        "output_filename": "sales.xlsx",
+                        "output_filename": 'sales_{{ run.quarter.key }}_{{ run.period.business_end | date("YYYYMMDD") }}.xlsx',
                     },
                 },
             )
@@ -142,11 +150,13 @@ class ReportVariantsTest(unittest.TestCase):
                     / f"variant={variant}"
                     / "reports"
                     / "2026-10"
-                    / "sales.xlsx"
+                    / "sales_2026-Q4_20261030.xlsx"
                 )
                 book = load_workbook(output, read_only=True)
                 try:
-                    self.assertEqual(tuple(book.active.values), ((variant, quantity),))
+                    self.assertEqual(
+                        tuple(book.active.values), ((variant, quantity, "Q4 2026"),)
+                    )
                 finally:
                     book.close()
             self.assertFalse(

@@ -3,6 +3,8 @@
 import os
 import tempfile
 import unittest
+from dataclasses import replace
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
@@ -48,6 +50,24 @@ class SingleValueTest(unittest.TestCase):
     def result(self):
         with duckdb.connect(str(self.workspace.database_path), read_only=True) as db:
             return db.execute("select * from inputs.balance").fetchall()
+
+    def test_quarter_range_in_excel_anchor(self):
+        self.workspace = replace(
+            self.workspace,
+            period_type="quarterly",
+            partition_start=datetime(2026, 7, 1, tzinfo=UTC),
+            partition_end=datetime(2026, 10, 1, tzinfo=UTC),
+        )
+        book = load_workbook(self.path)
+        book.active.append(["Qtr Return (7/26 - 9/26)", 12])
+        book.save(self.path)
+        book.close()
+        self.read(
+            anchor='Qtr Return ({{ run.quarter.calendar_start | date("M/YY") }} - '
+            '{{ run.quarter.calendar_end | date("M/YY") }})',
+            output="quarter_return",
+        )
+        self.assertEqual(self.result(), [(12,)])
 
     def test_order_types_metadata_and_preview(self):
         for pos, value in [("first", 0), (2, False), (3, 42.25), ("last", 50)]:
