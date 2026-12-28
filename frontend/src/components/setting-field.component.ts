@@ -10,6 +10,7 @@ import { FitColumnsDirective } from '../editor-directives';
 })
 export class SettingFieldComponent {
   @Input() field: any;
+  @Input() issuePath?: string;
 
   @Input() nodeId: any;
 

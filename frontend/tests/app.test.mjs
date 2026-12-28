@@ -116,6 +116,10 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
     raw.column_types = { value: 'DOUBLE' };
   }
   if (options.importColumns) report.configuration.steps.raw.columns = options.importColumns;
+  if (options.extraction) {
+    delete report.configuration.steps.raw.columns;
+    Object.assign(report.configuration.steps.raw, options.extraction);
+  }
   if (options.unavailableAddon) {
     report.configuration.steps.summary = {
       type: 'workplace_transform', depends_on: ['raw'], operation: 'saved operation',
@@ -3129,6 +3133,135 @@ test('E2 separates engine warnings from failed runs and keeps results through po
     app.window.fetch = fetch;
     await app.poll();
     assert.equal(app.document.querySelector('.connection-warning'), null);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+async function failImport(app, field_path, asset_id = 'raw') {
+  const run = app.runs[0];
+  Object.assign(run, {
+    status: 'FAILURE', source_revision: run.revision, nodes: { [asset_id]: 'FAILURE' },
+    issues: [{ severity: 'error', asset_id, field_path, code: 'excel.read_failed',
+      title: 'Check import', message: 'Review the extraction settings.' }],
+  });
+  await app.poll();
+}
+
+test('E3 opens the failed node at the field, expands its section and leaves the draft clean', async () => {
+  const app = await openApp();
+  try {
+    await app.click('#run');
+    await failImport(app, 'occurrence', 'products');
+    await app.click('#run-detail .open-node');
+    const inspector = app.byId('inspector');
+    const input = inspector.querySelector('[data-field="occurrence"]');
+    assert.equal(input.closest('details').open, true);
+    assert.equal(app.document.activeElement, input);
+    assert.match(app.byId(input.getAttribute('aria-describedby')).textContent, /Check import/);
+    assert.equal(input.getAttribute('aria-invalid'), 'false');
+    assert.match(app.byId('draft-state').textContent, /All changes saved/);
+    input.closest('details').open = false;
+    await app.click('#inspector .go-to-field');
+    assert.equal(input.closest('details').open, true);
+    assert.equal(app.document.activeElement, input);
+    await editInput(app, '[data-field="occurrence"]', '0');
+    assert.equal(input.getAttribute('aria-invalid'), 'true');
+    assert.equal(input.hasAttribute('aria-describedby'), false);
+    assert.equal(inspector.querySelector('.go-to-field'), null);
+    assert.equal(app.byId('run-detail').querySelector('.open-node'), null);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('E3 targets only the specified individual value and respects its match mode', async () => {
+  const app = await openApp('light', undefined, undefined, { extraction: {
+    individual_values: [{ anchor: 'Total', occurrence: 2 }, { anchor: 'Tax' }],
+  } });
+  try {
+    await app.click('#run');
+    for (const [path, selector] of [
+      ['1.occurrence', '[data-value-row="1"] [data-field="match_mode"]'],
+      ['1.within', '[data-value-row="1"] [data-field="within"]'],
+      ['1.anchor', '[data-value-row="1"] [data-field="anchor"]'],
+      ['1', '[data-value-row="1"]'],
+      ['0.occurrence', '[data-value-row="0"] [data-field="occurrence"]'],
+    ]) {
+      await failImport(app, 'individual_values.' + path);
+      await app.click('#run-detail .open-node');
+      const target = app.document.querySelector(selector);
+      assert.equal(app.document.activeElement, target, path);
+      if (target.closest('details')) assert.equal(target.closest('details').open, true);
+      if (path.startsWith('1')) assert.equal(app.document.querySelector('[data-value-row="0"] details').open, false);
+    }
+    assert.match(app.byId('draft-state').textContent, /All changes saved/);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('E3 handles worksheet, headers, named tables and exact layouts without stealing focus on refresh', async () => {
+  for (const [extraction, path, selector] of [
+    [undefined, 'sheet', '[data-field="sheet"]'],
+    [undefined, 'columns', '[data-field="columns"]'],
+    [{ table_name: 'Totals' }, 'table_name', '[data-field="table_name"]'],
+    [{ column_pattern: [{ type: 'header', name: 'Total' }] }, 'column_pattern', '.column-pattern'],
+  ]) {
+    const app = await openApp(undefined, undefined, undefined, { extraction });
+    try {
+      await app.click('#run');
+      await failImport(app, path);
+      const group = app.document.querySelector('[data-group="extraction"]');
+      group.open = false;
+      await app.click('#run-detail .open-node');
+      assert.equal(app.document.activeElement, app.document.querySelector(selector), path);
+      assert.equal(group.open, path !== 'sheet');
+      app.byId('month').focus();
+      await app.poll();
+      assert.equal(app.document.activeElement, app.byId('month'));
+      app.runs[0].nodes.raw = 'SUCCESS';
+      app.runs[0].issues = [];
+      await app.poll();
+      assert.equal(app.document.querySelector(selector).hasAttribute('aria-describedby'), false);
+      assert.deepEqual(app.errors, []);
+    } finally { app.close(); }
+  }
+});
+
+test('E3 falls back to the node for unavailable, unknown and malformed paths', async () => {
+  const app = await openApp();
+  try {
+    await app.click('#run');
+    for (const path of ['table_name', 'individual_values.9.anchor', 'sheet"], #run, [id="month', null]) {
+      await failImport(app, path);
+      await app.click('#run-detail .open-node');
+      assert.equal(app.document.activeElement, app.byId('inspector'));
+      assert.equal(app.document.querySelector('#inspector .go-to-field'), null);
+    }
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('E3 links request errors only to available report controls', async () => {
+  const app = await openApp(undefined, undefined, undefined, { variants: ['North', 'South'] });
+  try {
+    await editInput(app, '#run-variant', 'North', 'change');
+    const fetch = app.window.fetch;
+    app.window.fetch = async (url, options) => url === '/api/runs' && options.method === 'POST'
+      ? { ok: false, status: 422, json: async () => ({
+          error: 'Invalid fields',
+          issues: ['month', 'variant', 'report_id', 'run'].map(field_path => ({
+            field_path, code: 'request.validation', severity: 'error',
+            title: 'Invalid request field', message: 'Check ' + field_path,
+          })),
+        }) }
+      : fetch(url, options);
+    await app.click('#run');
+    const links = app.byId('notice').querySelectorAll('.go-to-field');
+    assert.equal(links.length, 2);
+    for (const [index, id] of ['month', 'run-variant'].entries()) {
+      links[index].click();
+      assert.equal(app.document.activeElement, app.byId(id));
+    }
+    assert.equal(app.byId('run-variant').value, 'North');
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });

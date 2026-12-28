@@ -14,8 +14,10 @@
       >
     </header>
     <div class="inspector-content">
+      @let path = issuePath;
       @if (issue) {
-        <wb-issue-list [issues]="[issue]" mode="settings"></wb-issue-list>
+        <wb-issue-list [issues]="[issue]" mode="settings" [canFocusField]="!!path"
+          (focusField)="focusIssue()"></wb-issue-list>
       }
       @if (declaration; as types) {
         <p class="inspector-note">Accepts {{ types.input_types.join(', ') || 'no input' }} / Produces {{ types.output_types.join(', ') || 'no output' }}</p>
@@ -184,7 +186,7 @@
               </div>
             </div>
             @if (valuesMode) {
-              <wb-individual-values [lookups]="node.settings.individual_values" [busy]="busy"
+              <wb-individual-values [lookups]="node.settings.individual_values" [busy]="busy" [issuePath]="path"
                 (edited)="onfield(node, 'individual_values', $event)" />
             } @else {
             <details class="settings-group" data-group="extraction" open>
@@ -218,7 +220,8 @@
                   @let entries = Array.isArray(field.value) ? field.value : [];
                   @let drag = patternDrag?.entries === entries ? patternDrag : null;
                   <p class="group-note">Match consecutive columns from left to right. Drag cards to reorder.</p>
-                  <ol class="column-pattern" aria-label="Column layout">
+                  <ol class="column-pattern" aria-label="Column layout" tabindex="-1"
+                    [attr.aria-describedby]="path === 'column_pattern' ? 'node-issue' : null">
                     @for (entry of entries; track $index; let index = $index) {
                       <li [attr.data-pattern-row]="index" [attr.draggable]="!busy" [attr.tabindex]="busy ? -1 : 0"
                         [class.pattern-dragging]="drag?.source === index"
@@ -258,6 +261,7 @@
                 } @else {
                   <wb-setting-field
                     [field]="field"
+                    [issuePath]="path"
                     [nodeId]="node.id"
                     [invalidValues]="invalidValues"
                     [disabled]="busy"
@@ -301,6 +305,7 @@
                   <label class="field">
                     <span>{{ FIELD_LABELS.within }}</span>
                     <input type="text" data-field="within" placeholder="A3:G500" [disabled]="busy"
+                      [attr.aria-describedby]="path === 'within' ? 'node-issue' : null"
                       [value]="invalidValues[rangeKey] ?? node.settings.within ?? ''"
                       [attr.aria-invalid]="Object.hasOwn(invalidValues, rangeKey)"
                       (input)="onfield(node, 'within', $any($event).currentTarget.value)" />
@@ -309,6 +314,7 @@
                   <label class="field">
                     <span>{{ FIELD_LABELS.occurrence }}</span>
                     <input type="text" inputmode="numeric" data-field="occurrence" placeholder="Require a unique match"
+                      [attr.aria-describedby]="path === 'occurrence' ? 'node-issue' : null"
                       [disabled]="busy" [value]="invalidValues[occurrenceKey] ?? node.settings.occurrence ?? ''"
                       [attr.aria-invalid]="Object.hasOwn(invalidValues, occurrenceKey)"
                       (input)="onfield(node, 'occurrence', $any($event).currentTarget.value)" />
@@ -433,6 +439,7 @@
               ></wb-setting-field>
               <wb-setting-field
                 [field]="worksheetField()"
+                [issuePath]="path"
                 [nodeId]="node.id"
                 [invalidValues]="invalidValues"
                 [disabled]="busy"
@@ -468,6 +475,7 @@
               @if (!(node.type === 'excel_table' && field.key === 'sheet' && fields[0]?.key === 'source')) {
                 <wb-setting-field
                   [field]="field"
+                  [issuePath]="path"
                   [nodeId]="node.id"
                   [invalidValues]="invalidValues"
                   [disabled]="busy"

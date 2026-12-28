@@ -1,3 +1,5 @@
+import { excelSelectionMode } from './settings.js';
+
 export interface WorkbenchIssue {
   code: string;
   severity: 'error' | 'warning' | 'info';
@@ -5,7 +7,21 @@ export interface WorkbenchIssue {
   message: string;
   suggestion?: string;
   asset_id?: string;
+  field_path?: string | null;
   diagnostic_id?: string;
+}
+
+// Only expose paths that are editable in the current extraction mode.
+export function excelIssuePath(settings: any, path?: string | null): string | undefined {
+  if (!path) return;
+  const mode = excelSelectionMode(settings);
+  if (path === 'sheet') return path;
+  if (mode !== 'individual_values') {
+    if (path === mode || (mode !== 'table_name' && (path === 'within' || path === 'occurrence'))) return path;
+    return;
+  }
+  const match = /^individual_values\.(0|[1-9]\d*)(?:\.(anchor|within|occurrence))?$/.exec(path);
+  if (match && settings.individual_values[match[1]]) return path;
 }
 
 // Run Activity describes one launch. asset_nodes also includes earlier launches.
