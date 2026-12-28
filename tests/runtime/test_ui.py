@@ -212,7 +212,7 @@ class AnalystUITest(unittest.TestCase):
         partial = load_workbook(output.with_suffix(".partial.xlsx"), data_only=True)
         try:
             self.assertEqual(partial["Product Catalog"]["A4"].value, "GDT")
-            self.assertIn("processed.totals", partial.active["B5"].value)
+            self.assertIn("data.totals", partial.active["B5"].value)
         finally:
             partial.close()
         self.assertEqual(output.read_bytes(), original)

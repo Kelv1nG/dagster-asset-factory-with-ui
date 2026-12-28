@@ -49,16 +49,16 @@ workbook and are used by the final report. Connect all four SQL transformations 
 
 ## Template names and worksheets
 
-| Worksheet | Table | Loop variable |
-| --- | --- | --- |
-| Monthly Sales | `processed.regional_sales` | `sale` |
-| Product Catalog | `processed.product_catalog` | `product` |
-| Regional Targets | `processed.regional_targets` | `target` |
+| Worksheet | Workbook reference | DuckDB table | Loop variable |
+| --- | --- | --- | --- |
+| Monthly Sales | `data.summary` | `processed.regional_sales` | `sale` |
+| Product Catalog | `data.product_catalog` | `processed.product_catalog` | `product` |
+| Regional Targets | `data.regional_targets` | `processed.regional_targets` | `target` |
 
-`{% for sale in processed.regional_sales %}` repeats the authored row once per
+`{% for sale in data.summary %}` repeats the authored row once per
 region. `{{ sale.region }}` and `{{ sale.sales_amount }}` read each record.
 The `totals` node guarantees exactly one row, so the workbook can print
-`{{ processed.totals.total_sales }}` outside the loop.
+`{{ data.totals.total_sales }}` outside the loop.
 
 The target comparison LEFT JOINs all four target regions to the monthly sales
 summary. October is 50 below target in each region. In November, South and West

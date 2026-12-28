@@ -43,7 +43,7 @@ These items have no assigned phase. Check them when planning the relevant featur
 
 | Area | Next decision or test |
 | --- | --- |
-| Excel templates | [Use `data.<asset_name>` for connected tables](../superpowers/plans/2026-12-28-template-data.md) and show the same name in the editor. |
+| Excel templates | [Workbook references](../REPORTS.md#excel-report-inputs) follow asset names. Consider moving destination overrides into Advanced and defining how omitted model and table settings interact with external dbt projects. |
 | Workflow canvas | [UX3 and UX4](workflow-canvas.md) cover dependency highlighting, adding connected nodes, fit to view, search and collapsible stages. |
 | API imports | [Select nested fields and expand a list](api-table-unnesting.md) with bounded row and cell counts. |
 | Report catalog | [Save reusable groups, search configuration fields and evaluate pinned or recent shortcuts](../history/plans/2026-12-09-reports-and-batch-runs.md#follow-ups-to-iterate-on). |

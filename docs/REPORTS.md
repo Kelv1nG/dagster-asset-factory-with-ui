@@ -687,17 +687,28 @@ ensure that it runs first.
 
 ## Excel report inputs
 
-A direct connection to an `excel_report` does two things. It orders execution
-and exposes the producer's DuckDB destination as `schema.table`. Connect each
-table you need, including raw tables used alongside derived ones. An indirect
-ancestor remains outside the template context. Renaming a step keeps the same
-template expressions as long as its destination stays the same.
+Use `data.<asset_name>` in Excel. The name after `data.` matches the asset on
+the canvas and the local key in `depends_on`, including case. For example,
+the `summary` asset above writes `processed.regional_sales` and appears in
+Excel as `data.summary`. SQL continues to use `processed.regional_sales`.
+
+Connect each required producer directly to the report. A connection orders
+execution and exposes that asset's available output for the selected period
+and variant. Indirect ancestors and unavailable inputs are absent. A stale
+table from a previous run cannot supply a missing value in a partial workbook.
 
 | Producer | Template value | Example |
 | --- | --- | --- |
-| Excel table import, DuckDB table add-on or SQL with `expected_output: table` (default) | Collection of records | `{% for row in inputs.sales %}` then `{{ row.region }}` then `{% endfor %}` |
-| Excel import with `individual_values` | One record | `{{ inputs.balance_sheet_summary.net_assets }}` |
-| SQL with `expected_output: single_row` | One record | `{{ processed.totals.total_sales }}` |
+| Table import, DuckDB table add-on or SQL with `expected_output: table` (default) | Collection of records | `{% for row in data.summary %}` then `{{ row.region }}` then `{% endfor %}` |
+| Excel import with `individual_values` | One record | `{{ data.balance_sheet_summary.net_assets }}` |
+| SQL with `expected_output: single_row` | One record | `{{ data.totals.total_sales }}` |
+
+Changing a destination keeps the asset reference stable. Renaming an asset
+requires updating its `data` references in the affected XLSX templates.
+Workbench updates graph connections and leaves workbook files unchanged.
+Legacy `schema.table` paths remain available. In the literal `data` schema,
+the table name must match the asset exactly. Assets starting with `_` can
+still use accessible legacy paths. See the [upgrade guide](WORKBENCH-MIGRATION.md#workbook-asset-names).
 
 Use SQL nodes for filtering, ordering, joining, renaming columns and aggregation.
 A table remains a collection even when it has one record. An empty collection
