@@ -13,6 +13,32 @@ from tests.report_helpers import SeededWorkspace as Workspace
 
 
 class NativeReportTest(unittest.TestCase):
+    def test_template_failure_explains_the_cell_in_run_history(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        app = Workspace(root)
+        self.addCleanup(app.close)
+        name = "single_row_report"
+        draft = app.report(name)
+        folder = Path(draft["path"])
+        report = draft["configuration"]["steps"]["report"]
+        report.update(depends_on=["raw"], missing_output="error")
+        template = Workbook()
+        template.active["C3"] = "{{ data.secret_reference }}"
+        template.save(folder / "template.xlsx")
+        template.close()
+        app.save(name, {**draft, "revision": app.report(name)["revision"]})
+        run = app.launch(
+            name, "2026-10", asset_ids=("source:region_metrics", "raw", "report")
+        )
+        result = app.wait_for_run(run["id"])
+        self.assertEqual(result["status"], "FAILURE", result["console"])
+        (issue,) = result["issues"]
+        self.assertEqual(issue["asset_id"], "report")
+        self.assertEqual(issue["code"], "template.missing_value")
+        self.assertIn("Sheet!C3", issue["message"])
+        self.assertNotIn("secret_reference", str(issue))
+        self.assertNotIn(str(root), str(issue))
+
     def test_excel_failure_reaches_run_history_through_native_events(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         app = Workspace(root)

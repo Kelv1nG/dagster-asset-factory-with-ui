@@ -10,6 +10,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.worksheet.table import Table
 
 from report_workbench.components.excel_table import ExcelTableStep
+from report_workbench.execution.issues import describe_failure
 from tests.report_helpers import COLUMN_TYPES, SOURCE, raw_component, workspace
 
 
@@ -204,9 +205,14 @@ class ExcelTableTest(unittest.TestCase):
             for fields, message in cases:
                 with (
                     self.subTest(fields=fields),
-                    self.assertRaisesRegex((FileNotFoundError, RuntimeError), message),
+                    self.assertRaisesRegex(
+                        (FileNotFoundError, RuntimeError), message
+                    ) as caught,
                 ):
                     raw_component(**fields).run(target, "raw")
+                issue = describe_failure(caught.exception)
+                self.assertIn(issue.field_path, fields)
+                self.assertNotIn(str(root), str(issue))
 
     def test_invalid_overrides_preserve_the_previous_table_and_export(self):
         with tempfile.TemporaryDirectory() as root:
@@ -241,8 +247,13 @@ class ExcelTableTest(unittest.TestCase):
             workbook["Sales"]["G6"] = "not a price"
             workbook.save(bad_source)
             workbook.close()
-            with self.assertRaises(RuntimeError):
+            with self.assertRaises(RuntimeError) as caught:
                 raw_component(source_path=str(bad_source)).run(target, "raw")
+            issue = describe_failure(caught.exception)
+            self.assertEqual(issue.code, "excel.conversion")
+            self.assertEqual(issue.field_path, "column_types")
+            self.assertIn("Sales!G6", issue.message)
+            self.assertNotIn("not a price", str(issue))
             with duckdb.connect(str(target.database_path)) as connection:
                 self.assertEqual(
                     connection.execute(

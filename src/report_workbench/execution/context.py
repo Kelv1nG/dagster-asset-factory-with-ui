@@ -570,9 +570,14 @@ def component_definitions(
                             partial_path=plan.get("partial_path"),
                         )
                         if result["status"] == "failed":
-                            context.log.warning(f"Delivery failed: {result['error']}")
-                except (OSError, ValueError) as error:
-                    context.log.warning(f"Delivery failed: {error}")
+                            message = result.get("issue", {}).get(
+                                "message", "Check the delivery destination."
+                            )
+                            context.log.warning(f"Delivery failed: {message}")
+                except (OSError, ValueError):
+                    context.log.warning(
+                        "Delivery could not finish. Check the destination and retry delivery."
+                    )
             return dg.MaterializeResult(metadata=metadata)
         except Exception as error:
             if isinstance(error, (OutlookSearchError, NoMatchingOutlookEmail)):

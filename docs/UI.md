@@ -546,12 +546,24 @@ Choose **Arrange nodes** to return to automatic placement.
   saved version and there are no unsaved edits. A successful rerun clears the
   error for that node. Running other nodes leaves it in place. Selecting an
   older run still shows its original errors in **Run Activity**.
-- When an Excel import error identifies a setting, **Open node** expands the
+- When an error identifies a setting, **Open node** expands the
   relevant section and focuses the highlighted field. For individual values,
   it opens the affected row's options if needed. Use **Go to field** in the
   settings panel to return to the field. If the error identifies only a row
   or a column layout, the whole group is highlighted. Other errors open the
   node summary. Editing the report clears the field highlight.
+- A workbook error can point to a worksheet and cell, such as **Sales!B6**.
+  For an import, check that cell and the column type override. For a template,
+  compare the expression in that cell with **Available tables** and check that
+  the input is connected. The error card omits the original cell value.
+- API import errors distinguish connection problems from invalid responses.
+  Wait before retrying a rate-limited request. For a response that arrived but
+  could not be imported, review **Rows location** or **Fields and types** in
+  **Advanced**. Email imports can point to a missing attachment, a specific
+  column mapping, or a matching occurrence when several tables match.
+- A failed delivery appears as a warning alongside the generated workbook.
+  Check the destination before choosing **Retry delivery**. A successful
+  retry clears the warning without running the report again.
 - If a request fails validation for the report period or variant, choose
   **Go to report period** or **Go to variant** to review the current selection.
 - To run several nodes together, choose a period and, if applicable, one variant.

@@ -7,12 +7,14 @@ import re
 import stat
 import tempfile
 from collections import deque
+from dataclasses import asdict
 from pathlib import Path
 from uuid import uuid4
 
 import yaml
 
 from report_workbench.domain.filenames import validate_segment
+from report_workbench.domain.issues import IssueError, WorkbenchIssue
 from report_workbench.domain.periods import ReportPeriod
 from report_workbench.domain.variants import variant_segment
 from report_workbench.ingestion.sources import source_original_path_templates
@@ -302,6 +304,35 @@ def _move_to_new_path(source: Path, destination: Path) -> None:
         source.unlink()
 
 
+def _public_receipt(receipt: dict) -> dict:
+    """Keep the error string for older clients without returning OS diagnostics."""
+    if issue := receipt.get("issue"):
+        return {**receipt, "error": issue["message"]}
+    return receipt
+
+
+def _delivery_issue(error: Exception) -> WorkbenchIssue:
+    if isinstance(error, IssueError):
+        return error.issue
+    if isinstance(error, PermissionError):
+        return WorkbenchIssue(
+            "delivery.access_denied",
+            "Delivery access denied",
+            "Workbench could not read or replace the workbook.",
+            "Close any open copies and check write access to the delivery folder, then retry delivery.",
+            severity="warning",
+            retryable=True,
+        )
+    return WorkbenchIssue(
+        "delivery.failed",
+        "Delivery incomplete",
+        "The report was generated but could not be copied.",
+        "Check that the published file is available and the destination is writable before retrying delivery.",
+        severity="warning",
+        retryable=True,
+    )
+
+
 class DeliveryStore:
     def __init__(self, sandbox: Path):
         self.sandbox = sandbox
@@ -385,7 +416,8 @@ class DeliveryStore:
                     "asset_id": name,
                     "path": receipt["path"],
                     "status": status,
-                    "error": receipt.get("error"),
+                    "error": _public_receipt(receipt).get("error"),
+                    **({"issue": receipt["issue"]} if receipt.get("issue") else {}),
                 }
             )
         return results
@@ -566,10 +598,11 @@ class DeliveryStore:
             ) from error
         if _fingerprint(source) != receipt["fingerprint"]:
             raise ValueError("The workbook from this run has been replaced")
-        return self._attempt(receipt)
+        return _public_receipt(self._attempt(receipt))
 
     def _attempt(self, receipt: dict) -> dict:
         receipt = {**receipt, "status": "copying", "error": None}
+        receipt.pop("issue", None)
         self._write(receipt)
         try:
             source = ArtifactStore(self.sandbox).download(receipt["artifact_id"])
@@ -578,7 +611,8 @@ class DeliveryStore:
                 self._write(receipt)
             self._copy(receipt, source)
         except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as error:
-            receipt.update(status="failed", error=str(error))
+            issue = _delivery_issue(error)
+            receipt.update(status="failed", error=str(error), issue=asdict(issue))
         else:
             receipt["status"] = "delivered"
         self._write(receipt)
@@ -610,7 +644,17 @@ class DeliveryStore:
                 for child in reversed(destination.parents[:generated_count]):
                     child.mkdir(exist_ok=True)
         if not folder.is_dir():
-            raise ValueError(f"Delivery folder is unavailable: {folder}")
+            raise IssueError(
+                f"Delivery folder is unavailable: {folder}",
+                WorkbenchIssue(
+                    "delivery.folder",
+                    "Delivery folder unavailable",
+                    "The destination folder could not be reached.",
+                    "Check the shared folder and network connection, then retry delivery.",
+                    severity="warning",
+                    retryable=True,
+                ),
+            )
         if receipt.get("backup_name") and self._recover_replacement(
             receipt, destination
         ):
@@ -651,8 +695,15 @@ class DeliveryStore:
                     not owns_file
                     or _fingerprint(destination) != previous["fingerprint"]
                 ):
-                    raise ValueError(
-                        f"Delivery would overwrite an existing workbook: {destination}"
+                    raise IssueError(
+                        f"Delivery would overwrite an existing workbook: {destination}",
+                        WorkbenchIssue(
+                            "delivery.conflict",
+                            "Existing workbook protected",
+                            "The destination contains a workbook that cannot be safely replaced.",
+                            "Review the existing copy or choose a different destination for the next run.",
+                            severity="warning",
+                        ),
                     )
                 self._replace(receipt, temporary, destination, previous["fingerprint"])
             else:

@@ -10,6 +10,8 @@ import polars as pl
 from excel_data_reader.model import CellData, TableData
 from openpyxl.cell.cell import ERROR_CODES
 
+from report_workbench.domain.issues import IssueError, WorkbenchIssue
+
 
 def override_type(declaration: str) -> pl.DataType | type[pl.DataType]:
     """Resolve a supported DuckDB type declaration to its Polars equivalent.
@@ -152,7 +154,16 @@ def table_frame(table: TableData, column_types: dict[str, str]) -> pl.DataFrame:
     names = [column.name for column in table.columns]
     missing = column_types.keys() - set(names)
     if missing:
-        raise ValueError(f"Missing configured columns: {', '.join(sorted(missing))}")
+        raise IssueError(
+            f"Missing configured columns: {', '.join(sorted(missing))}",
+            WorkbenchIssue(
+                "excel.override_missing",
+                "Column type override does not match",
+                "A type override refers to a column outside the extracted table.",
+                "Check column names in Advanced settings against the selected headers.",
+                field_path="column_types",
+            ),
+        )
     overrides = {name: override_type(kind) for name, kind in column_types.items()}
     records = [dict(record) for record in table.records()]
     indices = {name: index for index, name in enumerate(names)}
@@ -161,9 +172,22 @@ def table_frame(table: TableData, column_types: dict[str, str]) -> pl.DataFrame:
     ):
         for name, kind in column_types.items():
             cell = source.cells[indices[name]]
-            record[name] = _override_value(
-                record[name], kind, row_number, name, f"{cell.sheet}!{cell.address}"
-            )
+            location = f"{cell.sheet}!{cell.address}"
+            try:
+                record[name] = _override_value(
+                    record[name], kind, row_number, name, location
+                )
+            except ValueError as error:
+                raise IssueError(
+                    str(error),
+                    WorkbenchIssue(
+                        "excel.conversion",
+                        "Excel column type mismatch",
+                        f"The value at {location} cannot be stored as {kind}.",
+                        "Check the cell in Excel or adjust the column type override in Advanced settings.",
+                        field_path="column_types",
+                    ),
+                ) from error
     if not records:
         return pl.DataFrame(
             schema={name: overrides.get(name, pl.String) for name in names}
@@ -182,8 +206,15 @@ def table_frame(table: TableData, column_types: dict[str, str]) -> pl.DataFrame:
             if dtype == pl.Null
         )
     except pl.exceptions.PolarsError as error:
-        raise ValueError(
-            f"Cannot construct typed table at {table.match.sheet}!{table.match.range}: {error}"
+        raise IssueError(
+            f"Cannot construct typed table at {table.match.sheet}!{table.match.range}: {error}",
+            WorkbenchIssue(
+                "excel.column_types",
+                "Inconsistent Excel values",
+                "The extracted rows could not be combined into typed columns.",
+                "Check for mixed types in each column and set type overrides in Advanced settings.",
+                field_path="column_types",
+            ),
         ) from error
 
 

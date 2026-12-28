@@ -18,9 +18,22 @@ class WorkbenchIssue:
     diagnostic_id: str | None = None
 
 
+class MissingFileIssue(FileNotFoundError):
+    """Preserve missing-file handling while identifying the configured input."""
+
+    def __init__(self, diagnostic: str, issue: WorkbenchIssue):
+        super().__init__(diagnostic)
+        self.issue = issue
+
+
 class IssueError(ValueError):
     """Carry a safe explanation alongside the original diagnostic text."""
 
     def __init__(self, diagnostic: str, issue: WorkbenchIssue):
         super().__init__(diagnostic)
         self.issue = issue
+
+    @classmethod
+    def public(cls, issue: WorkbenchIssue) -> "IssueError":
+        """Use the same safe explanation for the exception and the UI."""
+        return cls(issue.message, issue)

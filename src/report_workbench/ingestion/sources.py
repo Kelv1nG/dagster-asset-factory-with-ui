@@ -22,6 +22,7 @@ from report_workbench.addons import (
 )
 from report_workbench.domain.filenames import validate_segment
 from report_workbench.domain.identifiers import IDENTIFIER, identifier
+from report_workbench.domain.issues import MissingFileIssue, WorkbenchIssue
 from report_workbench.domain.periods import ReportPeriod
 from report_workbench.execution.context import ReportWorkspace
 from report_workbench.outputs.inspection import atomic_output
@@ -303,7 +304,16 @@ def copy_source(
 ) -> None:
     """Publish a complete workbook snapshot while preserving an existing copy on failure."""
     if not source.is_file():
-        raise FileNotFoundError(f"Excel source does not exist: {source}")
+        raise MissingFileIssue(
+            f"Excel source does not exist: {source}",
+            WorkbenchIssue(
+                "file.missing",
+                "Source workbook not found",
+                "The source workbook is unavailable for the selected period.",
+                "Check the workbook path, date in the filename and network connection.",
+                field_path="path" if asset_id.startswith("source:") else "source_path",
+            ),
+        )
     if (
         source.suffix.lower()[1:] not in BUILTINS["source"].output_types
         or source.suffix.lower() != destination.suffix.lower()

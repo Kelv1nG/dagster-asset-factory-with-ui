@@ -20,6 +20,7 @@ from zipfile import ZipFile
 from openpyxl import load_workbook
 
 from report_workbench.domain.identifiers import identifier
+from report_workbench.domain.issues import IssueError, MissingFileIssue, WorkbenchIssue
 from report_workbench.ingestion.outlook.mailbox import (
     NO_MATCH_MESSAGE,
     MailboxMessage,
@@ -103,6 +104,28 @@ def _digest(record: dict) -> str:
     return hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
 
 
+_MANUAL_MSG = WorkbenchIssue(
+    "outlook.manual_msg",
+    "Saved email unavailable",
+    "Workbench could not read the manual MSG for this period.",
+    "Check that the filename matches a readable Outlook MSG in the Sources folder, then choose Reread MSG.",
+    field_path="outlook.manual_overrides",
+)
+
+
+def _attachment_error(diagnostic: str) -> IssueError:
+    return IssueError(
+        diagnostic,
+        WorkbenchIssue(
+            "outlook.attachment_unavailable",
+            "Attachment unavailable",
+            "The selected attachment could not be retrieved from the saved email.",
+            "Check attachment permissions, refresh Outlook Mail and rerun the attachment step.",
+            retryable=True,
+        ),
+    )
+
+
 def _identity(
     workspace: "ReportWorkspace", source: str, settings: OutlookMailSettings
 ) -> dict:
@@ -114,8 +137,9 @@ def _identity(
         try:
             fingerprint["manual"] = {"path": str(path), "sha256": checksum(path)}
         except OSError as error:
-            raise ValueError(
-                f"Cannot read manual MSG at {path}. Check the filename and permissions."
+            raise IssueError(
+                f"Cannot read manual MSG at {path}. Check the filename and permissions.",
+                _MANUAL_MSG,
             ) from error
     return {
         "scope": _scope(workspace, source),
@@ -285,8 +309,9 @@ def _capture(workspace, source, settings, requested, identity) -> dict:
             try:
                 data = capture_msg(path, directory, requested)
             except (ValueError, OSError):
-                raise ValueError(
-                    f"Cannot read manual MSG at {path}. Check the file format and permissions."
+                raise IssueError(
+                    f"Cannot read manual MSG at {path}. Check the file format and permissions.",
+                    _MANUAL_MSG,
                 ) from None
             if identity != _identity(workspace, source, settings):
                 raise ValueError(
@@ -669,8 +694,14 @@ def _validate_attachment(path: Path, filename: str) -> None:
                 if stream.read(8) != _COMPOUND_FILE:
                     raise ValueError("Invalid PowerPoint compound file")
     except Exception:  # noqa: BLE001 - Parser errors can expose attachment content.
-        raise ValueError(
-            f"Attachment is not a readable {suffix} file: {filename}"
+        raise IssueError(
+            f"Attachment is not a readable {suffix} file: {filename}",
+            WorkbenchIssue(
+                "outlook.attachment_format",
+                "Unreadable attachment",
+                "The file does not match the expected attachment format or is damaged.",
+                "Open the file in its original application and check its format and extension.",
+            ),
         ) from None
 
 
@@ -715,11 +746,25 @@ def saved_mail_body(
     """Use the run's verified archive, even if a refresh replaced the public HTML."""
     result = _configured_mail(workspace, source_name, mail_settings)
     if result["mail_outcome"] != "matched":
-        raise ValueError(
-            f"No matching email for {source_name!r}. Run Outlook Mail again."
+        raise IssueError(
+            f"No matching email for {source_name!r}. Run Outlook Mail again.",
+            WorkbenchIssue(
+                "outlook.no_match",
+                "No matching email",
+                "The email table needs a message, but the search found none.",
+                "Check the Outlook Mail search filters and rerun the mail source.",
+            ),
         )
     if "body.html" not in result["hashes"]:
-        raise ValueError(f"Email from {source_name!r} has no HTML body.")
+        raise IssueError(
+            f"Email from {source_name!r} has no HTML body.",
+            WorkbenchIssue(
+                "outlook.no_html",
+                "Email has no HTML body",
+                "The selected email has no HTML body to extract tables from.",
+                "Check the selected message or use an attachment if the table is in a file.",
+            ),
+        )
     return exact_path(_archive(workspace, source_name, result) / "body.html")
 
 
@@ -743,24 +788,35 @@ def fetch_attachment(
             names = [name.casefold() for name in result["metadata"]["attachments"]]
             matches = names.count(filename.casefold())
             if matches != 1:
-                raise ValueError(
-                    f"Expected one attachment named {filename!r}. The email contained {matches} matches"
+                raise IssueError(
+                    f"Expected one attachment named {filename!r}. The email contained {matches} matches",
+                    WorkbenchIssue(
+                        "outlook.attachment_ambiguous"
+                        if matches
+                        else "outlook.attachment_missing",
+                        "Multiple matching attachments"
+                        if matches
+                        else "Attachment not found",
+                        f"The selected email contains {matches} attachments with the configured filename.",
+                        "Check the attachment filename for this period and verify that Outlook Mail selected the right message.",
+                        field_path="attachment.filename",
+                    ),
                 )
             if filename.casefold() not in {
                 name.casefold() for name in result["requested"]
             }:
-                raise ValueError(
+                raise _attachment_error(
                     f"Run Outlook Mail again to capture the requested attachment {filename!r}"
                 )
             if filename.casefold() in result["attachment_errors"]:
-                raise ValueError(
+                raise _attachment_error(
                     f"Could not capture attachment {filename!r}. Refresh Outlook Mail and check permissions."
                 )
             key = f"attachment-{names.index(filename.casefold())}"
             archive = _archive(workspace, settings.mail, result)
             shutil.copyfile(_verified(archive, result, key), staged)
             if checksum(staged) != result["hashes"][key]:
-                raise ValueError(
+                raise _attachment_error(
                     "The cached attachment is corrupt. Refresh Outlook Mail."
                 )
             metadata = {
@@ -799,6 +855,17 @@ def fetch_attachment(
                         "Network fallback overlaps a managed output folder"
                     )
                 shutil.copyfile(original, staged)
+            except FileNotFoundError as error:
+                raise MissingFileIssue(
+                    f"Fallback file is unavailable at {workspace.sources_dir / value if local else value}",
+                    WorkbenchIssue(
+                        "outlook.fallback_missing",
+                        "Fallback file not found",
+                        "No email matched and the fallback file was unavailable.",
+                        "Check the fallback filename in Sources or the shared folder for this period.",
+                        field_path="attachment.fallback_path",
+                    ),
+                ) from error
             except OSError as error:
                 raise OSError(
                     f"Fallback file is unavailable at {workspace.sources_dir / value if local else value}"

@@ -492,9 +492,17 @@ class ReportDeliveryTest(unittest.TestCase):
                 store.statuses("a" * 32, plans, terminal=True)[0]["status"],
                 "interrupted",
             )
-            self.assertEqual(store.deliver(artifact, destination)["status"], "failed")
+            failed = store.deliver(artifact, destination)
+            self.assertEqual(failed["status"], "failed")
+            self.assertEqual(failed["issue"]["severity"], "warning")
+            self.assertNotIn(str(root), str(failed["issue"]))
+            status = store.statuses("a" * 32, plans, terminal=True)[0]
+            self.assertEqual(status["issue"], failed["issue"])
+            self.assertEqual(status["error"], failed["issue"]["message"])
             workbook.write_bytes(contents)
-            self.assertEqual(store.retry("a" * 32, "report")["status"], "delivered")
+            retried = store.retry("a" * 32, "report")
+            self.assertEqual(retried["status"], "delivered")
+            self.assertNotIn("issue", retried)
             self.assertEqual(destination.read_bytes(), contents)
 
     def test_delivery_replaces_its_own_period_but_protects_other_workbooks(self):
@@ -520,7 +528,9 @@ class ReportDeliveryTest(unittest.TestCase):
                 return store.deliver(artifact, destination)
 
             destination.write_bytes(b"original workbook")
-            self.assertEqual(publish("2026-11", "a", b"november")["status"], "failed")
+            failed = publish("2026-11", "a", b"november")
+            self.assertEqual(failed["status"], "failed")
+            self.assertEqual(failed["issue"]["code"], "delivery.conflict")
             self.assertEqual(destination.read_bytes(), b"original workbook")
             destination.unlink()
             self.assertEqual(

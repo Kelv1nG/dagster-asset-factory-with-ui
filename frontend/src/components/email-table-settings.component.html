@@ -17,6 +17,7 @@
   <label class="field">
     <span>From</span>
     <input data-field="header_row" type="number" min="1" placeholder="Auto" [disabled]="busy"
+      [attr.aria-describedby]="issuePath === 'header_row' ? 'node-issue' : null"
       #start [value]="settings.header_row ?? ''" [attr.aria-invalid]="!!rangeError"
       (input)="setRange(start.value ? start.valueAsNumber : undefined, settings.header_row_end)" />
   </label>
@@ -95,6 +96,7 @@
 <label class="field">
   <span>Required headers</span>
   <textarea data-field="required_headers" rows="3" required spellcheck="false" [disabled]="busy"
+    [attr.aria-describedby]="issuePath === 'required_headers' ? 'node-issue' : null"
     placeholder="Column1&#10;Column2" [value]="settings.required_headers.join('\n')"
     (input)="editHeaders($any($event.target).value)"></textarea>
   <small>One per line. Case and extra spaces are ignored. Period expressions are supported.</small>
@@ -102,6 +104,7 @@
 <label class="field">
   <span>Matching occurrence</span>
   <input type="number" data-field="occurrence" min="1" placeholder="Require a unique match"
+    [attr.aria-describedby]="issuePath === 'occurrence' ? 'node-issue' : null"
     [disabled]="busy" [value]="settings.occurrence ?? ''"
     (input)="update('occurrence', $any($event.target).value ? $any($event.target).valueAsNumber : null)" />
   <small>Enter 1 for the first matching table, 2 for the second, and so on.</small>
@@ -134,6 +137,7 @@
     <label class="field">
       <span>Source header</span>
       <input required [disabled]="busy" [value]="column.source" [attr.data-field]="'source-' + i"
+        [attr.aria-describedby]="issuePath === 'mappings.' + i + '.source' ? 'node-issue' : null"
         (input)="edit(i, 'source', $any($event.target).value)" />
     </label>
     <div class="row">
@@ -145,6 +149,7 @@
       <label class="field">
         <span>Type</span>
         <input [disabled]="busy" list="email-types" placeholder="VARCHAR" [value]="column.data_type || ''"
+          [attr.aria-describedby]="issuePath === 'mappings.' + i + '.data_type' ? 'node-issue' : null"
           [attr.data-field]="'type-' + i" (input)="edit(i, 'data_type', $any($event.target).value)" />
       </label>
     </div>

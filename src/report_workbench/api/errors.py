@@ -1,5 +1,6 @@
 """Translate request failures while retaining the original browser API fields."""
 
+import errno
 import logging
 import subprocess
 from dataclasses import asdict
@@ -120,7 +121,9 @@ def register_error_handlers(app: FastAPI) -> None:
         )
 
     async def invalid_operation(_request: Request, error: Exception):
-        if isinstance(error, (IssueError, PermissionError, FileNotFoundError)):
+        if isinstance(error, (IssueError, PermissionError, FileNotFoundError)) or (
+            isinstance(error, OSError) and error.errno == errno.ENOSPC
+        ):
             return issue_response(400, describe_failure(error))
         if isinstance(error, subprocess.TimeoutExpired):
             return request_error(400, "request.timeout", "The operation timed out.")

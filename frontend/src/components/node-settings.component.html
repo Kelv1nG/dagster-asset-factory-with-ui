@@ -25,6 +25,7 @@
       <p class="section-label">CONFIGURATION</p>
       @if (node.type === 'email_table') {
         <wb-email-table-settings [settings]="node.settings" [sources]="outlookSources"
+          [issuePath]="path"
           [busy]="busy" [report]="config.report_id" [month]="month" [location]="location"
           [variant]="variant" [needsVariant]="!!config.variants?.length && !variant"
           [update]="updateField"></wb-email-table-settings>
@@ -44,12 +45,14 @@
             <label class="field">
               MSG filename
               <input data-field="manual-msg" [disabled]="busy" required placeholder="message.msg"
+                [attr.aria-describedby]="path === 'outlook.manual_overrides' ? 'node-issue' : null"
                 [value]="override.filename" (input)="setManualMessage($any($event).target.value)" />
             </label>
           } @else {
             <label class="field">
               Folder
               <input data-field="folder" [disabled]="busy" required [value]="outlook.folder"
+                [attr.aria-describedby]="path === 'outlook.folder' ? 'node-issue' : null"
                 (input)="onfield(node, 'outlook.folder', $any($event).target.value)" />
             </label>
           }
@@ -133,6 +136,7 @@
         @for (field of [['filename', 'Attachment filename'], ['output_filename', 'Saved filename'], ['fallback_path', 'Fallback file (optional)']]; track field[0]) {
           <label class="field"><span>{{ field[1] }}</span>
             <input [attr.data-field]="field[0]" [disabled]="busy" [value]="attachment[field[0]] || ''"
+              [attr.aria-describedby]="path === 'attachment.' + field[0] ? 'node-issue' : null"
               [required]="field[0] === 'filename'"
               [attr.placeholder]="field[0] === 'output_filename' ? 'Leave blank to use original attachment filename' : null"
               (input)="onfield(node, 'attachment.' + field[0], $any($event).currentTarget.value)" />
@@ -464,6 +468,7 @@
                 <div class="settings-group-content">
                   <wb-setting-field
                     [field]="field"
+                    [issuePath]="path"
                     [nodeId]="node.id"
                     [invalidValues]="invalidValues"
                     [disabled]="busy"
@@ -526,6 +531,7 @@
           <div class="settings-group-content">
             @for (field of apiAdvanced; track field.key) {
               <wb-setting-field [field]="field" [nodeId]="node.id" [invalidValues]="invalidValues"
+                [issuePath]="path"
                 [disabled]="busy" [onchange]="updateField"></wb-setting-field>
             }
           </div>
@@ -588,6 +594,7 @@
           <span>{{ FIELD_LABELS.target_table }}</span>
           <input
             data-field="target_table"
+            [attr.aria-describedby]="path === 'target_table' ? 'node-issue' : null"
             [disabled]="busy"
             [required]="node.settings.target_table != null"
             spellcheck="false"
@@ -604,6 +611,7 @@
         <label class="field">
           <span>Expected output</span>
           <select data-field="expected_output" [disabled]="busy"
+            [attr.aria-describedby]="path === 'expected_output' ? 'node-issue' : null"
             [ngModelOptions]="{ standalone: true }" [ngModel]="node.settings.expected_output || 'table'"
             (change)="onfield(node, 'expected_output', $any($event).currentTarget.value)">
             <option value="table">Table</option>
@@ -617,6 +625,7 @@
           Model SQL
           <textarea
             id="model-sql"
+            [attr.aria-describedby]="path === 'sql' ? 'node-issue' : null"
             class="sql-input"
             spellcheck="false"
             [value]="sql[node.id] || ''"

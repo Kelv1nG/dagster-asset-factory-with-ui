@@ -13,6 +13,11 @@ from pydantic import Field
 
 from report_workbench.domain.artifacts import validate_single_row
 from report_workbench.domain.identifiers import identifier, table_identifier
+from report_workbench.domain.issues import (
+    IssueError,
+    MissingFileIssue,
+    WorkbenchIssue,
+)
 from report_workbench.execution.context import ReportWorkspace
 from report_workbench.execution.relations import relation_sql
 from report_workbench.outputs.transactions import protect_output
@@ -181,7 +186,16 @@ class ExcelReportStep(dg.Model, dg.Resolvable):
         if template == output.resolve():
             raise ValueError("The report output must be different from its template")
         if not template.is_file():
-            raise FileNotFoundError(f"Report template does not exist: {template}")
+            raise MissingFileIssue(
+                f"Report template does not exist: {template}",
+                WorkbenchIssue(
+                    "template.missing",
+                    "Template workbook not found",
+                    "Workbench could not find the configured report template.",
+                    "Check the template path and confirm the workbook is available from this computer.",
+                    field_path="template_path",
+                ),
+            )
         policy = defaults or PublicationSettings()
         plan = workspace.input_plan
         if plan is None:
@@ -192,7 +206,15 @@ class ExcelReportStep(dg.Model, dg.Resolvable):
             }
         blocked = blocked_inputs(self.publication_mode or policy.mode, plan)
         if blocked:
-            raise ValueError("Unavailable report inputs: " + ", ".join(blocked))
+            raise IssueError(
+                "Unavailable report inputs: " + ", ".join(blocked),
+                WorkbenchIssue(
+                    "template.inputs_unavailable",
+                    "Report inputs unavailable",
+                    "Required inputs are unavailable for this workbook.",
+                    "Review the connected inputs in Run Activity and rerun missing or failed steps for this period.",
+                ),
+            )
         missing = [name for name, item in plan.items() if not available(item)]
         context = self._context(workspace)
         output.parent.mkdir(parents=True, exist_ok=True)

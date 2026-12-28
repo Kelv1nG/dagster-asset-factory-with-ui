@@ -8,6 +8,7 @@ from decimal import Decimal
 
 import polars as pl
 
+from report_workbench.domain.issues import IssueError, WorkbenchIssue
 from report_workbench.ingestion.frames import override_type, text_column
 from report_workbench.outputs.inspection import XLSX_TEXT_LIMIT
 
@@ -22,13 +23,37 @@ class ApiFrame:
     oversized_json_cells: int
 
 
+def _rows_error(message: str) -> IssueError:
+    return IssueError.public(
+        WorkbenchIssue(
+            "api.rows",
+            "API rows not found",
+            message,
+            "Set Rows location to the list of records, or use $ for a single root object.",
+            field_path="records_path",
+        )
+    )
+
+
+def _fields_error(code: str, message: str) -> IssueError:
+    return IssueError.public(
+        WorkbenchIssue(
+            "api." + code,
+            "Check API fields",
+            message,
+            "Review Fields and types under Advanced. Select only the required fields and use JSON for nested values.",
+            field_path="fields",
+        )
+    )
+
+
 def select_records(payload: object, records_path: str) -> list[dict]:
     if records_path == "$" and isinstance(payload, dict):
         return [payload]
     if records_path and records_path != "$":
         for key in records_path.split("."):
             if not isinstance(payload, dict) or key not in payload:
-                raise ValueError("Rows location is missing from the API response.")
+                raise _rows_error("Rows location is missing from the API response.")
             payload = payload[key]
     elif isinstance(payload, dict):
         # Never descend into lists. Lists inside an order are values, not row candidates.
@@ -44,12 +69,12 @@ def select_records(payload: object, records_path: str) -> list[dict]:
                 elif isinstance(value, dict):
                     pending.append(((*path, key), value))
         if len(candidates) != 1 or candidates[0][0] not in _WRAPPERS:
-            raise ValueError("Set Rows location under Advanced to choose the records.")
+            raise _rows_error("The records could not be selected automatically.")
         payload = candidates[0][1]
     if not isinstance(payload, list) or not all(
         isinstance(row, dict) for row in payload
     ):
-        raise ValueError("Rows location must contain a list of objects.")
+        raise _rows_error("Rows location must contain a list of objects.")
     return payload
 
 
@@ -87,8 +112,9 @@ def _validate_names(names: dict) -> None:
         not k.strip() or _INVALID_XML.search(k) or len(k) > XLSX_TEXT_LIMIT
         for k in names
     ) or len({k.casefold() for k in names}) != len(names):
-        raise ValueError(
-            "API column names must be nonblank, valid and unique ignoring case."
+        raise _fields_error(
+            "column_names",
+            "API column names must be nonblank, valid and unique ignoring case.",
         )
 
 
@@ -144,8 +170,8 @@ def api_frame(
 ) -> ApiFrame:
     rows = select_records(payload, records_path)
     if not rows and not fields:
-        raise ValueError(
-            "Empty API result. Set explicit fields to import an empty table."
+        raise _fields_error(
+            "empty", "Empty API result. Set explicit fields to import an empty table."
         )
     if fields is not None:
         validate_fields(fields)
@@ -156,20 +182,25 @@ def api_frame(
             for key in row:
                 names[key] = None
                 if len(names) > limit:
-                    raise ValueError(
-                        "API table exceeds the column or cell limit. Select fewer fields."
+                    raise _fields_error(
+                        "table_limit",
+                        "API table exceeds the column or cell limit. Select fewer fields.",
                     )
     if len(names) > limit:
-        raise ValueError("API table exceeds the column or cell limit.")
+        raise _fields_error(
+            "table_limit", "API table exceeds the column or cell limit."
+        )
     if not names:
-        raise ValueError("API records have no columns.")
+        raise _fields_error("empty", "API records have no columns.")
     _validate_names(names)
     columns = []
     nested = []
     oversized = 0
     for index, name in enumerate(names, 1):
         if fields and rows and not any(name in row for row in rows):
-            raise ValueError(f"Selected field {index} is missing from all records.")
+            raise _fields_error(
+                "field_missing", f"Selected field {index} is missing from all records."
+            )
         values = [row.get(name) for row in rows]
         try:
             kind = fields[name] if fields else _infer(values)
@@ -184,8 +215,9 @@ def api_frame(
             # Shared spreadsheet conversion errors include original cell values.
             column = None
         if column is None:
-            raise ValueError(
-                f"Cannot convert API column {index}. Check field types, Excel text limits and use JSON for nested values."
+            raise _fields_error(
+                "conversion",
+                f"Cannot convert API column {index}. Check field types, Excel text limits and use JSON for nested values.",
             )
         if kind == "JSON":
             nested.append(name)

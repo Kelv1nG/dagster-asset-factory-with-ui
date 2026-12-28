@@ -1,5 +1,6 @@
 """FastAPI contract, interactive documentation, and local request boundaries."""
 
+import errno
 import io
 import json
 import re
@@ -93,6 +94,7 @@ class ApiTest(unittest.TestCase):
                 (IssueError("secret", issue), 400, issue.code),
                 (EngineUnavailable("secret"), 503, "engine_unavailable"),
                 (PermissionError("secret"), 400, "file.access_denied"),
+                (OSError(errno.ENOSPC, "secret"), 400, "file.disk_full"),
                 (RuntimeError("secret"), 500, "request.unexpected"),
             ]:
                 with (

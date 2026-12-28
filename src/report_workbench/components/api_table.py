@@ -8,6 +8,7 @@ from pydantic import Field, model_validator
 
 from report_workbench.components.dbt_table import assert_target_does_not_replace_dbt
 from report_workbench.domain.identifiers import identifier, table_identifier
+from report_workbench.domain.issues import IssueError, WorkbenchIssue
 from report_workbench.execution.context import ReportWorkspace
 from report_workbench.ingestion.http.authentication import (
     authenticator_digest,
@@ -85,8 +86,13 @@ class ApiTableStep(dg.Model, dg.Resolvable):
             # DuckDB and Excel exceptions may contain response data.
             published = None
         if published is None:
-            raise ValueError(
-                "Could not publish the API table or workbook. Check the destination and rerun."
+            raise IssueError.public(
+                WorkbenchIssue(
+                    "api.publish",
+                    "API results could not be saved",
+                    "Could not publish the API table or workbook. Check the destination and rerun.",
+                    "Close open workbooks and check write access to the report folder.",
+                )
             )
         preview, count = published
         return {

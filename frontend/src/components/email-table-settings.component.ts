@@ -31,6 +31,7 @@ type Preview = {
 })
 export class EmailTableSettingsComponent {
   @Input() settings: Settings;
+  @Input() issuePath?: string;
   @Input() sources: string[] = [];
   @Input() report: string;
   @Input() month: string;
