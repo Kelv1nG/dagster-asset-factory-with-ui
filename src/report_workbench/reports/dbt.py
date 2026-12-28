@@ -1,5 +1,7 @@
 """Plan report-local dbt changes without modifying authored files."""
 
+import hashlib
+import json
 import re
 from copy import deepcopy
 from dataclasses import dataclass
@@ -39,7 +41,61 @@ def plan_dbt_writes(
     models = sql_model_writes(folder, configuration, sql, previous)
     scaffold = default_dbt_scaffold(folder, configuration)
     targets = dbt_target_writes(folder, configuration, scaffold)
-    return DbtWrites(scaffold, [*targets, *models])
+    cleanup = _managed_model_changes(folder, configuration, previous, models)
+    return DbtWrites(scaffold, [*targets, *models, *cleanup])
+
+
+def _sql_digest(text: str) -> str:
+    # The editor and Python's text I/O can use different line endings.
+    return hashlib.sha256(text.replace("\r\n", "\n").encode("utf-8")).hexdigest()
+
+
+def _managed_model_changes(
+    folder: Path,
+    configuration: dict,
+    previous: set[tuple[str, str]],
+    writes: list[tuple[Path, str]],
+) -> list[tuple[Path, str | None]]:
+    """Retire only unchanged SQL created by the editor in the default project."""
+    index = folder / ".ui-sql-models.json"
+    if not writes and not index.exists():
+        return []
+    project = folder.resolve() / "dbt"
+    models = project / "models"
+    if models.resolve() != models:
+        return []
+
+    tracked = json.loads(index.read_text(encoding="utf-8")) if index.exists() else {}
+    if not isinstance(tracked, dict):
+        raise TypeError(f"Invalid SQL ownership data in {index.name}")
+    active = {
+        model_key(folder, step)
+        for step in configuration["steps"].values()
+        if step["type"] == "dbt_table"
+    }
+    changes: list[tuple[Path, str | None]] = []
+    retained: dict[Path, str] = {}
+    for name, digest in tracked.items():
+        path = models / f"{identifier(name)}.sql"
+        key = (str(project).casefold(), name.casefold())
+        if key not in previous or path.is_symlink() or not path.is_file():
+            continue
+        if _sql_digest(path.read_text(encoding="utf-8")) != digest:
+            continue  # An outside edit transfers ownership to the author.
+        if key in active:
+            retained[path] = digest
+        else:
+            changes.append((path, None))
+
+    for path, text in writes:
+        if path.parent == models and (not path.exists() or path in retained):
+            retained[path] = _sql_digest(text)
+    updated = {path.stem: digest for path, digest in retained.items()}
+    if updated != tracked:
+        changes.append(
+            (index, json.dumps(updated, sort_keys=True) if updated else None)
+        )
+    return changes
 
 
 def model_path(folder: Path, step: dict) -> Path:
@@ -98,15 +154,17 @@ def sql_model_writes(
         path = model_path(folder, step)
         if key not in previous:
             models = reference_path(folder, step.get("project_dir", "dbt")) / "models"
-            if models.is_dir() and any(
-                candidate.is_file()
-                and candidate.suffix.casefold() == ".sql"
-                and candidate.stem.casefold() == model
-                for candidate in models.rglob("*")
-            ):
-                raise ValueError(
-                    f"SQL model {step['dbt_model']!r} already exists in this dbt project"
-                )
+            for candidate in models.rglob("*"):
+                if (
+                    candidate.suffix.casefold() == ".sql"
+                    and candidate.stem.casefold() == model
+                    and candidate.is_file()
+                ):
+                    raise ValueError(
+                        f"SQL model {step['dbt_model']!r} already exists in this dbt project "
+                        f"at {candidate.relative_to(models.parent)}. Choose a different model "
+                        "name or, if the file is unused, move it outside the models folder."
+                    )
         writes.append((path, str(sql[name])))
     return writes
 

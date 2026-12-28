@@ -330,6 +330,77 @@ class SqlTransformDefaultsTest(unittest.TestCase):
         self.save(draft)
         self.assertFalse(properties.exists())
 
+    def test_deleted_sql_transform_name_can_be_reused_after_save(self):
+        name = "some_transformation"
+        saved = self.save(self.draft_with_sql(name, name))
+        del saved["configuration"]["steps"][name]
+        del saved["sql"][name]
+        self.save(saved)
+
+        replacement = self.draft_with_sql(name, name)
+        replacement["sql"][name] = "select 2 as value\n"
+        self.assertEqual(self.save(replacement)["sql"][name], "select 2 as value\n")
+
+    def test_removing_one_model_from_a_draft_copy_only_cleans_the_copy(self):
+        saved = self.save(self.draft_with_sql("first", "FirstModel"))
+        saved["sql"]["first"] = "select 3 as value\n"
+        self.save(saved)
+        draft = self.save(self.draft_with_sql())
+        del draft["configuration"]["steps"]["first"]
+        del draft["sql"]["first"]
+        destination = self.root / "copy"
+        copy_bundle(self.folder, destination, draft)
+        self.assertFalse((destination / "dbt/models/FirstModel.sql").exists())
+        self.assertTrue((destination / "dbt/models/summary.sql").is_file())
+        self.assertTrue((self.folder / "dbt/models/FirstModel.sql").is_file())
+
+    def test_deleting_transform_preserves_sql_edited_outside_the_editor(self):
+        self.save(self.draft_with_sql())
+        path = self.folder / "dbt/models/summary.sql"
+        path.write_text("select 'keep' as value\n")
+        draft = self.library.read("new_report", "local")
+        del draft["configuration"]["steps"]["summary"]
+        del draft["sql"]["summary"]
+        self.save(draft)
+        self.assertEqual(path.read_text(), "select 'keep' as value\n")
+        with self.assertRaisesRegex(ValueError, "already exists.*summary.sql"):
+            self.save(self.draft_with_sql())
+
+    def test_saving_a_reference_does_not_claim_preexisting_sql(self):
+        path = self.folder / "dbt/models/summary.sql"
+        path.parent.mkdir(parents=True)
+        path.write_text("select 'authored' as value\n")
+        draft = self.draft_with_sql()
+        del draft["sql"]["summary"]
+        saved = self.save(draft)
+        saved = self.save(saved)
+        del saved["configuration"]["steps"]["summary"]
+        del saved["sql"]["summary"]
+        self.save(saved)
+        self.assertEqual(path.read_text(), "select 'authored' as value\n")
+
+    def test_failed_deletion_restores_model_and_allows_retry(self):
+        saved = self.save(self.draft_with_sql())
+        del saved["configuration"]["steps"]["summary"]
+        del saved["sql"]["summary"]
+        path = self.folder / "dbt/models/summary.sql"
+        original = path.read_bytes()
+
+        def fail_definition(target, content):
+            if target.name == "defs.yaml":
+                self.assertFalse(path.exists())
+                raise OSError("definition write failed")
+            atomic_text(target, content)
+
+        with (
+            patch("report_workbench.reports.transactions.atomic_text", fail_definition),
+            self.assertRaisesRegex(OSError, "definition write failed"),
+        ):
+            self.save(saved)
+        self.assertEqual(path.read_bytes(), original)
+        self.save(saved)
+        self.assertFalse(path.exists())
+
     def test_repointing_sql_transform_removes_old_managed_target(self):
         draft = self.draft_with_sql()
         draft["configuration"]["steps"]["summary"]["target_table"] = "finance.total"

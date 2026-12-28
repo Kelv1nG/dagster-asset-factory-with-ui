@@ -39,6 +39,15 @@ Custom project folders need their own dbt project and profile files.
 Renaming an asset does not rename its SQL model or file, which may be referenced
 by other dbt models, or its destination table.
 
+When you save after removing a SQL transform, the editor removes its
+`dbt/models/<name>.sql` file if no other step uses that model and the file
+still matches the editor's last write. You can then reuse the model name.
+The report's `.ui-sql-models.json` tracks files created by the editor in the
+default project. Older files, files edited outside the editor and custom
+projects are left alone. If one of those files blocks a name, check for dbt
+references before moving it outside the models folder, or choose a different
+model name under Advanced settings.
+
 The workbench configures explicit destinations for models in its default
 report-local `dbt` folder. It writes model settings and a schema macro beside
 `dbt_project.yml`, leaving that project file intact. Existing transforms without
