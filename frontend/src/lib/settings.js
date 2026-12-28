@@ -10,6 +10,8 @@ export const FIELD_LABELS = {
   records_path: 'Rows location',
   params: 'Query parameters',
   fields: 'Fields and types',
+  expand: 'Array path to expand',
+  row_limit: 'Maximum expanded rows',
   path: 'Workbook path',
   source_path: 'Workbook path',
   source: 'Workbook source',
@@ -35,7 +37,7 @@ export const FIELD_LABELS = {
   delivery_folder: 'Delivery folder',
 };
 
-const JSON_FIELDS = new Set(['columns', 'column_types', 'params', 'fields']);
+const JSON_FIELDS = new Set(['columns', 'column_types', 'params', 'fields', 'expand']);
 
 export function apiOrigin(url) {
   if (typeof url !== 'string' || !/^https:\/\/[^/]/i.test(url) || /[\\?#{}\s]/.test(url)) return '';
@@ -175,6 +177,16 @@ export function parseSetting(key, text) {
     }
     return count;
   }
+  if (key === 'row_limit') {
+    if (!text.trim()) return null;
+    if (!/^[1-9][0-9]*$/.test(text) || Number(text) > 100000) throw new Error('Choose a row limit from 1 to 100000.');
+    return Number(text);
+  }
+  if (key === 'expand') {
+    const keys = JSON.parse(text.trim() || '[]');
+    if (!Array.isArray(keys) || !keys.every(k => typeof k === 'string' && k.trim())) throw new Error('Use a list of JSON keys for one array.');
+    return keys;
+  }
   if (!JSON_FIELDS.has(key)) return text;
   if ((key === 'params' || key === 'fields') && !text.trim()) return {};
   const value = JSON.parse(text);
@@ -184,8 +196,14 @@ export function parseSetting(key, text) {
     }
   } else if (value === null || Array.isArray(value) || typeof value !== 'object') {
     throw new Error('Use a JSON object for these settings.');
-  } else if (key === 'params' || key === 'fields') {
-    if (Object.entries(value).some(([k, v]) => !k.trim() || typeof v !== 'string' || (key === 'fields' && !v.trim()))) {
+  } else if (key === 'fields') {
+    for (const [name, field] of Object.entries(value)) {
+      if (name.trim() && (typeof field === 'string' ? field.trim() : Array.isArray(field?.path) && field.path.length &&
+        field.path.every(k => typeof k === 'string' && k.trim()) && (field.type == null || typeof field.type === 'string' && field.type.trim()))) continue;
+      throw new Error('Use a column name with a type or a path and optional type.');
+    }
+  } else if (key === 'params') {
+    if (Object.entries(value).some(([k, v]) => !k.trim() || typeof v !== 'string')) {
       throw new Error('Use nonblank names and string values.');
     }
   }
@@ -193,11 +211,11 @@ export function parseSetting(key, text) {
 }
 
 export function fieldsFor(node) {
-  const settings = node.settings;
+  const settings = node.settings.api ?? node.settings;
   const keys = {
-    source: ['path'],
+    source: node.settings.api ? ['url', 'params'] : ['path'],
     email_table: ['target_table'],
-    api_table: ['url', 'target_table', 'records_path', 'params', 'fields'],
+    json_table: ['target_table', 'records_path', 'fields', 'expand', 'row_limit'],
     excel_table: [
       settings.source_path !== undefined ? 'source_path' : 'source',
       'sheet',
@@ -214,11 +232,12 @@ export function fieldsFor(node) {
     key,
     label: FIELD_LABELS[key],
     kind: JSON_FIELDS.has(key) ? 'json' : key === 'source' ? 'source' : 'text',
-    value: key === 'source' ? workbook : settings[key] ?? (key === 'columns' || key === 'column_pattern' ? [] : JSON_FIELDS.has(key) ? {} : key === 'project_dir' ? 'dbt' : ''),
+    value: key === 'source' ? workbook : settings[key] ?? (key === 'expand' || key === 'columns' || key === 'column_pattern' ? [] : JSON_FIELDS.has(key) ? {} : key === 'project_dir' ? 'dbt' : ''),
   }));
 }
 
 export function sourceFilename(node, addons = []) {
+  if (node.settings.api) return node.name + '.json';
   if (node.settings.addon) {
     const types = addons.find(item => item.id === node.settings.addon.id)?.output_types;
     return types?.map(type => type.toUpperCase()).join(' / ') || node.name;

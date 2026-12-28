@@ -246,29 +246,49 @@ The template's built-in `report_name` receives the report ID, preserving the
 existing template API. The built-in `partition` holds the selected period key.
 SQL models can use `var('partition_start')` and `var('partition_end')`.
 
-### Import API table
+### API Source and JSON Table
 
-Use the reserved step type `api_table` for one complete HTTPS GET response.
-It has no upstream dependency. Each run of this step fetches the selected
-period afresh. Downstream runs can reuse the validated DuckDB input.
+An API source makes one complete HTTPS GET request per execution. It validates
+the response before replacing the JSON snapshot for that report, period and
+variant. Each JSON Table reads one saved source, including a compatible
+JSON source add-on, and publishes its own DuckDB table and inspection workbook.
 
 ```yaml
+sources:
+  feed:
+    api:
+      url: https://sales.example.com/v1/orders
+      params:
+        from: "{{ reporting_period.calendar_start:YYYY-MM-DD }}"
 steps:
   orders:
-    type: api_table
-    url: https://sales.example.com/v1/orders
+    type: json_table
+    depends_on: ["source:feed"]
     target_table: inputs.orders
-    params:
-      from: "{{ reporting_period.calendar_start:YYYY-MM-DD }}"
     records_path: data.orders
+  order_lines:
+    type: json_table
+    depends_on: ["source:feed"]
+    target_table: inputs.order_lines
+    records_path: data.orders
+    expand: [lines]
+    keep_empty: true
+    row_limit: 100000
     fields:
       id: VARCHAR
-      units: INTEGER
-      lines: JSON
+      customer_name: {path: [customer, name]}
+      sku: {path: [lines, sku], type: VARCHAR}
+      units: {path: [lines, quantity], type: INTEGER}
 ```
 
-Only the type, URL and destination are required. Put non-secret string query
-values in `params`. Use the restricted period and variant expressions there.
+Run both tables with the source to make one request. Run a table alone to
+reuse a verified snapshot. Changing a table's columns leaves its siblings
+alone. After a request change or a failed refresh, run the source successfully
+before reusing it. A failed request preserves the previous file.
+
+The entire response is saved as `<source name>.json` in Sources. Review access
+and retention for that folder even when extracting just one column.
+Put non-secret string values in `params`. Period and variant expressions are supported.
 Never put credentials in URLs or settings. See [private setup](PACKAGING.md#api-imports).
 Without a local `api_authenticator.py`, the node makes an anonymous request.
 When present, the file supplies authentication for every configured HTTPS
@@ -278,11 +298,25 @@ reports before running them. Redirects are disabled.
 A root array of objects or one list at `data`, `items`, `value`, `results` or
 `data.items` works automatically. Set `records_path` to dot-separated keys
 for other wrappers or multiple lists, or `$` for a single root object.
-Objects and arrays inside rows remain JSON, one cell per value in Excel.
+By default, objects and arrays inside rows remain JSON, one cell per value in Excel.
 Missing or null values become NULL. Automatic columns follow first appearance.
 Use ordered `fields` to select columns with [explicit types](INGESTION.md)
-or JSON. Empty lists need explicit fields. An absent selected field across
-all nonempty rows fails. When JSON exceeds Excel's 32,767-character limit,
+or JSON. An output name maps to a type for a same-named field or a list
+of exact keys under `path` with an optional `type`. Paths start at the selected
+record and preserve keys containing literal dots. Nested paths flatten objects
+without adding rows. Missing leaves become NULL. Empty results require fields.
+A same-named field absent from every nonempty record fails.
+
+Set `expand` to one array path and specify fields to keep. Paths starting with
+that prefix read from each element. Use the array path itself for scalar
+elements. All other selected fields repeat for each child. Order and duplicates
+are preserved. Empty, null and missing arrays keep one row with null child
+fields unless `keep_empty: false`. Use separate tables for independent arrays.
+Expansion allows at most 100,000 rows and 32 MiB of repeated parent values,
+estimated from compact UTF-8 JSON. Lower the row ceiling with `row_limit`.
+Preview and execution apply the same limits.
+
+When JSON exceeds Excel's 32,767-character limit,
 the inspection workbook shows a marker and Run Activity lists the number
 of affected cells per import. DuckDB keeps the full JSON. Workbench rejects
 oversized plain text or characters that Excel cannot store before replacing
@@ -293,7 +327,7 @@ but cannot recognize every paging scheme. The decoded response limit is
 10 MiB, with 5 seconds to connect and 30 seconds of read inactivity.
 Imports allow up to one million data cells within worksheet dimensions.
 Failed requests and invalid records leave existing inputs intact.
-See [future unnesting options](todo/api-table-unnesting.md).
+See the [upgrade guide](WORKBENCH-MIGRATION.md#combined-api-imports) for older reports.
 
 ### Typed sources and processing nodes
 
@@ -308,7 +342,8 @@ input must also pass that check with its **actual** type before the step runs.
 | Outlook Mail | No input | `mail` |
 | Outlook Attachment | `mail` | The configured attachment extension |
 | Import workbook data | `xls`, `xlsx` | `duckdb` |
-| Import API table | No input | `duckdb` |
+| API Source | No input | `json` |
+| JSON Table | `json` source | `duckdb` |
 | Transform with SQL | `duckdb` | `duckdb` |
 | Build Excel report | `duckdb` | `xlsx` |
 

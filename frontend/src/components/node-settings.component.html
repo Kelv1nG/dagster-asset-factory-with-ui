@@ -23,8 +23,22 @@
         <p class="inspector-note">Accepts {{ types.input_types.join(', ') || 'no input' }} / Produces {{ types.output_types.join(', ') || 'no output' }}</p>
       }
       <p class="section-label">CONFIGURATION</p>
+      @if (node.settings.api) {
+        <p class="group-note">Use a single-page HTTPS endpoint. The full JSON response is saved in Sources, including fields you do not extract. Connect one or more JSON Tables to this snapshot.</p>
+      }
+      @if (node.type === 'json_table') {
+        <label class="field"><span>JSON source</span>
+          <select data-field="source" [disabled]="busy" [ngModelOptions]="{ standalone: true }"
+            [ngModel]="node.settings.depends_on?.[0]?.slice(7) || ''"
+            (change)="updateField('source', $any($event).target.value)">
+            <option value="">Choose a JSON source</option>
+            @for (name of compatibleSources; track name) { <option [value]="name">{{ name }}</option> }
+          </select>
+          <small>Reads the saved snapshot. Run the source to fetch new data.</small>
+        </label>
+      }
       @if (node.type === 'email_table') {
-        <wb-email-table-settings [settings]="node.settings" [sources]="outlookSources"
+        <wb-email-table-settings [settings]="node.settings" [sources]="compatibleSources"
           [issuePath]="path"
           [busy]="busy" [report]="config.report_id" [month]="month" [location]="location"
           [variant]="variant" [needsVariant]="!!config.variants?.length && !variant"
@@ -130,7 +144,7 @@
           <select data-field="mail" [disabled]="busy" required [ngModelOptions]="{ standalone: true }"
             [ngModel]="attachment.mail || ''" (change)="onfield(node, 'attachment.mail', $any($event).currentTarget.value)">
             <option value="">Choose an Outlook Mail node</option>
-            @for (name of outlookSources; track name) { <option [value]="name">{{ name }}</option> }
+            @for (name of compatibleSources; track name) { <option [value]="name">{{ name }}</option> }
           </select>
         </label>
         @for (field of [['filename', 'Attachment filename'], ['output_filename', 'Saved filename'], ['fallback_path', 'Fallback file (optional)']]; track field[0]) {
@@ -523,19 +537,28 @@
           }
         }
       }
-      @if (node.type === 'api_table') {
-        <p class="group-note">This node fetches JSON and extracts a table in one step. Use a single-page HTTPS URL. Add query parameters under Advanced.</p>
-        <details class="settings-group" data-group="api-advanced"
-          [revealInvalidDraft]="Object.hasOwn(invalidValues, node.id + ':params') || Object.hasOwn(invalidValues, node.id + ':fields')">
-          <summary><span class="summary-line"><span>Advanced</span><small>Rows, query and fields</small></span></summary>
-          <div class="settings-group-content">
-            @for (field of apiAdvanced; track field.key) {
-              <wb-setting-field [field]="field" [nodeId]="node.id" [invalidValues]="invalidValues"
-                [issuePath]="path"
-                [disabled]="busy" [onchange]="updateField"></wb-setting-field>
-            }
-          </div>
-        </details>
+      @if (node.type === 'json_table') {
+        @if (node.settings.expand?.length) {
+          <label class="dependency-item">
+            <input type="checkbox" data-field="keep_empty" [disabled]="busy"
+              [checked]="node.settings.keep_empty !== false"
+              (change)="updateField('keep_empty', $any($event).target.checked)" />
+            Keep rows with missing, null or empty arrays
+          </label>
+        }
+        <button type="button" class="button small secondary" data-json-preview
+          [disabled]="busy || jsonLoading || invalidJsonDraft || !jsonRequest.source || (config.variants?.length && !variant)"
+          (click)="previewJson()">{{ jsonLoading ? 'Checking snapshot…' : 'Preview saved snapshot' }}</button>
+        <div role="status">
+          @if (jsonError) { <p class="notice">{{ jsonError }}</p> }
+          @if (jsonEstimate; as estimate) {
+            <p class="group-note">Snapshot {{ estimate.revision }} · {{ month }}{{ variant ? ' / ' + variant : '' }}<br />
+              {{ estimate.input_rows }} records → {{ estimate.output_rows }} rows
+              ({{ estimate.input_rows ? (estimate.output_rows / estimate.input_rows).toFixed(2) : '0' }}×)<br />
+              {{ estimate.cells }} cells · {{ estimate.repeated_bytes }} repeated parent bytes<br />
+              Columns: {{ estimate.columns.join(', ') }}</p>
+          }
+        </div>
       }
       @if (node.type === 'excel_report') {
         @for (option of publicationOptions; track option.field) {
@@ -559,7 +582,7 @@
           [statuses]="statuses"
         ></wb-available-tables>
       }
-      @if (node.type === 'source' && !outlook && !attachment && !node.settings.addon) {
+      @if (node.type === 'source' && !outlook && !attachment && !node.settings.api && !node.settings.addon) {
         <label class="field">
           <span>Saved copy filename</span>
           <select
@@ -676,7 +699,7 @@
           </div>
         </details>
       }
-      @if (node.type !== 'source' && node.type !== 'excel_table' && node.type !== 'email_table' && node.type !== 'api_table') {
+      @if (node.type !== 'source' && node.type !== 'excel_table' && node.type !== 'email_table' && node.type !== 'json_table') {
         <hr />
         <p class="section-label">INPUTS</p>
         @for (name of upstream; track $index) {

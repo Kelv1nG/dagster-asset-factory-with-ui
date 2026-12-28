@@ -36,7 +36,7 @@ export class AssetsViewComponent {
     dbt_table: 'processed',
     excel_table: 'inputs',
     email_table: 'inputs',
-    api_table: 'inputs',
+    json_table: 'inputs',
     source: 'sources',
   };
 

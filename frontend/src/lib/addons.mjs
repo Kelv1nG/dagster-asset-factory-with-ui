@@ -1,5 +1,5 @@
 /** Public add-on settings and presentation shared by editor views. */
-import { STAGE_LABELS, STAGES, TYPES, OUTLOOK_APPEARANCE, OUTLOOK_CHOICE, ATTACHMENT_APPEARANCE, ATTACHMENT_CHOICE } from './graph.mjs';
+import { API_CHOICE, API_APPEARANCE, STAGE_LABELS, STAGES, TYPES, OUTLOOK_APPEARANCE, OUTLOOK_CHOICE, ATTACHMENT_APPEARANCE, ATTACHMENT_CHOICE } from './graph.mjs';
 
 export function addonFor(addons, type) {
   return addons?.find((addon) => addon.id === type);
@@ -10,6 +10,7 @@ export function nodeType(node) {
 }
 
 export function nodeAppearance(node, addons) {
+  if (node.settings.api) return API_APPEARANCE;
   if (node.settings.outlook) return OUTLOOK_APPEARANCE;
   if (node.settings.attachment) return ATTACHMENT_APPEARANCE;
   const type = nodeType(node);
@@ -20,6 +21,7 @@ export function nodeAppearance(node, addons) {
 }
 
 export function stepAppearance(type, addons) {
+  if (type === API_CHOICE) return API_APPEARANCE;
   if (type === OUTLOOK_CHOICE) return OUTLOOK_APPEARANCE;
   if (type === ATTACHMENT_CHOICE) return ATTACHMENT_APPEARANCE;
   if (Object.hasOwn(TYPES, type)) return TYPES[type];
@@ -34,7 +36,7 @@ export function stepAppearance(type, addons) {
 }
 
 export function groupedChoices(addons) {
-  const ids = ['source', OUTLOOK_CHOICE, ATTACHMENT_CHOICE,
+  const ids = ['source', OUTLOOK_CHOICE, ATTACHMENT_CHOICE, API_CHOICE,
     ...Object.keys(TYPES).filter(id => id !== 'source'), ...addons.map(addon => addon.id)];
   const choices = ids.map(id => ({ id, ...stepAppearance(id, addons) }));
   return STAGES.map(stage => ({ stage, choices: choices.filter(choice => choice.category === stage) }));

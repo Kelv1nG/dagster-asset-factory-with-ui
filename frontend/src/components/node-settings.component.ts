@@ -153,7 +153,7 @@ export class NodeSettingsComponent {
     this.onfield(this.node, 'outlook.subject', subjects);
   }
 
-  get outlookSources() {
+  get compatibleSources() {
     return nodesFor(this.config).filter(parent => parent.type === 'source' &&
       compatible(parent, this.node, this.registry)).map(parent => parent.name);
   }
@@ -180,11 +180,40 @@ export class NodeSettingsComponent {
 
   get fields() {
     if (!this.node || this.outlook || this.attachment || !Object.hasOwn(TYPES, nodeType(this.node))) return [];
-    const fields = fieldsFor(this.node);
-    return this.node.type === 'api_table' ? fields.slice(0, 2) : fields;
+    return fieldsFor(this.node);
   }
 
-  get apiAdvanced() { return fieldsFor(this.node).slice(2); }
+  private jsonPreviewKey = '';
+  jsonEstimate: any = null;
+  jsonError = '';
+  jsonLoading = false;
+
+  get jsonRequest() {
+    const settings = this.node.settings;
+    const source = this.config.sources?.[settings.depends_on?.[0]?.slice(7)];
+    return { report_id: this.config.report_id, location: this.location, month: this.month,
+      variant: this.variant, settings, source };
+  }
+
+  get invalidJsonDraft() {
+    return Object.keys(this.invalidValues).some(key => key.startsWith(this.node.id + ':'));
+  }
+
+  async previewJson() {
+    const request = this.jsonRequest;
+    const key = this.jsonPreviewKey = JSON.stringify(request);
+    this.jsonLoading = true;
+    this.jsonError = '';
+    this.jsonEstimate = null;
+    try {
+      const estimate = await api('/api/json-preview', 'POST', request);
+      if (key === this.jsonPreviewKey) this.jsonEstimate = estimate;
+    } catch (error) {
+      if (key === this.jsonPreviewKey) this.jsonError = error.message;
+    } finally {
+      if (key === this.jsonPreviewKey) this.jsonLoading = false;
+    }
+  }
 
   outputPreview: any = null;
 
@@ -210,6 +239,13 @@ export class NodeSettingsComponent {
   }
 
   ngDoCheck() {
+    if (this.jsonPreviewKey && (this.node?.type !== 'json_table' || this.invalidJsonDraft ||
+        this.busy || this.jsonPreviewKey !== JSON.stringify(this.jsonRequest))) {
+      this.jsonPreviewKey = '';
+      this.jsonLoading = false;
+      this.jsonError = '';
+      this.jsonEstimate = null;
+    }
     this.previewInputs.update(
       [
         this.config?.report_id,

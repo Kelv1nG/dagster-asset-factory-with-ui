@@ -34,8 +34,8 @@ export function nodeIssuePath(node: any, path?: string | null): string | undefin
       return excelIssuePath(settings, path);
     case 'excel_report':
       return path === 'template_path' ? path : undefined;
-    case 'api_table':
-      return ['url', 'records_path', 'params', 'fields'].includes(path) ? path : undefined;
+    case 'json_table':
+      return ['records_path', 'fields', 'expand'].includes(path) ? path : undefined;
     case 'dbt_table':
       return ['sql', 'target_table', 'expected_output'].includes(path) ? path : undefined;
     case 'email_table': {
@@ -46,6 +46,7 @@ export function nodeIssuePath(node: any, path?: string | null): string | undefin
       return;
     }
     case 'source':
+      if (settings.api && ['url', 'params'].includes(path)) return path;
       if (settings.path !== undefined && path === 'path') return path;
       if (settings.attachment && ['attachment.filename', 'attachment.fallback_path'].includes(path)) return path;
       if (settings.outlook && ['outlook.folder', 'outlook.manual_overrides'].includes(path)) return path;

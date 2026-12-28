@@ -87,11 +87,11 @@ See the [development guide](DEVELOPMENT.md) for import conventions and checks.
 
 A report folder contains `defs.yaml`, with a stable `report_id`, named sources, and steps. Step names become Dagster asset names. The `depends_on` lists define execution order, and a named workbook source can feed several extraction steps. The folder can also hold a dbt project, SQL models, and Excel templates. Relative file references resolve from the report folder. [Report configuration](REPORTS.md)
 
-1. Source assets fetch files or capture Outlook messages. A single message
+1. Source assets fetch files, save API responses or capture Outlook messages. A single message
    can supply several attachments and HTML tables.
-2. Workbook, email table and API imports write DuckDB tables and publish
+2. Workbook, email and JSON extractions write DuckDB tables and publish
    inspection workbooks. See [ingestion](INGESTION.md) and
-   [API imports](REPORTS.md#import-api-table).
+   [JSON tables](REPORTS.md#api-source-and-json-table).
 3. Each SQL step runs one [dbt model](DBT.md) against the period database.
    Compatible steps can reuse a preflight manifest within one run.
 4. An Excel report renders its directly connected tables. Workbench records

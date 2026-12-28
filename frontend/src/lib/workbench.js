@@ -1,10 +1,10 @@
 import { addonDefaults, addonFor, nodeType, parseAddonField, validateAddonSettings } from './addons.mjs';
 import { api, outputsUrl, reportUrl } from './api.js';
-import { connect, disconnect, nodeChoice, nodesFor, edgesFor, layoutFor, removeNode, renameNode, OUTLOOK_CHOICE, ATTACHMENT_CHOICE, isWorkbookSource, validateConnections } from './graph.mjs';
+import { connect, disconnect, nodeChoice, nodesFor, edgesFor, layoutFor, removeNode, renameNode, API_CHOICE, compatible, OUTLOOK_CHOICE, ATTACHMENT_CHOICE, isWorkbookSource, validateConnections } from './graph.mjs';
 import { currentMonth, periodFor, PERIOD_TYPES } from './periods.mjs';
 import { EXCEL_SELECTORS, FIELD_LABELS, apiOrigin, columnPatternError, excelOutputColumns, excelSelectionMode, headerRangeError, normalizeExcelHeader, parseSetting, individualValuesError, stopBodyMode, templateDestinationError } from './settings.js';
 
-const imports = ['excel_table', 'email_table', 'api_table'];
+const imports = ['excel_table', 'email_table', 'json_table'];
 const tableSteps = [...imports, 'dbt_table'];
 
 export function canOpenReport(report) {
@@ -246,10 +246,11 @@ export function createWorkbench() {
       throw new Error('Correct the highlighted settings before saving.');
     }
     const sources = model.config.sources || {};
-    if (!Object.keys(model.config.steps).length && !Object.values(sources).some((source) => source.outlook || source.attachment || source.addon)) {
+    if (!Object.keys(model.config.steps).length && !Object.values(sources).some((source) => source.api || source.outlook || source.attachment || source.addon)) {
       throw new Error('Add at least one processing step before saving.');
     }
     for (const [name, source] of Object.entries(sources)) {
+      if (source.api && !apiOrigin(source.api.url)) throw new Error(name + ' needs an HTTPS URL without query parameters.');
       if (source.addon) {
         const addon = addonFor(model.workspace?.addons, source.addon.id);
         if (addon) validateAddonSettings(addon, source.addon.settings);
@@ -323,8 +324,9 @@ export function createWorkbench() {
           }
         }
       }
-      if (settings.type === 'api_table' && !apiOrigin(settings.url)) {
-        throw new Error(name + ' needs an HTTPS URL. Put query parameters in Advanced.');
+      if (settings.type === 'json_table') {
+        if (settings.depends_on?.length !== 1 || !settings.depends_on[0].startsWith('source:')) throw new Error(name + ' needs one JSON source.');
+        if (settings.expand?.length && !settings.fields) throw new Error(name + ' needs explicit fields when expanding an array.');
       }
       if (tableSteps.includes(settings.type) || addon) {
         if (settings.target_table != null || imports.includes(settings.type)) {
@@ -510,7 +512,10 @@ export function createWorkbench() {
         const owner = destinationOwner(node.id, value);
         if (owner) throw new Error(`${value} is already used by ${owner}.`);
       }
-      if (key === 'source') {
+      if (node.settings.api && ['url', 'params'].includes(key)) {
+        if (key === 'params' && !Object.keys(value).length) delete node.settings.api.params;
+        else node.settings.api[key] = value;
+      } else if (key === 'source') {
         if (value) {
           const parent = value.startsWith('step:') ? value.slice(5) : 'source:' + value;
           connect(model.config, parent, node.id, model.workspace.node_types);
@@ -519,9 +524,10 @@ export function createWorkbench() {
           delete node.settings.depends_on;
         }
         clearSelection();
-      } else if (node.type === 'api_table' && (
+      } else if (node.type === 'json_table' && (
         (key === 'records_path' && !value.trim()) ||
-        (['params', 'fields'].includes(key) && !Object.keys(value).length)
+        (['expand', 'fields'].includes(key) && !Object.keys(value).length) ||
+        (key === 'row_limit' && value == null)
       )) {
         delete node.settings[key];
       } else if (value == null && (node.type === 'email_table' || key === 'within' || key === 'occurrence')) {
@@ -606,10 +612,12 @@ export function createWorkbench() {
       ? Object.entries(config.steps).find(([, step]) => imports.includes(step.type) && step.target_table)
       : null;
     const addon = addonFor(model.workspace?.addons, type);
-    if (addon?.kind === 'source' || ['source', OUTLOOK_CHOICE, ATTACHMENT_CHOICE].includes(type)) {
+    if (addon?.kind === 'source' || ['source', API_CHOICE, OUTLOOK_CHOICE, ATTACHMENT_CHOICE].includes(type)) {
       config.sources ||= {};
       if (addon?.kind === 'source') {
         config.sources[name] = { addon: { id: type, settings: addonDefaults(addon) } };
+      } else if (type === API_CHOICE) {
+        config.sources[name] = { api: { url: '' } };
       } else if (type === OUTLOOK_CHOICE) {
         config.sources[name] = { outlook: { folder: 'Inbox', subject: [''], exact_match: true } };
       } else if (type === ATTACHMENT_CHOICE) {
@@ -620,8 +628,10 @@ export function createWorkbench() {
       model.selected = `source:${name}`;
     } else {
       const mail = Object.keys(config.sources || {}).filter(key => config.sources[key].outlook);
+      const json = type === 'json_table' ? nodesFor(config).filter(parent => parent.type === 'source' &&
+        compatible(parent, { type, settings: {} }, model.workspace.node_types)) : [];
       const settings = {
-        api_table: { url: '', target_table: 'inputs.' + name },
+        json_table: { depends_on: json.length === 1 ? [json[0].id] : [], target_table: 'inputs.' + name },
         email_table: {
           depends_on: mail.length === 1 ? ['source:' + mail[0]] : [],
           required_headers: [], target_table: `inputs.${name}`,

@@ -45,7 +45,7 @@ These items have no assigned phase. Check them when planning the relevant featur
 | --- | --- |
 | Excel templates | [Workbook references](../REPORTS.md#excel-report-inputs) follow asset names. Consider moving destination overrides into Advanced and defining how omitted model and table settings interact with external dbt projects. |
 | Workflow canvas | [UX3 and UX4](workflow-canvas.md) cover dependency highlighting, adding connected nodes, fit to view, search and collapsible stages. |
-| API imports | [Select nested fields and expand a list](api-table-unnesting.md) with bounded row and cell counts. |
+| JSON tables | [Benchmark expansion costs](api-table-unnesting.md) before raising row or size limits. |
 | Report catalog | [Save reusable groups, search configuration fields and evaluate pinned or recent shortcuts](../history/plans/2026-12-09-reports-and-batch-runs.md#follow-ups-to-iterate-on). |
 | Step definitions | [Review the built-in step catalog](../history/plans/2026-12-12-workbench-structure.md) and unify lookup, settings and output classification where they still diverge. |
 | Validation | [SQL asset checks](../REPORTS.md#sql-asset-checks) support warning and blocking rules. Consider key and tolerance controls for the [comparison examples](sql-asset-checks.md). |

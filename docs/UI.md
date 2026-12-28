@@ -118,27 +118,34 @@ saved filename, fetch it again before running only a downstream table asset.
 **Save a report copy** creates an independent copy of the selected report,
 including its current settings and SQL.
 
-## Import API table
+## API Source and JSON Table
 
-1. Choose **Add node → Extraction → Import API table**. Enter the HTTPS URL for a
-   single-page JSON response. Keep tokens out of the URL and query parameters.
-   The destination defaults to `inputs.<node name>`.
-   Public APIs work without setup when `api_authenticator.py` is absent.
-   If installed, the [local authenticator](PACKAGING.md#api-imports) applies
-   to every URL. Review URLs in shared reports before running them.
-2. Run the node and inspect the input workbook in Assets. Connect it to
-   **Transform with SQL** or **Build Excel report**. Nested objects and
-   lists appear as JSON in one cell. No rows are multiplied. If JSON is too
-   long for Excel, Run Activity shows the count and the workbook marks the
-   affected cells. Use SQL to read the full values in DuckDB.
+1. Choose **Add node → Sources → API Source**. Enter a single-page HTTPS
+   endpoint and optional query parameters. Use string values such as
+   `{"account":"{{ run.variant }}","endDate":"{{ reporting_period.calendar_end:YYYY-MM-DD }}"}`.
+   Keep secrets out of the URL and parameters. Review the [authentication setup](PACKAGING.md#api-imports)
+   and the permissions on the Sources folder before running shared reports.
+2. Run the source for the selected period and variant. This saves the complete
+   response as `<source name>.json`, including data you leave out of tables.
+3. Add **Extraction → JSON Table** and choose the source. **Rows location**
+   accepts a path like `data.accounts` or `$` for one root object. Leave it
+   blank for automatic selection. Each node has its own DuckDB destination.
+4. Add another JSON Table for a different view. For example, you can keep one
+   row per account in one table and expand holdings into rows in another.
 
-Under **Advanced**, set **Rows location** to a path such as `data.orders`
-if automatic selection is ambiguous. Use `$` to keep a single root object.
-Optional **Query parameters** are plain-text JSON string pairs and accept
-period and variant expressions. **Fields and types** selects columns in
-order, e.g. `{"id":"VARCHAR","items":"JSON"}`. Leave it empty to infer all
-columns. For empty results, define the fields first.
-See the [import rules and limits](REPORTS.md#import-api-table).
+| Setting | Accounts | Holdings |
+| --- | --- | --- |
+| Rows location | `accounts` | `accounts` |
+| Fields and types | `{}` | `{"id":"VARCHAR","ticker":{"path":["holdings","symbol"]}}` |
+| Array path to expand | `[]` | `["holdings"]` |
+
+Use **Preview saved snapshot** to check the revision, row counts, column names
+and estimated repeated data. Preview and table-only runs never call the API.
+Rerun the source to refresh it. If your table repeats an account balance for
+each holding, sum balances from Accounts to avoid double counting.
+
+Connect either table to SQL or an Excel report. See the [configuration example
+and limits](REPORTS.md#api-source-and-json-table).
 
 ## Import email table
 
@@ -437,14 +444,14 @@ count for each stage in use.
 
 | Stage | Purpose | Actions |
 | --- | --- | --- |
-| Sources | Save a file or message for reuse | Workbook source, Outlook Mail, Outlook Attachment, source add-ons |
-| Extraction | Read rows or values into a table | Import workbook data, Import email table, Import API table |
+| Sources | Save a file or message for reuse | Workbook source, Outlook Mail, Outlook Attachment, API Source, source add-ons |
+| Extraction | Read rows or values into a table | Import workbook data, Import email table, JSON Table |
 | Processing | Apply business logic | Transform with SQL, processing add-ons |
 | Reports | Create a deliverable | Build Excel report |
 
 For example, add one **Workbook source** and connect two **Import workbook data**
-nodes to read different sheets from the same copy. **Import API table** fetches
-JSON and extracts a table in one step. It needs no separate source node.
+nodes to read different sheets from the same copy. Similarly, one **API Source**
+can feed several **JSON Table** nodes.
 **Inputs** in a node's settings lists the upstream assets available to that node.
 
 The card shows the asset name, type, output or mail folder, and run status.
@@ -566,8 +573,8 @@ Choose **Arrange nodes** to return to automatic placement.
   the input is connected. The error card omits the original cell value.
 - API import errors distinguish connection problems from invalid responses.
   Wait before retrying a rate-limited request. For a response that arrived but
-  could not be imported, review **Rows location** or **Fields and types** in
-  **Advanced**. Email imports can point to a missing attachment, a specific
+  could not be extracted, review **Rows location** or **Fields and types** on
+  the JSON Table. Email imports can point to a missing attachment, a specific
   column mapping, or a matching occurrence when several tables match.
 - A failed delivery appears as a warning alongside the generated workbook.
   Check the destination before choosing **Retry delivery**. A successful

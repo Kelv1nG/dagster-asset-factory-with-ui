@@ -6,6 +6,10 @@ reports and the [roadmap](docs/todo/README.md) for planned work.
 
 ## Unreleased
 
+- **Breaking change** — Replace combined `api_table` imports with an API Source
+  and independent JSON Tables. [Update existing reports](docs/WORKBENCH-MIGRATION.md#combined-api-imports)
+  before opening them. Sources now stores the complete JSON response.
+
 - The [workflow canvas](docs/UI.md#workflow-canvas), Add node menu and output
   preview now distinguish Sources, Extraction, Processing and Reports. Saved
   reports and output paths need no changes.

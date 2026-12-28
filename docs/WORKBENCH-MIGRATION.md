@@ -9,10 +9,21 @@ next run.
 | What you have | What to change |
 | --- | --- |
 | Old `my_project` component or launcher | [Package name](#package-name) and [Windows deployment](#windows-deployment-and-scripts) |
+| Combined `api_table` steps | [Split the source and extraction](#combined-api-imports) |
 | Manual table, row or scalar bindings | [Excel bindings](#excel-bindings) |
 | One add-on registration per file format | [Typed sources and steps](REPORTS.md#migrate-saved-reports) |
 | Local provider records containing only a file type | [Provider filenames](#provider-filenames) |
 | Missing or incompatible schema version | [Check the version](#check-the-version) after the applicable changes |
+
+## Combined API imports
+
+The combined `api_table` step has been removed. Edit the report's `defs.yaml`
+before opening it. Create a named source under `sources` and move `url` and
+`params` under its `api` key. Change the existing step to `type: json_table`
+and give it `depends_on: ["source:feed"]`, substituting your source name.
+Keep the original step name, target table, records path and fields so SQL
+and report references continue to work. Review storage permissions for the
+full response, then run both nodes. See the [worked example](REPORTS.md#api-source-and-json-table).
 
 ## Package name
 

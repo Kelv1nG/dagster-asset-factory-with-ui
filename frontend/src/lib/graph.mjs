@@ -11,11 +11,13 @@ export const TYPES = {
   source: { label: 'Workbook source', card: 'Workbook', category: STAGE_LABELS.sources, color: 'blue', symbol: 'file' },
   excel_table: { label: 'Import workbook data', card: 'Excel table', category: STAGE_LABELS.inputs, color: 'teal', symbol: 'table' },
   email_table: { label: 'Import email table', card: 'Email table', category: STAGE_LABELS.inputs, color: 'teal', symbol: 'table' },
-  api_table: { label: 'Import API table', card: 'API table', category: STAGE_LABELS.inputs, color: 'teal', symbol: 'table' },
+  json_table: { label: 'JSON Table', card: 'JSON table', category: STAGE_LABELS.inputs, color: 'teal', symbol: 'table' },
   dbt_table: { label: 'Transform with SQL', card: 'SQL', category: STAGE_LABELS.processed, color: 'purple', symbol: 'code' },
   excel_report: { label: 'Build Excel report', card: 'Excel report', category: STAGE_LABELS.reports, color: 'orange', symbol: 'report' },
 };
 
+export const API_CHOICE = 'source:api';
+export const API_APPEARANCE = { label: 'API Source', category: STAGE_LABELS.sources, color: 'blue', symbol: 'file' };
 export const OUTLOOK_CHOICE = 'source:outlook';
 export const ATTACHMENT_CHOICE = 'source:attachment';
 export const OUTLOOK_APPEARANCE = { label: 'Outlook Mail', category: STAGE_LABELS.sources, color: 'blue', symbol: 'file' };
@@ -27,7 +29,7 @@ export function attachmentFilename(attachment) {
 
 export function nodeChoice({ settings, type }) {
   return type !== 'source' ? type : settings.addon?.id ??
-    (settings.attachment ? ATTACHMENT_CHOICE : settings.outlook ? OUTLOOK_CHOICE : 'source');
+    (settings.api ? API_CHOICE : settings.attachment ? ATTACHMENT_CHOICE : settings.outlook ? OUTLOOK_CHOICE : 'source');
 }
 
 export function nodeTypes(node, registry) {
@@ -35,7 +37,7 @@ export function nodeTypes(node, registry) {
   const kind = nodeChoice(node);
   if (!registry || !Object.hasOwn(registry, kind)) return null;
   const declaration = registry[kind];
-  if (type !== 'source' || settings.addon || settings.outlook) return declaration;
+  if (type !== 'source' || settings.addon || settings.api || settings.outlook) return declaration;
   const filename = (settings.attachment ? attachmentFilename(settings.attachment) : settings.path) ?? '';
   const suffix = filename.split('.').pop().toLowerCase();
   if (!declaration.output_types.includes(suffix) && filename.includes('{{')) return declaration;
@@ -116,12 +118,13 @@ export function connect(config, source, target, registry) {
   if (!upstream || !downstream) throw new Error('Connect existing nodes.');
   if (source === target) throw new Error('A step cannot depend on itself.');
   if (wouldCycle(config, source, target)) throw new Error('That connection would create a cycle.');
+  if (downstream.type === 'json_table' && upstream.type !== 'source') throw new Error('JSON Table accepts a JSON source.');
   checkTypes(upstream, downstream, registry);
   if (downstream.type === 'source') {
     downstream.settings.attachment.mail = upstream.name;
     return;
   }
-  if (downstream.type === 'email_table') {
+  if (downstream.type === 'email_table' || downstream.type === 'json_table') {
     downstream.settings.depends_on = [source];
     return;
   }
@@ -270,7 +273,7 @@ export function renameNode(config, oldId, newName) {
 
   const source = node.type === 'source';
   const collection = source ? config.sources : config.steps;
-  if (source && !node.settings.addon && !node.settings.outlook && !node.settings.attachment && node.settings.filename_mode == null) {
+  if (source && !node.settings.api && !node.settings.addon && !node.settings.outlook && !node.settings.attachment && node.settings.filename_mode == null) {
     node.settings.filename_mode = 'custom';
     node.settings.output_filename = `${node.name}.${node.settings.path?.split(".").pop()?.toLowerCase() || "xlsx"}`;
   }
