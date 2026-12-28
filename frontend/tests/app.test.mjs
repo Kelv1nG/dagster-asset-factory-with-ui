@@ -682,8 +682,8 @@ test('canvas stages group actions and neutral cards show specific types and outp
   try {
     assert.equal(app.document.querySelector('[data-node="source:sales_pack"] .node-heading strong').textContent, 'sales_pack');
     assert.deepEqual([...app.document.querySelectorAll('.stage-heading')].map(el =>
-      [el.dataset.stage, el.querySelector('.stage-count').textContent]), [['Inputs','4'],['Transform','1'],['Reports','1']]);
-    assert.equal(app.document.querySelectorAll('.stage-divider').length, 2);
+      [el.dataset.stage, el.querySelector('.stage-count').textContent]), [['Sources','1'],['Extraction','3'],['Processing','1'],['Reports','1']]);
+    assert.equal(app.document.querySelectorAll('.stage-divider').length, 3);
     assert.equal(app.document.querySelector('[data-node="source:sales_pack"] .node-category').textContent, 'Workbook');
     assert.equal(app.document.querySelector('[data-node="raw"] .node-category').textContent, 'Excel table');
     assert.equal(app.document.querySelector('[data-node="summary"] .node-category').textContent, 'SQL');
@@ -697,8 +697,9 @@ test('canvas stages group actions and neutral cards show specific types and outp
     assert.deepEqual([...app.document.querySelectorAll('.choice-group')].map(group => [
       group.getAttribute('aria-label'), ...[...group.querySelectorAll('[data-add]')].map(button => button.textContent),
     ]), [
-      ['Inputs', 'Workbook source', 'Outlook Mail', 'Outlook Attachment', 'Import workbook data', 'Import email table', 'Import API table'],
-      ['Transform', 'Transform with SQL'],
+      ['Sources', 'Workbook source', 'Outlook Mail', 'Outlook Attachment'],
+      ['Extraction', 'Import workbook data', 'Import email table', 'Import API table'],
+      ['Processing', 'Transform with SQL'],
       ['Reports', 'Build Excel report'],
     ]);
     await app.click('[data-add="excel_table"]');
@@ -712,7 +713,7 @@ test('canvas stages group actions and neutral cards show specific types and outp
     assert.equal(app.document.querySelector('[data-field="sheet"]').value, 'Sales');
     assert.equal(app.document.querySelector('[data-node="incoming_rows"] .node-heading strong').textContent, 'incoming_rows');
     assert.equal(app.document.querySelector('[data-node="incoming_rows"] .node-category').textContent, 'Excel table');
-    assert.equal(app.document.querySelector('[data-stage="Inputs"] .stage-count').textContent, '5');
+    assert.equal(app.document.querySelector('[data-stage="Extraction"] .stage-count').textContent, '4');
 
     await app.click('[aria-label="Configure sales_pack"]');
     await editSetting(app, 'path', String.raw`\\server\share\source.xlsx`, 'input');
@@ -1357,6 +1358,7 @@ test('API settings survive save and reopen without exposing authentication', asy
     app.byId('name-form').dispatchEvent(new app.window.Event('submit', { bubbles: true, cancelable: true }));
     await waitFor(() => app.document.querySelector('[data-node="orders"]'));
     const inspector = app.byId('inspector');
+    assert.match(inspector.textContent, /fetches JSON and extracts a table/i);
     assert.doesNotMatch(inspector.textContent, /authenticator|credentials|authentication/i);
     assert.equal(inspector.querySelector('[data-group="api-advanced"]').open, false);
     assert.equal(app.document.querySelector('[data-node="orders"] .port-in'), null);
@@ -2567,7 +2569,7 @@ test('adding a node preserves the hand-arranged graph across saves until Arrange
     await app.click('[aria-label="Arrange nodes"]');
     assert.equal(positions().raw.x, original.raw.x);
     assert.equal(app.document.querySelector('.stage-strip.mixed'), null);
-    assert.equal(app.document.querySelectorAll('.stage-divider').length, 2);
+    assert.equal(app.document.querySelectorAll('.stage-divider').length, 3);
     await app.click('#save');
     await waitFor(() => Object.keys(app.report.layout).length === 0);
     assert.deepEqual(app.errors, []);
@@ -2732,7 +2734,7 @@ test('zoom keeps dividers aligned, scales node drags and leaves port hit testing
     const originalY = parseFloat(raw.style.top);
     const zoom = () => app.document.querySelector('.zoom-reset').textContent;
     const divider = app.document.querySelector('.stage-divider');
-    const band = app.document.querySelector('[data-stage="Inputs"]');
+    const band = app.document.querySelector('[data-stage="Sources"]');
     const width = parseFloat(band.style.width);
     Object.defineProperty(viewport, 'clientWidth', { value: 600 });
     for (let i = 0; i < 6; i++) await app.click('[aria-label="Zoom out"]');
@@ -3483,6 +3485,8 @@ test('report output settings preview and save only the selected report override'
     input.value = '/sales-exports';
     input.dispatchEvent(new app.window.Event('input', { bubbles: true }));
     await waitFor(() => app.byId('report-output-preview')?.textContent.includes('/sales-exports/monthly_sales/2026-10/inputs'));
+    assert.deepEqual([...app.byId('report-output-preview').querySelectorAll('dt')].map(el => el.textContent),
+      ['Sources', 'Extraction', 'Processing', 'Reports']);
     await app.click('#apply-report-output-settings');
     assert.match(app.byId('draft-state').textContent, /Unsaved/);
     await app.click('#save');
@@ -4020,7 +4024,7 @@ test('source add-ons appear in Add node, reopen with saved settings and filter E
       await app.click('#add-step');
       const selector = `[data-add="${id}"]`;
       assert.equal(app.document.querySelector(selector).textContent, label);
-      assert.ok(app.document.querySelector('.choice-group[aria-label="Inputs"] ' + selector));
+      assert.ok(app.document.querySelector('.choice-group[aria-label="Sources"] ' + selector));
       await app.click(selector);
       app.byId('new-name').value = id;
       app.byId('new-name').dispatchEvent(new app.window.Event('input', { bubbles: true }));
@@ -4092,7 +4096,7 @@ test('workplace settings defaults, validation, and published previews use the ma
   });
   try {
     await app.click('#add-step');
-    assert.ok(app.document.querySelector('.choice-group[aria-label="Transform"] [data-add="toString"]'));
+    assert.ok(app.document.querySelector('.choice-group[aria-label="Processing"] [data-add="toString"]'));
     await app.click('[data-add="toString"]');
     assert.equal(app.byId('new-name').placeholder, 'my_node');
     app.byId('new-name').value = 'workplace';

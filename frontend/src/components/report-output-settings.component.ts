@@ -2,7 +2,8 @@ import { AfterViewInit, Component, ElementRef, Input, OnDestroy, ViewChild } fro
 import { FormsModule } from '@angular/forms';
 import { publicationOptions } from '../lib/publication';
 import { PreviewInputs } from '../lib/preview';
-import { api, title } from '../lib/api.js';
+import { api } from '../lib/api.js';
+import { STAGE_LABELS } from '../lib/graph.mjs';
 
 @Component({
   selector: 'wb-report-output-settings',
@@ -140,7 +141,7 @@ export class ReportOutputSettingsComponent implements AfterViewInit, OnDestroy {
 
   readonly api = api;
 
-  readonly title = title;
+  readonly stageLabels: Record<string, string> = STAGE_LABELS;
 
   readonly Object = Object;
 

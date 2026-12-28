@@ -120,7 +120,7 @@ including its current settings and SQL.
 
 ## Import API table
 
-1. Choose **Add node → Import API table**. Enter the HTTPS URL for a
+1. Choose **Add node → Extraction → Import API table**. Enter the HTTPS URL for a
    single-page JSON response. Keep tokens out of the URL and query parameters.
    The destination defaults to `inputs.<node name>`.
    Public APIs work without setup when `api_authenticator.py` is absent.
@@ -374,8 +374,10 @@ Use an empty destination or folders already owned by this sandbox. A small
 `.wb-owner` marker prevents another analyst's sandbox from claiming the same
 generated folders. Existing unregistered workbooks are protected from overwrite.
 
-The stages are `sources` (fetched copies), `inputs` (extracted inspection files),
-`processed` (transformed inspection files), and `reports` (rendered Excel files).
+The output preview pairs each workflow stage with its folder. The `{stage}`
+placeholder uses `sources` for Sources, `inputs` for Extraction, `processed` for
+Processing and `reports` for Reports. Extraction and Processing folders hold
+Excel copies of tables for inspection.
 Report output filenames remain configured on report nodes; source copy names
 follow each Workbook source node's saved filename option. Assets shows the latest
 published file for each output, even if a layout change left files in several
@@ -433,11 +435,17 @@ must contain all required months; folder naming does not aggregate data.
 **Add node** groups actions by stage. The canvas shows a heading and node
 count for each stage in use.
 
-| Stage | Actions |
-| --- | --- |
-| Inputs | Workbook source, Outlook Mail, Outlook Attachment, workbook data, email and API imports, source add-ons |
-| Transform | SQL models and processing add-ons |
-| Reports | Build Excel report |
+| Stage | Purpose | Actions |
+| --- | --- | --- |
+| Sources | Save a file or message for reuse | Workbook source, Outlook Mail, Outlook Attachment, source add-ons |
+| Extraction | Read rows or values into a table | Import workbook data, Import email table, Import API table |
+| Processing | Apply business logic | Transform with SQL, processing add-ons |
+| Reports | Create a deliverable | Build Excel report |
+
+For example, add one **Workbook source** and connect two **Import workbook data**
+nodes to read different sheets from the same copy. **Import API table** fetches
+JSON and extracts a table in one step. It needs no separate source node.
+**Inputs** in a node's settings lists the upstream assets available to that node.
 
 The card shows the asset name, type, output or mail folder, and run status.
 For workbook imports, **Excel table** and **Excel values** distinguish table

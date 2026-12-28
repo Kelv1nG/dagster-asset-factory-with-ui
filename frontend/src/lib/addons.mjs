@@ -1,5 +1,5 @@
 /** Public add-on settings and presentation shared by editor views. */
-import { STAGES, TYPES, OUTLOOK_APPEARANCE, OUTLOOK_CHOICE, ATTACHMENT_APPEARANCE, ATTACHMENT_CHOICE } from './graph.mjs';
+import { STAGE_LABELS, STAGES, TYPES, OUTLOOK_APPEARANCE, OUTLOOK_CHOICE, ATTACHMENT_APPEARANCE, ATTACHMENT_CHOICE } from './graph.mjs';
 
 export function addonFor(addons, type) {
   return addons?.find((addon) => addon.id === type);
@@ -27,7 +27,7 @@ export function stepAppearance(type, addons) {
   if (addon?.kind === 'source') return { ...TYPES.source, label: addon.label };
   return {
     label: addon?.label ?? type,
-    category: 'Transform',
+    category: STAGE_LABELS.processed,
     color: addon ? 'purple' : 'blue',
     symbol: 'code',
   };

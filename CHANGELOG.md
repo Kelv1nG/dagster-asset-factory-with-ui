@@ -6,6 +6,10 @@ reports and the [roadmap](docs/todo/README.md) for planned work.
 
 ## Unreleased
 
+- The [workflow canvas](docs/UI.md#workflow-canvas), Add node menu and output
+  preview now distinguish Sources, Extraction, Processing and Reports. Saved
+  reports and output paths need no changes.
+
 - Excel templates can reference connected assets as `data.<asset_name>`.
   Copy expressions from **Available tables**. The rename dialog lists
   affected reports. Legacy destinations still work unless a physical
