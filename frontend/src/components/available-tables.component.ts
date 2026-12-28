@@ -16,6 +16,22 @@ export class AvailableTablesComponent {
   @Input() schemas: Record<string, TableSchema> = {};
   @Input() statuses: Record<string, string> = {};
 
+  readonly runExpressions = [
+    ['Full date', '{{ run.period.calendar_end | date("MMMM D, YYYY") }}'],
+    ['Short date', '{{ run.period.calendar_end | date("MMM D, YYYY") }}'],
+    ['Numeric date', '{{ run.period.calendar_end | date("MM-DD-YYYY") }}'],
+    ['Period start', '{{ run.period.calendar_start }}'],
+    ['Period end', '{{ run.period.calendar_end }}'],
+    ['Business start', '{{ run.period.business_start }}'],
+    ['Business end', '{{ run.period.business_end }}'],
+    ['Quarter', '{{ run.quarter.label }}'],
+    ['Quarter key', '{{ run.quarter.key }}'],
+    ['Quarter range', '{{ run.quarter.calendar_start | date("M/YY") }} - {{ run.quarter.calendar_end | date("M/YY") }}'],
+    ['Quarter end', '{{ run.quarter.calendar_end }}'],
+    ['Previous quarter', '{{ run.previous_quarter.label }}'],
+    ['Variant, when configured', '{{ run.variant }}'],
+  ];
+
   copyStatus = '';
   private resetCopy?: ReturnType<typeof setTimeout>;
 

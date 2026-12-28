@@ -1897,6 +1897,28 @@ test('SQL model and dbt project fields live in collapsed Advanced settings', asy
   } finally { app.close(); }
 });
 
+test('Excel settings copy date, quarter and variant expressions', async () => {
+  const app = await openApp();
+  try {
+    let copied;
+    Object.defineProperty(app.window.navigator, 'clipboard', {
+      value: { writeText: async text => { copied = text; } },
+    });
+    await app.click('[aria-label="Configure report"]');
+    await app.click('[data-run-expressions] summary');
+    const buttons = [...app.document.querySelectorAll('[data-run-expressions] button')];
+    for (const expression of ['{{ run.variant }}', '{{ run.period.calendar_end | date("MMMM D, YYYY") }}',
+      '{{ run.quarter.label }}', '{{ run.previous_quarter.label }}']) {
+      const button = buttons.find(item => item.querySelector('code').textContent === expression);
+      assert.ok(button, expression);
+      button.click();
+      await tick();
+      assert.equal(copied, expression);
+    }
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
 test('Workbook references follow a rename and warn only direct consumers', async () => {
   const book = fixture().configuration.steps.report;
   const app = await openApp(undefined, undefined, undefined, { extraSteps: {

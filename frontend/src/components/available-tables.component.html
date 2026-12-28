@@ -1,3 +1,15 @@
+<section aria-label="Run expressions">
+  <details data-run-expressions>
+    <summary><strong>Dates, quarters and variants</strong></summary>
+    <p>Copy an expression into a workbook cell or output filename. For a real Excel date, copy a date without the filter and format the cell in Excel.</p>
+    @for (item of runExpressions; track item[1]) {
+      <button type="button" (click)="copy(item[1])">
+        <span class="example"><span>{{ item[0] }}</span><code>{{ item[1] }}</code></span>
+        <span>Copy</span>
+      </button>
+    }
+  </details>
+</section>
 <section aria-label="Available tables">
   <p class="section-label">AVAILABLE TABLES</p>
   @for (id of inputs; track id) {
@@ -43,7 +55,7 @@
   } @empty {
     <p>Connect a table under Inputs or draw a connection on the canvas.</p>
   }
-  <div aria-live="polite">
-    @if (copyStatus) { <p>{{ copyStatus }}</p> }
-  </div>
 </section>
+<div aria-live="polite">
+  @if (copyStatus) { <p>{{ copyStatus }}</p> }
+</div>

@@ -6,6 +6,10 @@ reports and the [roadmap](docs/todo/README.md) for planned work.
 
 ## Unreleased
 
+- Excel cells and runtime settings share [report dates, calendar quarters
+  and variants](docs/DATES.md). Copy expressions in Excel Report settings,
+  keep native dates for formulas or format dates as text.
+
 - **Breaking change** — Replace combined `api_table` imports with an API Source
   and independent JSON Tables. [Update existing reports](docs/WORKBENCH-MIGRATION.md#combined-api-imports)
   before opening them. Sources now stores the complete JSON response.

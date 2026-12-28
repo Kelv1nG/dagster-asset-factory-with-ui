@@ -1,8 +1,90 @@
 # Report dates and business days
 
-The report date describes the report's business reference, such as October 31.
-A source may use a business date derived from that reference while the report
-keeps its original date.
+Open **Dates, quarters and variants** in the Excel Report settings to
+copy expressions. They use the selected reporting period, even on a rerun.
+For a daily report on February 26, 2026 with variant `PH`, this workbook title
+
+```text
+{{ run.variant }} | {{ run.quarter.label }} | As of {{ run.period.calendar_end | date("MMMM D, YYYY") }}
+```
+
+renders as **PH | Q1 2026 | As of February 26, 2026**.
+
+## Choose a date
+
+Every group below has a `key` and four date fields. The example uses
+February 2026 as a **monthly** period and a weekday calendar.
+
+| Group | Key | `calendar_start` | `calendar_end` | `business_start` | `business_end` |
+| --- | --- | --- | --- | --- | --- |
+| `run.period` | 2026-02 | Feb 1 | Feb 28 | Feb 2 | Feb 27 |
+| `run.quarter` | 2026-Q1 | Jan 1 | Mar 31 | Jan 1 | Mar 31 |
+| `run.previous_quarter` | 2025-Q4 | Oct 1 | Dec 31 | Oct 1 | Dec 31 |
+
+Calendar end is inclusive. SQL's `partition_end` remains exclusive.
+The period's last calendar day determines the quarter, so an annual
+report uses Q4. Both quarter groups also provide `year`, `number` and
+`label`. Combine them with text to customize the display.
+
+| Expression | Result |
+| --- | --- |
+| `{{ run.quarter.label }}` | Q1 2026 |
+| `{{ run.quarter.number }}Q{{ run.quarter.year }}` | 1Q2026 |
+| `{{ run.previous_quarter.key }}` | 2025-Q4 |
+| `{{ run.previous_quarter.calendar_end \| date("MMM D, YYYY") }}` | Dec 31, 2025 |
+
+Business start moves forward and business end moves backward to the nearest
+business day. For a daily report on a weekend those days can fall outside
+the selected period. The default calendar excludes weekends only.
+
+## Choose a format
+
+For a native Excel date, put `{{ run.period.calendar_end }}` alone in a
+cell and set its number format to a date. Excel can then sort the dates
+and use them in formulas. A cell formatted as General may show a serial number.
+In settings, an unfiltered date produces ISO text such as `2026-02-26`.
+
+For text, append `| date("...")`. These examples use the daily report above.
+
+| Format | Text |
+| --- | --- |
+| `MMMM D, YYYY` | February 26, 2026 |
+| `MMM D, YYYY` | Feb 26, 2026 |
+| `MM-DD-YYYY` | 02-26-2026 |
+| `D/M/YY` | 26/2/26 |
+| `DDDD, MMMM D, YYYY` | Thursday, February 26, 2026 |
+| `MMM YYYY` | Feb 2026 |
+| `YYYYMMDD` | 20260226 |
+
+Use `M` or `MM` for unpadded or padded months, `MMM` or `MMMM` for abbreviated
+or full English month names. Use `D`, `DD`, `DDD`, `DDDD` for the day number,
+padded day number, short weekday or full weekday. Years use `YY` or `YYYY`.
+Fields are case-insensitive. In workbooks the filter also accepts typed
+dates from data, such as `{{ row.trade_date | date("MMM D, YYYY") }}`.
+Convert date strings to dates upstream.
+
+## Use the same expressions in settings
+
+Runtime settings include workbook source paths, Excel selectors and headers,
+Outlook subject and attachment patterns, API parameter values and Excel
+output filenames. For example, the daily report above produces
+`Exposure_PH_2026-Q1_20260226.xlsx` with this setting.
+
+```yaml
+output_filename: 'Exposure_{{ run.variant }}_{{ run.quarter.key }}_{{ run.period.calendar_end | date("YYYYMMDD") }}.xlsx'
+```
+
+Use filename-safe separators. Settings accept the listed run fields and
+one quoted date filter on a date field. Existing
+[reporting_period expressions and month offsets](INGESTION.md) still work
+in settings. Output folder layout tokens and SQL parameters retain their
+own syntax.
+
+`{{ run.variant }}` gives the selected key for each individual run. If the
+report has no variants, settings that reference it fail. Workbook cells
+follow the configured missing-output policy.
+
+## Business calendar for Python callers
 
 `report_workbench.business_calendar.BusinessCalendar` provides calendar calculations
 independently of file lookup, report configuration, and the UI. Monday through
@@ -28,6 +110,3 @@ source_date = calendar.on_or_before(report_date)  # October 29
 reference itself when it is a business day, otherwise searches backward. Both
 use dates without time zones or times of day. A subclass can override
 `is_business_day` to consult a different calendar provider.
-
-Date substitutions, wildcard file discovery, and UI date-rule controls are future
-integration work; this helper does not change current report execution.

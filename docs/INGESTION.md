@@ -330,7 +330,14 @@ Type runtime date placeholders directly into header strings:
 it never refers to the machine's current date. For October 2026, the example
 selects `my HEADER 09302026 - 10302026`.
 
-The grammar is `{{ reporting_period.<rule>:<format> }}` or
+Headers and paths also accept [run fields and date filters](DATES.md).
+For example, `{{ run.quarter.label }}` renders as `Q4 2026` in October 2026,
+and `{{ run.period.calendar_end | date("MMM D, YYYY") }}` gives `Oct 31, 2026`.
+
+For an Excel anchor such as `Qtr Return (7/26 - 9/26)` in Q3 2026, enter
+`Qtr Return ({{ run.quarter.calendar_start | date("M/YY") }} - {{ run.quarter.calendar_end | date("M/YY") }})`.
+
+The month-offset grammar is `{{ reporting_period.<rule>:<format> }}` or
 `{{ (reporting_period +/- nM).<rule>:<format> }}`. `n` is a nonnegative integer;
 `M` means calendar months. Whitespace around expressions is optional. Shift to
 the target month first, then choose `calendar_start`, `business_start`,

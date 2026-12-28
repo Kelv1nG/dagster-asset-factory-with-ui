@@ -48,7 +48,8 @@
     <small>Applies when expanding an array. Defaults to 100,000.</small>
   }
   @if (field.key === 'params') {
-    <small>Saved as plain text. Use non-secret string values, e.g. {{ '{"limit":"100"}' }}.</small>
+    <small>Saved as plain text. Use non-secret string values, e.g. {{ '{"limit":"100"}' }}.
+      For reports with variants, try <code>{{ '{"account":"{{ run.variant }}","endDate":"{{ run.period.calendar_end }}"}' }}</code>.</small>
   }
   @if (field.key === 'fields') {
     <small>Use {{ '{}' }} to infer all fields or select columns in order, e.g. {{ '{"id":"VARCHAR","items":"JSON"}' }}. To flatten or rename a field, use {{ '{"ticker":{"path":["holdings","symbol"],"type":"VARCHAR"}}' }}. Type is optional for paths.</small>
