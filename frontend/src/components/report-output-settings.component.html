@@ -70,7 +70,7 @@
               @for (item1 of Object.entries(preview.directories || {}); track item1[0]) {
                 @let stage = item1[0];
                 @let path = item1[1];
-                <dt>{{ title(stage) }}</dt
+                <dt>{{ stageLabels[stage] ?? stage }}</dt
                 ><dd
                   ><code>{{ path }}</code></dd
                 >

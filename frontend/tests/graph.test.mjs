@@ -35,11 +35,11 @@ const sample = () => ({ sources: { workbook: { path: 'source.xlsx' } }, steps: {
 
 test('node actions share workflow stages and keep network detection independent', () => {
   assert.deepEqual(Object.fromEntries(Object.entries(graph.TYPES).map(([key, value]) => [key, [value.label, value.category]])), {
-    source: ['Workbook source', 'Inputs'],
-    excel_table: ['Import workbook data', 'Inputs'],
-    email_table: ['Import email table', 'Inputs'],
-    api_table: ['Import API table', 'Inputs'],
-    dbt_table: ['Transform with SQL', 'Transform'],
+    source: ['Workbook source', 'Sources'],
+    excel_table: ['Import workbook data', 'Extraction'],
+    email_table: ['Import email table', 'Extraction'],
+    api_table: ['Import API table', 'Extraction'],
+    dbt_table: ['Transform with SQL', 'Processing'],
     excel_report: ['Build Excel report', 'Reports'],
   });
   assert.equal(graph.isNetworkSource({ type: 'source', settings: { path: String.raw`\\server\share\book.xlsx` } }), true);
@@ -159,13 +159,28 @@ test('arrange groups stages even with independent nodes, unequal branches and a 
   });
   const positions = layoutFor(config);
   const bands = graph.stageBands(nodesFor(config), positions);
-  assert.deepEqual(bands.map(b => [b.stage, b.count]), [['Inputs', 7], ['Transform', 3], ['Reports', 2]]);
+  assert.deepEqual(bands.map(b => [b.stage, b.count]), [['Sources', 3], ['Extraction', 4], ['Processing', 3], ['Reports', 2]]);
   for (const { source, target } of edgesFor(config)) assert.ok(positions[source].x < positions[target].x);
   assert.ok(positions.late.x < positions.custom.x);
   assert.ok(positions.total.x < positions.direct.x);
   assert.equal(positions.direct.x, positions.report.x);
-  assert.ok(bands[1].left > positions.late.x + 210 && bands[1].left < positions.summary.x);
+  assert.ok(bands[1].left > positions['source:file'].x + graph.NODE_WIDTH && bands[1].left < positions.api.x);
+  assert.equal(positions.api.x, positions.raw.x);
+  assert.ok(bands[2].left > positions.late.x + graph.NODE_WIDTH && bands[2].left < positions.summary.x);
   assert.deepEqual(layoutFor(config), positions);
+});
+
+test('an API table can feed a report without a source or processing stage', () => {
+  const config = { steps: {
+    orders: { type: 'api_table' },
+    report: { type: 'excel_report', depends_on: ['orders'] },
+  } };
+  const before = structuredClone(config);
+  const positions = layoutFor(config);
+  const bands = graph.stageBands(nodesFor(config), positions);
+  assert.deepEqual(bands.map(b => b.stage), ['Extraction', 'Reports']);
+  assert.ok(positions.orders.x < positions.report.x);
+  assert.deepEqual(config, before);
 });
 
 test('layout preserves manual coordinates and leaves room for checks when placing another node', () => {
@@ -187,7 +202,7 @@ test('re-importing a processor workbook respects dependencies and skips empty st
   } };
   const positions = layoutFor(config);
   assert.ok(positions.toString.x < positions.rows.x);
-  assert.deepEqual(graph.stageBands(nodesFor(config), positions).map(b => b.stage), ['Inputs', 'Transform']);
+  assert.deepEqual(graph.stageBands(nodesFor(config), positions).map(b => b.stage), ['Extraction', 'Processing']);
   assert.deepEqual(graph.stageBands([], {}), []);
 });
 

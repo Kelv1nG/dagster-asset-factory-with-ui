@@ -1,17 +1,25 @@
-export const STAGES = ['Inputs', 'Transform', 'Reports'];
+// Storage keys stay stable when the workflow labels change.
+export const STAGE_LABELS = {
+  sources: 'Sources',
+  inputs: 'Extraction',
+  processed: 'Processing',
+  reports: 'Reports',
+};
+export const STAGES = Object.values(STAGE_LABELS);
+
 export const TYPES = {
-  source: { label: 'Workbook source', card: 'Workbook', category: 'Inputs', color: 'blue', symbol: 'file' },
-  excel_table: { label: 'Import workbook data', card: 'Excel table', category: 'Inputs', color: 'teal', symbol: 'table' },
-  email_table: { label: 'Import email table', card: 'Email table', category: 'Inputs', color: 'teal', symbol: 'table' },
-  api_table: { label: 'Import API table', card: 'API table', category: 'Inputs', color: 'teal', symbol: 'table' },
-  dbt_table: { label: 'Transform with SQL', card: 'SQL', category: 'Transform', color: 'purple', symbol: 'code' },
-  excel_report: { label: 'Build Excel report', card: 'Excel report', category: 'Reports', color: 'orange', symbol: 'report' },
+  source: { label: 'Workbook source', card: 'Workbook', category: STAGE_LABELS.sources, color: 'blue', symbol: 'file' },
+  excel_table: { label: 'Import workbook data', card: 'Excel table', category: STAGE_LABELS.inputs, color: 'teal', symbol: 'table' },
+  email_table: { label: 'Import email table', card: 'Email table', category: STAGE_LABELS.inputs, color: 'teal', symbol: 'table' },
+  api_table: { label: 'Import API table', card: 'API table', category: STAGE_LABELS.inputs, color: 'teal', symbol: 'table' },
+  dbt_table: { label: 'Transform with SQL', card: 'SQL', category: STAGE_LABELS.processed, color: 'purple', symbol: 'code' },
+  excel_report: { label: 'Build Excel report', card: 'Excel report', category: STAGE_LABELS.reports, color: 'orange', symbol: 'report' },
 };
 
 export const OUTLOOK_CHOICE = 'source:outlook';
 export const ATTACHMENT_CHOICE = 'source:attachment';
-export const OUTLOOK_APPEARANCE = { label: 'Outlook Mail', category: 'Inputs', color: 'blue', symbol: 'file' };
-export const ATTACHMENT_APPEARANCE = { label: 'Outlook Attachment', category: 'Inputs', color: 'blue', symbol: 'file' };
+export const OUTLOOK_APPEARANCE = { label: 'Outlook Mail', category: STAGE_LABELS.sources, color: 'blue', symbol: 'file' };
+export const ATTACHMENT_APPEARANCE = { label: 'Outlook Attachment', category: STAGE_LABELS.sources, color: 'blue', symbol: 'file' };
 
 export function attachmentFilename(attachment) {
   return attachment.output_filename?.trim() ? attachment.output_filename : attachment.filename;
@@ -145,7 +153,7 @@ const ROW = 164; // Includes the dotted asset check below a card.
 
 function stageOf(node) {
   // Source add-ons are stored as sources. Other custom steps process data.
-  return Object.hasOwn(TYPES, node.type) ? TYPES[node.type].category : 'Transform';
+  return Object.hasOwn(TYPES, node.type) ? TYPES[node.type].category : STAGE_LABELS.processed;
 }
 
 function workflowColumns(nodes, edges) {

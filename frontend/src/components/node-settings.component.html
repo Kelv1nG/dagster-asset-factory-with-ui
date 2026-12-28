@@ -524,7 +524,7 @@
         }
       }
       @if (node.type === 'api_table') {
-        <p class="group-note">Use an HTTPS URL for a single page of JSON. Add query parameters under Advanced.</p>
+        <p class="group-note">This node fetches JSON and extracts a table in one step. Use a single-page HTTPS URL. Add query parameters under Advanced.</p>
         <details class="settings-group" data-group="api-advanced"
           [revealInvalidDraft]="Object.hasOwn(invalidValues, node.id + ':params') || Object.hasOwn(invalidValues, node.id + ':fields')">
           <summary><span class="summary-line"><span>Advanced</span><small>Rows, query and fields</small></span></summary>
