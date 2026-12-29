@@ -36,6 +36,12 @@ def sandbox_owner(sandbox: Path) -> str:
 
 
 def existing_outputs(directory: Path, stage: str):
+    if stage == "monitoring":
+        return (
+            (path for path in directory.iterdir() if path.name != MARKER)
+            if directory.exists()
+            else iter(())
+        )
     if stage in {"sources", "processed"}:
         # Source add-ons can publish any extension. Mail publishes subject-named JSON and HTML here.
         return (

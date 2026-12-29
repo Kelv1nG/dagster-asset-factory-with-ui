@@ -181,9 +181,28 @@ class OutputPolicy:
         check_filesystem: bool = True,
         variant: str | None = None,
     ) -> Path:
-        validate_identity(report, period, location)
         if stage not in STAGES:
             raise ValueError("Invalid output stage")
+        return self._directory(
+            report, period, stage, location, variant, check_filesystem
+        )
+
+    def monitoring_directory(
+        self, report: str, period: str, location: str, *, variant: str | None = None
+    ) -> Path:
+        """Use the launch layout without introducing a downloadable workbook stage."""
+        return self._directory(report, period, "monitoring", location, variant, True)
+
+    def _directory(
+        self,
+        report: str,
+        period: str,
+        stage: str,
+        location: str,
+        variant: str | None,
+        check_filesystem: bool,
+    ) -> Path:
+        validate_identity(report, period, location)
         scope = self.root / "shared" if location == "shared" else self.root
         stage_path = stage if variant is None else f"{variant_segment(variant)}/{stage}"
         relative = self.template.format(report=report, period=period, stage=stage_path)

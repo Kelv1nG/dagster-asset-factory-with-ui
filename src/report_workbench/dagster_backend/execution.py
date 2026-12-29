@@ -31,6 +31,11 @@ from report_workbench.dagster_backend.models import (
     PreparedReport,
     UpstreamRebuildRequired,
 )
+from report_workbench.dagster_backend.monitoring import (
+    SUMMARY_WARNING,
+    reconcile_summaries,
+    summary_ready,
+)
 from report_workbench.dagster_backend.runtime import DagsterRuntime
 from report_workbench.dagster_backend.selection import (
     ResolvedSelection,
@@ -558,6 +563,9 @@ class ExecutionService:
                 "logs": [],
                 "console": "",
             }
+            # A full run without checks can retire a previously generated summary.
+            if config.get("checks") or (not asset_id and selection is None):
+                entry["summary_export"] = {"version": 1}
             if config.get("checks"):
                 chosen = {
                     ("source:" if len(key) == 3 else "") + key[-1] for key in keys
@@ -658,6 +666,7 @@ class ExecutionService:
                 "fingerprints",
                 "validated",
                 "step_issues",
+                "summary_export",
             }
         }
         result["issues"] = [
@@ -692,6 +701,10 @@ class ExecutionService:
             )
         if entry.get("cancel_error"):
             result["engine_warning"] = entry["cancel_error"]
+        if entry.get("summary_export", {}).get("retry_after"):
+            result["engine_warning"] = " ".join(
+                filter(None, (result.get("engine_warning"), SUMMARY_WARNING))
+            )
         result["asset_nodes"] = self.projection.nodes(entry) or entry.get("nodes", {})
         return result
 
@@ -1103,6 +1116,7 @@ class ExecutionService:
                         entry.pop("engine_warning", None)
                     except (EngineUnavailable, EngineOperationError) as error:
                         entry["engine_warning"] = str(error)
+            reconcile_summaries(self.root, entries, self.write)
             entries.sort(key=lambda entry: entry["created_at"], reverse=True)
             return [self.public(entry) for entry in entries[:30]]
 
@@ -1123,6 +1137,10 @@ class ExecutionService:
                     self.refresh(entry)
                 except (EngineUnavailable, EngineOperationError) as error:
                     entry["engine_warning"] = str(error)
+                if summary_ready(entry):
+                    reconcile_summaries(
+                        self.root, self.entries(), self.write, only=entry
+                    )
             return self.public(entry)
 
     def close(self) -> None:
