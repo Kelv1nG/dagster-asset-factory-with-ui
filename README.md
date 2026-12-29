@@ -97,6 +97,11 @@ the copy's `report_id` to register an additional report. Local dependencies such
 as `depends_on: [raw]` stay the same. Moving or renaming the folder preserves the
 report's identity.
 
+To turn a sample path into a reusable monthly template, run
+[`tools/infer_path.py`](docs/DATES.md#infer-a-template-from-a-sample-path)
+and paste paths at the prompt. You can also pass a quoted path or pipe in a
+single line.
+
 ## Report configuration
 
 `defs.yaml` declares `type: report_workbench.components.report.ReportComponent`. Its
