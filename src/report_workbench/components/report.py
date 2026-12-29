@@ -728,7 +728,9 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
         validate_paths = partial(
             self._validate_paths, base_path=context.path, registry=registry
         )
-        gates = check_dependencies(self.checks, declared_tables, graph, ordered)
+        gates, comparisons = check_dependencies(
+            self.checks, declared_tables, graph, ordered
+        )
         definitions = []
         if self.checks:
             definitions.append(
@@ -739,6 +741,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                             target,
                             name,
                             rule,
+                            comparisons[f"{target}:{name}"],
                             declared_tables,
                             self.period_type,
                             self.variants,

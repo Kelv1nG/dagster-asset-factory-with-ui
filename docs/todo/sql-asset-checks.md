@@ -127,7 +127,6 @@ attributes:
   checks:
     summary:
       region_has_target:
-        compare_with: [targets]
         on_failure: warn
         sql: |
           SELECT s.region
@@ -137,9 +136,9 @@ attributes:
           )
 ```
 
-Use step IDs for references. Validate unique names per target, known table
-producers, no self-reference, and no dependency cycles introduced by blocking.
-Renames update references. Flag SQL that still names an old table. Deleting
+Resolve qualified SQL names to step IDs. Validate unique names per target,
+known table producers and no dependency cycles introduced by blocking.
+Flag SQL that still names an old table. Deleting
 a referenced producer must surface the affected checks. Reports without
 checks retain their current behavior.
 

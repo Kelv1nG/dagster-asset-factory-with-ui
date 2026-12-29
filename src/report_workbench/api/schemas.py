@@ -75,6 +75,11 @@ class CopyReportRequest(BaseModel):
     draft: ReportDraft | None = None
 
 
+class CheckDependenciesRequest(BaseModel, extra="forbid"):
+    tables: dict[str, str]
+    checks: dict[str, str]
+
+
 class CheckPreviewRequest(BaseModel, extra="forbid"):
     report_id: StrictStr
     location: Location = "local"

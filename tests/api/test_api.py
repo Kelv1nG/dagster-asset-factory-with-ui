@@ -32,6 +32,84 @@ class ApiTest(unittest.TestCase):
         self.workspace = Workspace(Path(directory.name) / "sandbox")
         self.addCleanup(self.workspace.close)
 
+    def test_manual_check_definition_shows_upgrade_message_and_stays_intact(self):
+        folder = Path(self.workspace.report("monthly_sales")["path"])
+        path = folder / "defs.yaml"
+        old = (
+            path.read_text(encoding="utf-8")
+            + """
+  checks:
+    summary:
+      tie:
+        compare_with: [targets]
+        sql: select * from inputs.targets
+"""
+        )
+        path.write_text(old, encoding="utf-8")
+        inspection = self.workspace.library.inspect("monthly_sales", "local")
+        self.assertEqual(inspection["compatibility"]["status"], "invalid")
+        message = inspection["compatibility"]["message"]
+        for part in ("summary.tie", "compare_with", "schema.table"):
+            self.assertIn(part, message)
+        self.assertEqual(path.read_text(encoding="utf-8"), old)
+
+    def test_editor_returns_detected_inputs_without_persisting_them_as_manual(self):
+        report = self.workspace.report("monthly_sales")
+        rule = {
+            "sql": """select region from processed.regional_sales
+                      except select sales_region from inputs.targets""",
+            "compare_with": ["products"],
+        }
+        report["configuration"]["checks"] = {"summary": {"compare": rule}}
+        path = "/api/report?report=monthly_sales"
+        status, body = http(self.workspace, path, "PUT", report)
+        self.assertEqual(status, 400, body)
+        self.assertIn("compare_with", json.loads(body)["error"])
+        self.assertIn("schema.table", json.loads(body)["error"])
+        del rule["compare_with"]
+        status, body = http(self.workspace, path, "PUT", report)
+        self.assertEqual(status, 200, body)
+        expected = {"summary:compare": ["targets"]}
+        self.assertEqual(json.loads(body)["inferred_check_inputs"], expected)
+        status, body = http(self.workspace, path)
+        self.assertEqual(status, 200, body)
+        loaded = json.loads(body)
+        self.assertEqual(loaded["inferred_check_inputs"], expected)
+        self.assertEqual(
+            loaded["configuration"]["checks"]["summary"]["compare"],
+            {"sql": rule["sql"]},
+        )
+        self.assertNotIn(
+            "compare_with", (Path(loaded["path"]) / "defs.yaml").read_text()
+        )
+        loaded["configuration"]["steps"]["targets"]["target_table"] = (
+            "inputs.new_targets"
+        )
+        status, body = http(self.workspace, path, "PUT", loaded)
+        self.assertEqual(status, 400, body)
+        self.assertIn("summary.compare", json.loads(body)["error"])
+        self.assertIn("inputs.targets", json.loads(body)["error"])
+        self.assertEqual(
+            self.workspace.report("monthly_sales")["revision"], loaded["revision"]
+        )
+
+    def test_draft_check_dependencies_need_no_materializations(self):
+        status, body = http(
+            self.workspace,
+            "/api/checks/dependencies",
+            "POST",
+            {
+                "tables": {"a": "inputs.source", "b": "processed.other"},
+                "checks": {
+                    "a:tie": "select * from processed.other",
+                    "a:broken": "from inputs.missing",
+                },
+            },
+        )
+        self.assertEqual(status, 200, body)
+        self.assertEqual(json.loads(body)["inferred_check_inputs"], {"a:tie": ["b"]})
+        self.assertIn("inputs.missing", json.loads(body)["check_errors"]["a:broken"])
+
     def test_openapi_describes_grouped_routes_and_run_request(self):
         status, body = http(self.workspace, "/openapi.json")
         self.assertEqual(status, 200, body)

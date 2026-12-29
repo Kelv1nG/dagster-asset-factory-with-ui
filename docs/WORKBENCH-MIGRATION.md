@@ -8,12 +8,27 @@ next run.
 
 | What you have | What to change |
 | --- | --- |
+| SQL checks with `compare_with` | [Remove the manual list](#sql-asset-checks) |
 | Old `my_project` component or launcher | [Package name](#package-name) and [Windows deployment](#windows-deployment-and-scripts) |
 | Combined `api_table` steps | [Split the source and extraction](#combined-api-imports) |
 | Manual table, row or scalar bindings | [Excel bindings](#excel-bindings) |
 | One add-on registration per file format | [Typed sources and steps](REPORTS.md#migrate-saved-reports) |
 | Local provider records containing only a file type | [Provider filenames](#provider-filenames) |
 | Missing or incompatible schema version | [Check the version](#check-the-version) after the applicable changes |
+
+## SQL asset checks
+
+**Breaking change.** Workbench rejects `compare_with`, including an empty
+list. The report catalog identifies the affected check. Open the report's
+`defs.yaml` and find the named rule under `attributes.checks`. Make sure its
+SQL references each intended comparison table by its `schema.table`
+destination, then remove the `compare_with` line and any list entries.
+Leave the target and `on_failure` unchanged. Reopen the report and review
+**Detected dependencies** before running it.
+
+For example, a rule previously listing `targets` must refer to the physical
+table (such as `inputs.targets`) in the query. If the query already does
+this, only the manual list needs removing. Workbench never rewrites the SQL.
 
 ## Combined API imports
 

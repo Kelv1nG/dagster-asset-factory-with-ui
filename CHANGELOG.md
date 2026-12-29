@@ -6,6 +6,13 @@ reports and the [roadmap](docs/todo/README.md) for planned work.
 
 ## Unreleased
 
+- **Breaking change** - [SQL asset checks](docs/REPORTS.md#sql-asset-checks)
+  derive comparison inputs from qualified table names in the query.
+  [Remove `compare_with` from existing checks](docs/WORKBENCH-MIGRATION.md#sql-asset-checks).
+  Preview and Run check verify these inputs without changing the transform's dependencies.
+  A missing or stale comparison table outside an asset run's selection skips
+  the affected warning check and lets the selected assets run.
+
 - Excel cells and runtime settings share [report dates, calendar quarters
   and variants](docs/DATES.md). Copy expressions in Excel Report settings,
   keep native dates for formulas or format dates as text.
