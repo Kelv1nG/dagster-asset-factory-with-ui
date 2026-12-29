@@ -6,6 +6,11 @@ reports and the [roadmap](docs/todo/README.md) for planned work.
 
 ## Unreleased
 
+- Workbench exports [asset check summaries](docs/REPORTS.md#offline-check-summary)
+  to `monitoring/latest_asset_checks.json` for full report runs and keeps
+  separate per-run history. A full run after removing all checks clears
+  the generated latest file and preserves previous summaries.
+
 - **Breaking change** - [SQL asset checks](docs/REPORTS.md#sql-asset-checks)
   derive comparison inputs from qualified table names in the query.
   [Remove `compare_with` from existing checks](docs/WORKBENCH-MIGRATION.md#sql-asset-checks).

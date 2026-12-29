@@ -458,6 +458,9 @@ The card shows the asset name, type, output or mail folder, and run status.
 For workbook imports, **Excel table** and **Excel values** distinguish table
 extraction from individual lookups. Select the dotted entry under a card to
 open its [SQL asset checks](REPORTS.md#sql-asset-checks).
+For the last full report attempt, open the
+[offline check summary](REPORTS.md#offline-check-summary) in a text editor.
+Look for `monitoring/latest_asset_checks.json` alongside the report stages.
 
 Write the comparison using each table's `schema.table` destination. **Detected
 dependencies** updates as you edit the SQL. The dotted lines show the extra

@@ -845,6 +845,51 @@ Use `POST /api/runs` with `asset_id` and `check_name` for a check-only run,
 or `POST /api/checks/preview` with the same identifiers and saved revision
 to see current discrepancies.
 
+### Offline check summary
+
+For a report with SQL asset checks, open `latest_asset_checks.json` in
+Notepad or another text editor. Under the default layout a full run writes
+`<output-root>/monthly_sales/2026-10/monitoring/latest_asset_checks.json`.
+For a variant, look under `variant=<key>/monitoring/`. Custom layouts use
+`monitoring` in the stage position. Shared reports keep their shared prefix.
+
+Read `execution.status` and `quality.status` separately. A successful report
+can still have discrepancies. The first applicable quality status wins.
+
+| Quality | Meaning |
+| --- | --- |
+| `ERROR` | A check could not finish evaluating. See Run Activity for diagnostics. |
+| `FAILED` | A blocking rule found discrepancies. |
+| `WARNING` | A nonblocking rule found discrepancies. |
+| `INCOMPLETE` | At least one rule was skipped. Look for `missing_inputs`. |
+| `NOT_EVALUATED` | No rules were selected or execution stopped before any could run. |
+| `PASSED` | Every planned rule passed. |
+
+The `checks` list puts errors, failures and skipped rules before passes.
+A discrepancy count of zero means a pass. A null count means no result
+was available. Each workbook has a publication status and, when published,
+a path relative to the output root at publication time. A failed run can
+produce a partial workbook. A previous workbook still on disk does not
+count as a new publication.
+
+The latest file describes the most recent finalized **full report attempt**
+for this location, period and variant, including failed attempts. Each run
+of a report with checks also writes `monitoring/history/<launch_id>.json`.
+Single-asset, selected and check-only runs update history only. Preview
+writes nothing. Removing all checks takes effect on the next full run,
+which removes the generated latest file and preserves history. Reports
+without checks generate no summaries.
+
+Workbench writes these files when it finishes collecting the run's events,
+including any partial render. If the app was closed, open Run History to
+refresh results. An export failure appears in Diagnostics and Workbench
+retries on a later refresh after 30 seconds. Execution and delivery keep
+their original outcomes. Leave generated files untouched. Workbench protects
+an edited latest file or one whose matching history is missing.
+
+Summaries exclude SQL, logs and discrepancy rows. Preview shows current
+data. Workbench does not backfill old runs.
+
 ## Run selected
 
 To rebuild a SQL model and its workbook using an existing import, Ctrl+click both

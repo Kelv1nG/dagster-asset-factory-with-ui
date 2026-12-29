@@ -27,6 +27,12 @@ Manual and scheduled runs should share the same execution rules. Reports
 supply defaults, nodes can override applicable settings and schedules supply
 the time window. Show effective values beside inherited settings.
 
+## Report monitoring
+
+- [x] [Export report runs and asset checks to JSON](report-monitoring.md).
+  Analysts can review execution, SQL checks and published workbook paths
+  in `latest_asset_checks.json`. The dashboard is deferred.
+
 ## Decisions for report cycles
 
 - [ ] Decide which inputs each workbook requires. Partial mode currently treats
