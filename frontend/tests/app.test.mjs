@@ -52,11 +52,11 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
     virtualConsole,
   });
   const window = dom.window;
-  // Keep the sample reports on their October fixture regardless of the host clock.
+  // October is the last completed month for the sample reports.
   window.Date = class extends window.Date {
     constructor(...args) {
       if (args.length) super(...args);
-      else super(2026, 9, 15);
+      else super(2026, 10, 15);
     }
   };
   const document = window.document;
@@ -390,6 +390,37 @@ test('Reports search preserves selections across filters and opens the correct r
   } finally { app.close(); }
 });
 
+test('defaults use completed local calendar periods at boundaries', async () => {
+  const { lastCompletedPeriod } = await import('../src/lib/periods.mjs');
+  const december = new Date(2026, 11, 31, 23, 59);
+  assert.equal(lastCompletedPeriod('monthly', december), '2026-11');
+  assert.equal(lastCompletedPeriod('quarterly', december), '2026-Q3');
+  assert.equal(lastCompletedPeriod('annual', december), '2025');
+  const january = new Date(2027, 0, 1);
+  assert.equal(lastCompletedPeriod('daily', january), '2026-12-31');
+  assert.equal(lastCompletedPeriod('monthly', january), '2026-12');
+  assert.equal(lastCompletedPeriod('quarterly', january), '2026-Q4');
+  assert.equal(lastCompletedPeriod('annual', january), '2026');
+  assert.equal(lastCompletedPeriod('quarterly', new Date(2027, 3, 1)), '2027-Q1');
+  assert.equal(lastCompletedPeriod('daily', new Date(2028, 2, 1)), '2028-02-29');
+});
+
+test('changing period types uses independent defaults until a period is chosen', async () => {
+  const app = await openApp();
+  try {
+    assert.equal(app.byId('month').value, '2026-10');
+    await editInput(app, '#report-period-type', 'quarterly', 'change');
+    assert.equal(app.byId('month').value, '2026-Q3');
+    await editInput(app, '#report-period-type', 'annual', 'change');
+    assert.equal(app.byId('month').value, '2025');
+    await editInput(app, '#report-period-type', 'monthly', 'change');
+    assert.equal(app.byId('month').value, '2026-10');
+    await editInput(app, '#month', '2026-04', 'change');
+    await editInput(app, '#report-period-type', 'quarterly', 'change');
+    assert.equal(app.byId('month').value, '2026-Q2');
+  } finally { app.close(); }
+});
+
 test('July periods survive conversions and batch selection', async () => {
   const { periodFor, calendarPeriodOptions } = await import('../src/lib/periods.mjs');
   assert.equal(periodFor('monthly', '2026-07-12'), '2026-07');
@@ -430,7 +461,7 @@ test('the period type control shows the saved type and edits it in the report dr
     await app.click('[data-open-report="monthly_sales"][data-location="local"]');
     await editInput(app, '#report-period-type', 'daily', 'change');
     assert.equal(app.byId('month').type, 'date');
-    assert.equal(app.byId('month').value, '2026-10-01');
+    assert.equal(app.byId('month').value, '2026-11-14');
     assert.match(app.byId('draft-state').textContent, /unsaved/i);
     assert.equal(app.report.configuration.period_type, undefined);
 
@@ -440,7 +471,7 @@ test('the period type control shows the saved type and edits it in the report dr
     assert.match(app.byId('draft-state').textContent, /all changes saved/i);
     await app.click('.nav-button[title="Reports"]');
     assert.equal(app.byId('batch-period').type, 'date');
-    assert.equal(app.byId('batch-period').value, '2026-10-01');
+    assert.equal(app.byId('batch-period').value, '2026-11-14');
   } finally { app.close(); }
 });
 
@@ -454,6 +485,8 @@ test('Create report persists a quarterly choice and opens the quarter picker', a
     await waitFor(() => app.reports.has('local/quarterly_summary'));
     assert.equal(app.reports.get('local/quarterly_summary').configuration.period_type, 'quarterly');
     await waitFor(() => app.byId('month')?.tagName === 'SELECT');
+    assert.equal(app.byId('month').value, '2026-Q3');
+    await editInput(app, '#month', '2026-Q4', 'change');
     assert.equal(app.byId('month').value, '2026-Q4');
   } finally { app.close(); }
 });
@@ -564,7 +597,7 @@ test('batch review uses the selected period type and rejects mixed periods', asy
     await app.click('.nav-button[title="Reports"]');
     await app.click('[data-report-select="monthly_sales"][data-location="local"]');
     assert.equal(app.byId('batch-period').tagName, 'SELECT');
-    assert.equal(app.byId('batch-period').value, '2026');
+    assert.equal(app.byId('batch-period').value, '2025');
     assert.equal(app.byId('review-batch').disabled, false);
     await app.click('[data-report-select="other"][data-location="local"]');
     assert.equal(app.byId('review-batch').disabled, true);

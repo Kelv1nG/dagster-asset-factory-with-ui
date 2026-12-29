@@ -1,7 +1,7 @@
 import { addonDefaults, addonFor, nodeType, parseAddonField, validateAddonSettings } from './addons.mjs';
 import { api, outputsUrl, reportUrl } from './api.js';
 import { connect, disconnect, nodeChoice, nodesFor, edgesFor, layoutFor, removeNode, renameNode, API_CHOICE, compatible, OUTLOOK_CHOICE, ATTACHMENT_CHOICE, isWorkbookSource, validateConnections } from './graph.mjs';
-import { currentMonth, periodFor, PERIOD_TYPES } from './periods.mjs';
+import { periodFor, PERIOD_TYPES } from './periods.mjs';
 import { EXCEL_SELECTORS, FIELD_LABELS, apiOrigin, columnPatternError, excelOutputColumns, excelSelectionMode, headerRangeError, normalizeExcelHeader, parseSetting, individualValuesError, stopBodyMode, templateDestinationError } from './settings.js';
 
 const imports = ['excel_table', 'email_table', 'json_table'];
@@ -22,6 +22,7 @@ export function compatibilityLabel(status) {
 }
 
 export function createWorkbench() {
+  let selectedPeriod = null;
   const model = {
     workspace: null,
     inspection: null,
@@ -40,7 +41,7 @@ export function createWorkbench() {
     selected: null,
     selectedAssetIds: [],
     missingAssetIds: [],
-    month: currentMonth(),
+    month: periodFor('monthly'),
     variantScope: null,
     browseVariant: null,
     variantError: '',
@@ -212,7 +213,7 @@ export function createWorkbench() {
     model.variantScope = null;
     model.browseVariant = model.config.variants?.[0] || null;
     model.variantError = '';
-    model.month = periodFor(report.configuration.period_type || 'monthly', model.month);
+    model.month = periodFor(report.configuration.period_type || 'monthly', selectedPeriod);
     model.sql = report.sql;
     model.layout = report.layout;
     model.config.steps ||= {};
@@ -903,8 +904,9 @@ export function createWorkbench() {
         affectedReports, destination: node.settings.target_table,
       };
     },
-    async selectMonth(month) {
+    async selectMonth(month, manual = true) {
       if (!month || model.working) return;
+      if (manual) selectedPeriod = month;
       model.month = month;
       clearSelection();
       model.selectedRun = null;
@@ -945,7 +947,7 @@ export function createWorkbench() {
         || !PERIOD_TYPES.some(([value]) => value === type)) return;
       model.config.period_type = type;
       changed();
-      return this.selectMonth(periodFor(type, model.month));
+      return this.selectMonth(periodFor(type, selectedPeriod), false);
     },
     save() {
       return perform(async () => {
