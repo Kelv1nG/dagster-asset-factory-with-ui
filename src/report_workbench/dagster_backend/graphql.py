@@ -198,12 +198,14 @@ class DagsterApi:
             },
         }
         if checks:
+            # An explicit empty list prevents Dagster from auto-selecting skipped checks.
             params["selector"]["assetCheckSelection"] = [
                 {
                     "assetKey": {"path": [prepared.report_id, item["target"]]},
                     "name": item["name"],
                 }
                 for item in checks.values()
+                if item["status"] != "SKIPPED"
             ]
         result = self.execute(LAUNCH, {"params": params}, timeout=30)["launchRun"]
         if result["__typename"] == "LaunchRunSuccess":

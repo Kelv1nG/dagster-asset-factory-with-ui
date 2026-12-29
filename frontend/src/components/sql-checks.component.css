@@ -9,8 +9,7 @@ p, small, label, b, th, td { font-size: 12px; line-height: 1.5; margin: 0; }
 small, p { color: var(--muted); }
 .failed { color: var(--danger); }
 strong, small, p { overflow-wrap: anywhere; }
-.inputs summary { padding: 0; font-size: 12px; }
-.inputs label { display: block; margin-top: 6px; overflow-wrap: anywhere; }
+.inputs { display: grid; gap: 3px; font-size: 12px; }
 textarea { font: 12px/1.5 Consolas, monospace; resize: vertical; min-height: 90px; }
 .sample { overflow: auto; max-height: 220px; }
 table { border-collapse: collapse; }

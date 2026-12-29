@@ -774,10 +774,16 @@ the SQL to return only discrepancies. **Zero rows pass. One or more rows
 fail.** A bare `SELECT TRUE` or `SELECT count(*)` returns a row and fails.
 Use `HAVING count(*) = 0` to flag an empty table.
 
-The dotted card below the asset opens its checks. Select additional tables
-under **Comparison inputs**. These inputs are available to the check without
-changing the transform's SQL or the workbook's data inputs. The **Compare
-two values** starter uses counts. Replace either subquery with a single
+The dotted card below the asset opens its checks. Use qualified table names
+from the same report in your SQL. For example, if `processtab` reads only
+`tab2`, reference `inputs.tab1` in its check without connecting `tab1` to
+the transform. **Detected dependencies** lists additional inputs as you edit
+the SQL. Removing the last reference removes that comparison dependency.
+The checked asset always remains the target. Inputs must be current for the
+same period and variant. If a table is missing or stale, run its producer
+before retrying the check.
+
+The **Compare two values** starter uses counts. Replace either subquery with a single
 value query or a constant. For example, the monthly sales demo can check
 its total against the sum of individual regions without a join.
 
@@ -786,7 +792,6 @@ its total against the sum of individual regions without a join.
 checks:
   totals:
     total_ties_out:
-      compare_with: [summary]
       on_failure: warn
       sql: |
         WITH amounts AS (
@@ -805,9 +810,16 @@ duplicates. Match the column order and types, or write a full outer join
 to explain differences by key. **Custom SQL** supports a single DuckDB
 SELECT, including CTEs, with optional `$partition_start` and
 `$partition_end` date parameters. The end date is exclusive. The query
-runs on isolated copies of the declared tables with external access
-disabled and a 30-second query timeout. Use qualified table names.
-Review SQL when a table destination changes.
+runs on isolated copies of materialized report tables with external access
+disabled and a 30-second query timeout. Use `schema.table` for physical
+tables. CTE names can be unqualified. Views, catalog-qualified names,
+table functions (including dynamic SQL) and external files are unsupported.
+Use a CTE or a separate SQL Transform for intermediate calculations.
+
+An asset rename preserves its table destination. If a destination changes,
+update all affected check queries. Workbench rejects the save if any table
+reference no longer resolves, naming the affected check and table. For older
+definitions, [remove manual comparison inputs](WORKBENCH-MIGRATION.md#sql-asset-checks).
 
 **Preview** reads the saved rule against current verified inputs without
 creating a run. It shows up to 20 rows and 32 columns. **Run check** saves
@@ -817,14 +829,18 @@ on the canvas and in Run Activity. A query error is distinct from a
 discrepancy. The history stores the count, not a copy of the returned rows.
 
 - **Warn and continue** (default, `warn`) allows a failed evaluation and a
-  successful materialization to coexist.
+  successful materialization to coexist. If a comparison table outside the
+  selection is missing or stale, Workbench marks that warning check **Skipped**.
+  The selected assets and other eligible checks still run. Run the missing
+  table and then **Run check** to evaluate the skipped rule.
 - **Block downstream** (`block`) prevents affected consumers from running
   when the check fails. Partial recovery cannot publish or deliver a blocked
   workbook. The last good workbook remains available.
 
 Running the report or a selected target includes its checks. A downstream-only
 run re-evaluates applicable blocking checks even when a checked ancestor is
-reused. Missing or stale inputs require a rebuild. A check has no output port.
+reused. Blocking checks, **Preview** and **Run check** require current inputs.
+A check has no output port.
 Use `POST /api/runs` with `asset_id` and `check_name` for a check-only run,
 or `POST /api/checks/preview` with the same identifiers and saved revision
 to see current discrepancies.

@@ -721,6 +721,8 @@
       }
       @if (node.settings.target_table) {
         <wb-sql-checks [target]="node.id" [config]="config" [results]="checkResults"
+          [inferredCheckInputs]="inferredCheckInputs"
+          [checkErrors]="checkErrors"
           [month]="month" [location]="location" [variant]="variant" [revision]="revision"
           [busy]="busy" [dirty]="dirty" [canCheck]="canCheck && !runDisabled"
           [oncheck]="oncheck" [onchange]="onchange"></wb-sql-checks>

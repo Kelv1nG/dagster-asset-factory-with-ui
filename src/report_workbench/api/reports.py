@@ -7,6 +7,7 @@ from fastapi import APIRouter
 
 from report_workbench.api.dependencies import WorkspaceDependency
 from report_workbench.api.schemas import (
+    CheckDependenciesRequest,
     CopyReportRequest,
     CreateReportRequest,
     EmailTablesRequest,
@@ -17,6 +18,10 @@ from report_workbench.api.schemas import (
 from report_workbench.components.email_table import preview_tables
 from report_workbench.domain.periods import ReportPeriod
 from report_workbench.execution.context import ReportWorkspace
+from report_workbench.execution.sql_checks import (
+    check_dependencies_from_sql,
+    inferred_check_inputs,
+)
 from report_workbench.ingestion.outlook.publication import saved_mail_body
 
 router = APIRouter(prefix="/api", tags=["Reports"])
@@ -52,13 +57,32 @@ def email_tables(
     return preview_tables(body.read_bytes(), request.header_row, request.header_row_end)
 
 
+@router.post(
+    "/checks/dependencies",
+    summary="Resolve draft SQL check inputs without executing SQL",
+)
+def draft_check_dependencies(request: CheckDependenciesRequest) -> dict:
+    errors: dict[str, str] = {}
+    inputs = check_dependencies_from_sql(request.tables, request.checks, errors=errors)
+    return {"inferred_check_inputs": inputs, "check_errors": errors}
+
+
+def editor_report(data: dict) -> dict:
+    config = data["configuration"]
+    if config.get("checks"):
+        errors: dict[str, str] = {}
+        inputs = inferred_check_inputs(config, errors=errors)
+        return {**data, "inferred_check_inputs": inputs, "check_errors": errors}
+    return data
+
+
 @router.get("/report", summary="Load a report's configuration, SQL, and layout")
 def read_report(
     workspace: WorkspaceDependency,
     report: str = "monthly_sales",
     location: Location = "local",
 ) -> dict[str, Any]:
-    return workspace.report(report, location)
+    return editor_report(workspace.report(report, location))
 
 
 @router.get(
@@ -78,7 +102,7 @@ def save_report(
     report: str = "monthly_sales",
     location: Location = "local",
 ) -> dict[str, Any]:
-    return workspace.save(report, draft.model_dump(), location)
+    return editor_report(workspace.save(report, draft.model_dump(), location))
 
 
 @router.post("/reports/create", summary="Create a report with a starter workflow")

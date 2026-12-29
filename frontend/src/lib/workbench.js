@@ -33,6 +33,8 @@ export function createWorkbench() {
     conflict: false,
     foldersOpen: false,
     config: null,
+    inferredCheckInputs: {},
+    checkErrors: {},
     sql: {},
     layout: {},
     selected: null,
@@ -107,8 +109,40 @@ export function createWorkbench() {
     notify();
   }
 
+  let checkTimer, checkVersion = 0, lastCheckDraft = '';
+
+  function refreshCheckInputs(saved) {
+    const { steps = {}, checks = {} } = model.config || {};
+    const queries = Object.fromEntries(Object.entries(checks).flatMap(([target, rules]) =>
+      Object.entries(rules).map(([name, rule]) => [target + ':' + name, rule.sql])));
+    const tables = Object.fromEntries(Object.entries(steps)
+      .filter(([, step]) => step.target_table).map(([id, step]) => [id, step.target_table]));
+    const draft = { tables, checks: queries };
+    const signature = Object.keys(queries).length ? JSON.stringify(draft) : '';
+    if (!saved && signature === lastCheckDraft) return;
+    lastCheckDraft = signature;
+    const version = ++checkVersion;
+    clearTimeout(checkTimer);
+    model.inferredCheckInputs = saved?.inferred_check_inputs || {};
+    model.checkErrors = saved?.check_errors || {};
+    if (saved || !signature) return;
+    checkTimer = setTimeout(async () => {
+      try {
+        const result = await api('/api/checks/dependencies', 'POST', draft);
+        if (version !== checkVersion) return;
+        model.inferredCheckInputs = result.inferred_check_inputs;
+        model.checkErrors = result.check_errors;
+      } catch (error) {
+        if (version !== checkVersion) return;
+        model.checkErrors = Object.fromEntries(Object.keys(queries).map(key =>
+          [key, 'Could not check dependencies. Save to validate the SQL.']));
+      }
+    }, 250);
+  }
+
   function changed() {
     model.dirty = true;
+    refreshCheckInputs();
   }
 
   async function perform(action) {
@@ -162,6 +196,7 @@ export function createWorkbench() {
     model.conflict = false;
     model.workspace = workspace;
     model.config = report.configuration;
+    refreshCheckInputs(report);
     // Earlier single-cell imports used a separate type map and defaulted to "value".
     for (const step of Object.values(model.config.steps)) {
       if (step.type !== 'excel_table' || !step.single_value) continue;
@@ -208,6 +243,7 @@ export function createWorkbench() {
     if (target) return loadReport(target.id, target.location || 'local');
     model.reportId = '';
     model.config = null;
+    refreshCheckInputs();
     model.dirty = false;
     model.selectedRun = null;
     if (workspace.reports.length) model.view = 'catalog';
@@ -372,6 +408,7 @@ export function createWorkbench() {
   async function saveReport() {
     const saved = await api(reportUrl(model.reportId, model.reportLocation), 'PUT', draft());
     model.revision = saved.revision;
+    refreshCheckInputs(saved);
     model.reportPath = saved.path || model.reportPath;
     const listed = model.workspace?.reports.find((report) => report.id === model.reportId
       && (report.location || 'local') === model.reportLocation);
@@ -758,7 +795,8 @@ export function createWorkbench() {
           const rule = model.config?.checks?.[item.target]?.[item.name];
           if (!rule || results[key]) continue;
           const stale = model.dirty || model.revision !== run.source_revision ||
-            [item.target, ...(rule.compare_with || [])].some(id => changed.has(id));
+            [item.target, ...(model.inferredCheckInputs[key] || [])]
+              .some(id => changed.has(id));
           results[key] = stale ? { ...item, status: 'STALE', count: null } : item;
         }
         for (const id of Object.keys(run.nodes || {})) markChanged(id);
@@ -1017,7 +1055,7 @@ export function createWorkbench() {
     remove(node) {
       const checks = Object.keys(model.config.checks?.[node.id] || {});
       if (!confirm(`Remove ${node.name} and its connections${checks.length ? ' and checks (' + checks.join(', ') + ')' : ''}?`)) return;
-      try { removeNode(model.config, node.id); }
+      try { removeNode(model.config, node.id, model.inferredCheckInputs); }
       catch (error) { notify(error.message); return; }
       clearSelection();
       delete model.sql[node.id];

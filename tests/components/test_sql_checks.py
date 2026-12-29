@@ -8,7 +8,11 @@ from unittest.mock import patch
 import dagster as dg
 import duckdb
 
-from report_workbench.execution.sql_checks import evaluate, validate_sql
+from report_workbench.execution.sql_checks import (
+    evaluate,
+    inferred_check_inputs,
+    validate_sql,
+)
 from tests.report_helpers import SOURCE
 from tests.support.definitions import load_report, source_step
 
@@ -33,6 +37,56 @@ class SqlChecksTest(unittest.TestCase):
             date(2026, 11, 1),
         )
 
+    def test_dependencies_come_only_from_qualified_sql_in_scope(self):
+        rule = {
+            "sql": """with part as (select i from "Inputs"."A" where $partition_start < $partition_end),
+                      ranked as (select i, row_number() over(order by i) rn from part)
+                      select i from ranked where rn > (select total from inputs.b)
+                      union all select i from inputs.a where 'inputs.other' = '' -- inputs.other
+                   """,
+        }
+        config = {
+            "steps": {
+                "source": {"target_table": "inputs.a"},
+                "control": {"target_table": "inputs.b"},
+                "unused": {"target_table": "inputs.other"},
+            },
+            "checks": {"source": {"tie": rule}},
+        }
+        self.assertEqual(inferred_check_inputs(config), {"source:tie": ["control"]})
+        rule["sql"] = "select i from inputs.a where false"
+        self.assertEqual(inferred_check_inputs(config), {"source:tie": []})
+        for sql, pattern in (
+            ("select * from inputs.renamed", "inputs.renamed"),
+            ("select * from a", "schema.table"),
+            ("select * from memory.inputs.a", "schema.table"),
+            ("select * from (with x as (select 1) from x) s, x", "schema.table"),
+            ("select * from query('select 1')", "query"),
+            ("show tables", "SELECT"),
+            ("describe inputs.a", "SELECT"),
+            ("select * from read_csv('missing.csv')", "read_csv"),
+            ("select * from 'missing.csv'", "schema.table"),
+            ("delete from inputs.a", "SELECT"),
+        ):
+            rule["sql"] = sql
+            with (
+                self.subTest(sql=sql),
+                self.assertRaisesRegex(ValueError, "source.tie.*" + pattern),
+            ):
+                inferred_check_inputs(config)
+
+    def test_view_cannot_substitute_for_a_declared_table(self):
+        with duckdb.connect(self.path) as db:
+            db.execute("create view inputs.v as select * from inputs.other")
+        with self.assertRaisesRegex(ValueError, "inputs.v"):
+            evaluate(
+                self.path,
+                {"inputs.v": None},
+                "from inputs.v",
+                date(2026, 10, 1),
+                date(2026, 11, 1),
+            )
+
     def test_native_variant_compares_independent_tables_and_reuses_both(self):
         root = self.path.parent
         steps = {
@@ -48,7 +102,7 @@ class SqlChecksTest(unittest.TestCase):
             report_id="sales",
             variants=["east", "west"],
             steps=steps,
-            checks={"actual": {"tie_out": {"sql": query, "compare_with": ["control"]}}},
+            checks={"actual": {"tie_out": {"sql": query}}},
         )
         job = loaded.resolve_implicit_global_asset_job_def()
         with patch.dict(os.environ, {"REPORT_WORKSPACE_ROOT": str(root)}):
@@ -76,31 +130,28 @@ class SqlChecksTest(unittest.TestCase):
     def test_reject_blocking_check_on_downstream_comparison(self):
         from dagster.components.core.component_tree import ComponentTreeException
 
-        with self.assertRaises(ComponentTreeException) as caught:
-            load_report(
-                self.path.parent,
-                report_id="sales",
-                steps={
-                    "raw": source_step(),
-                    "summary": {
-                        "type": "dbt_table",
-                        "depends_on": ["raw"],
-                        "dbt_model": "summary",
-                        "target_table": "processed.summary",
-                    },
-                },
-                checks={
-                    "raw": {
-                        "gate": {
-                            "sql": "select 1",
-                            "compare_with": ["summary"],
-                            "on_failure": "block",
-                        }
-                    }
-                },
-            )
-
-        self.assertIn("cycle", str(caught.exception.__cause__))
+        steps = {
+            "raw": source_step(),
+            "summary": {
+                "type": "dbt_table",
+                "depends_on": ["raw"],
+                "dbt_model": "summary",
+                "target_table": "processed.summary",
+            },
+        }
+        for rule in (
+            {"sql": "select * from processed.summary"},
+            {"sql": "with s as (from processed.summary) from s"},
+        ):
+            with self.subTest(rule=rule):
+                with self.assertRaises(ComponentTreeException) as caught:
+                    load_report(
+                        self.path.parent,
+                        report_id="sales",
+                        steps=steps,
+                        checks={"raw": {"gate": {**rule, "on_failure": "block"}}},
+                    )
+                self.assertIn("cycle", str(caught.exception.__cause__))
 
     def test_scalar_and_table_share_zero_row_rule(self):
         sql = """with amounts as (
@@ -148,7 +199,7 @@ class SqlChecksTest(unittest.TestCase):
             "select * from inputs.other",
             "select * from read_csv('missing.csv')",
         ]:
-            with self.subTest(sql=sql), self.assertRaises(duckdb.Error):
+            with self.subTest(sql=sql), self.assertRaises(ValueError):
                 self.query(sql)
         with self.assertRaisesRegex(ValueError, "changed"):
             self.query("select * from inputs.a", "wrong")

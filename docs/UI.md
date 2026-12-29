@@ -457,7 +457,13 @@ can feed several **JSON Table** nodes.
 The card shows the asset name, type, output or mail folder, and run status.
 For workbook imports, **Excel table** and **Excel values** distinguish table
 extraction from individual lookups. Select the dotted entry under a card to
-open its asset checks.
+open its [SQL asset checks](REPORTS.md#sql-asset-checks).
+
+Write the comparison using each table's `schema.table` destination. **Detected
+dependencies** updates as you edit the SQL. The dotted lines show the extra
+tables read by the checks on this asset. Editing the SQL leaves the transform's
+connections and run selection unchanged. **Compare with** on a SQL starter
+only fills in the initial query. To change the comparison, edit the query.
 
 **Arrange nodes** places dependencies from left to right. A stage can use
 several columns, for example when one SQL model reads another. A table can

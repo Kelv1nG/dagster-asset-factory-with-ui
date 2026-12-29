@@ -49,6 +49,38 @@ class DagsterApiTest(unittest.TestCase):
         self.assertEqual(tags["workbench/workspace_id"], "owned-sandbox")
         self.assertEqual(execute.call_count, 1)
 
+    def test_launch_excludes_skipped_checks_even_when_none_remain(self):
+        reply = {
+            "launchRun": {"__typename": "LaunchRunSuccess", "run": {"runId": "native"}}
+        }
+        checks = {
+            "summary:compare": {
+                "target": "summary",
+                "name": "compare",
+                "status": "SKIPPED",
+            }
+        }
+        for expected in (
+            [],
+            [{"assetKey": {"path": ["monthly_sales", "summary"]}, "name": "local"}],
+        ):
+            if expected:
+                checks["summary:local"] = {
+                    "target": "summary",
+                    "name": "local",
+                    "status": "QUEUED",
+                }
+            with patch.object(self.api, "execute", return_value=reply) as execute:
+                self.api.launch(
+                    self.prepared,
+                    "launch-id",
+                    "2026-10",
+                    self.prepared.asset_keys,
+                    checks=checks,
+                )
+            selector = execute.call_args.args[1]["params"]["selector"]
+            self.assertEqual(selector["assetCheckSelection"], expected)
+
     def test_http_200_launch_rejection_is_not_success_and_is_not_retried(self):
         reply = {
             "launchRun": {
