@@ -1,5 +1,6 @@
 """Workbench must distinguish a previous workbook from the current report inputs."""
 
+import json
 import tempfile
 import unittest
 from contextlib import ExitStack
@@ -98,6 +99,13 @@ class PartialReportTest(unittest.TestCase):
             name = "single_row_report"
             draft = app.report(name)
             config = draft["configuration"]
+            config["checks"] = {
+                "raw": {
+                    "regions": {
+                        "sql": "select * from inputs.region_metrics where region is null"
+                    }
+                }
+            }
             report = config["steps"]["report"]
             report["depends_on"].append("raw")
             report["delivery_folder"] = str(delivery)
@@ -121,6 +129,10 @@ class PartialReportTest(unittest.TestCase):
                 / "sandbox/output/single_row_report/2026-10/reports/region_snapshot.xlsx"
             )
             previous = output.read_bytes()
+            latest = output.parent.parent / "monitoring/latest_asset_checks.json"
+            initial = json.loads(latest.read_text(encoding="utf-8"))
+            self.assertEqual(initial["quality"]["status"], "PASSED")
+            self.assertEqual(initial["outputs"][0]["status"], "PUBLISHED")
             self.assertEqual((delivery / output.name).read_bytes(), previous)
             draft = app.report(name)
             draft["sql"]["selected_region"] = "select * from inputs.region_metrics"
@@ -131,6 +143,12 @@ class PartialReportTest(unittest.TestCase):
             self.assertEqual(failed["nodes"]["report"], "SUCCESS", failed["console"])
             self.assertIn("render_attempt", failed)
             partial = output.with_suffix(".partial.xlsx")
+            summary = json.loads(latest.read_text(encoding="utf-8"))
+            self.assertEqual(summary["launch_id"], failed["id"])
+            self.assertEqual(summary["execution"]["status"], "FAILURE")
+            self.assertEqual(summary["outputs"][0]["status"], "PARTIAL")
+            self.assertTrue(summary["outputs"][0]["path"].endswith(partial.name))
+            self.assertEqual(len(list((latest.parent / "history").glob("*.json"))), 2)
             for result in (failed, run("report")):
                 self.assertEqual(
                     result["publications"]["report"]["inputs"]["raw"]["status"],
@@ -185,6 +203,7 @@ class PartialReportTest(unittest.TestCase):
                 )
             empty = run("report")
             info = empty["publications"]["report"]
+            self.assertEqual(json.loads(latest.read_text(encoding="utf-8")), summary)
             self.assertEqual(info["inputs"]["raw"]["status"], "stale")
             self.assertCountEqual(info["missing_inputs"], ["raw", "selected_region"])
             book = load_workbook(partial)

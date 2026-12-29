@@ -1,5 +1,6 @@
 """Verify the native check result, exact selection and publication gate."""
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -204,6 +205,15 @@ class NativeChecksTest(unittest.TestCase):
         self.assertEqual(first["status"], "SUCCESS", first.get("console", "")[-2000:])
         self.assertEqual(first["checks"]["raw:control"]["status"], "FAILED")
         self.assertEqual(first["checks"]["raw:complete"]["status"], "PASSED")
+        monitoring = root / "output" / name / "2026-10" / "monitoring"
+
+        def summary(launch):
+            path = monitoring / "history" / (launch["id"] + ".json")
+            return json.loads(path.read_text(encoding="utf-8"))
+
+        self.assertEqual(summary(first)["quality"]["status"], "WARNING")
+        self.assertEqual(summary(first)["outputs"][0]["status"], "PUBLISHED")
+        self.assertFalse((monitoring / "latest_asset_checks.json").exists())
         self.assertEqual(
             set(first["nodes"]), {"source:region_metrics", "raw", "report"}
         )
@@ -220,6 +230,8 @@ class NativeChecksTest(unittest.TestCase):
         again = run(asset_id="raw", check_name="control")
         self.assertEqual(again["nodes"], {})
         self.assertEqual(again["checks"]["raw:control"]["count"], 1)
+        self.assertEqual(summary(again)["scope"], "check")
+        self.assertEqual(summary(again)["outputs"], [])
         report = app.report(name)
         report["configuration"]["checks"]["raw"]["control"]["on_failure"] = "block"
         app.save(name, report)
@@ -229,3 +241,5 @@ class NativeChecksTest(unittest.TestCase):
         self.assertEqual(workbook.stat().st_mtime_ns, original)
         self.assertNotIn("render_attempt", blocked)
         self.assertNotIn("report", blocked.get("publications", {}))
+        self.assertEqual(summary(blocked)["outputs"][0]["status"], "BLOCKED")
+        self.assertFalse((monitoring / "latest_asset_checks.json").exists())
