@@ -59,6 +59,23 @@ This project uses `unittest`; the sibling libraries use pytest. Keep the existin
 test runner here. Ruff and ty are declared in the development dependency group;
 run the checks after synchronizing the environment.
 
+## Pull requests
+
+Use the [pull request template](../.github/pull_request_template.md) for every
+PR, including drafts, documentation changes and PRs created through the CLI
+or API. Always include both sections in the PR description.
+
+- **Breaking changes** — Identify who is affected, what worked before and
+  what changes after the upgrade. If nothing breaks, write **None.**
+- **Migration** — Give numbered steps to update affected reports, settings
+  or integrations and explain how to verify the result. Link to the relevant
+  [upgrade guide](WORKBENCH-MIGRATION.md) section when available. If there
+  is no direct migration, describe the workaround or required rebuild.
+  If no action is needed, write **No migration required.**
+
+For example, a PR that removes a report setting should name the old setting,
+show its replacement and explain how to validate an updated report.
+
 ## Python package conventions
 
 Use the [repository map](ARCHITECTURE.MD#repository-map) to find the package
