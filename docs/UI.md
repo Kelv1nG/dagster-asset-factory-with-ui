@@ -416,10 +416,15 @@ the same report/location/period, including copies under an earlier layout. SQL
 and report reruns reuse the existing working database. Fetch the source explicitly
 to refresh its copy from the original workbook.
 
-Single and batch runs support periods from January 2026 through the current
-period. The initial month follows the local calendar. Changing the period type
-uses the selected period's start date. July 2026 maps to `2026-Q3` and
-`2026-07-01`, and the annual choice is `2026`.
+Single and batch runs default to the last completed period on your local
+calendar. On December 30, 2026, daily reports default to `2026-12-29`,
+monthly reports to `2026-11`, quarterly reports to `2026-Q3`, and annual
+reports to `2025`. Q4 and the full 2026 year become the defaults on January 1, 2027.
+
+You can still choose the current period. Annual runs are available from 2025
+and other periods from January 2026. If you choose a period manually, changing
+the period type uses that selection's start date when available. For example,
+July 2026 maps to `2026-Q3`, `2026-07-01`, or `2026`.
 
 The reporting period labels the output folders and sets the SQL bounds.
 Daily reports use `YYYY-MM-DD`, monthly reports use `YYYY-MM`, quarterly

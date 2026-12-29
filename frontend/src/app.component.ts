@@ -64,6 +64,7 @@ export class AppComponent implements AfterViewInit, DoCheck, OnDestroy {
   batches = createBatchRuns();
 
   batchState = this.batches.state;
+  private selectedBatchPeriod: string | null = null;
 
   get reportTitle() {
     return this.model.config ? title(this.model.reportId) : 'No report selected';
@@ -248,10 +249,12 @@ export class AppComponent implements AfterViewInit, DoCheck, OnDestroy {
 
   handleReportsViewSelect = (reports: any) => {
     this.batchState.selectedReports = reports.filter(canOpenReport);
-    this.batchState.month = periodFor(reports[0]?.period_type || 'monthly', this.batchState.month);
+    const type = this.batchState.selectedReports[0]?.period_type || 'monthly';
+    this.batchState.month = periodFor(type, this.selectedBatchPeriod);
   };
 
-  handleReportsViewPeriod = (month: any) => {
+  handleReportsViewPeriod = (month: string) => {
+    this.selectedBatchPeriod = month;
     this.batchState.month = month;
   };
 

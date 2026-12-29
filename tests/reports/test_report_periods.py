@@ -19,7 +19,7 @@ class ReportPeriodsTest(unittest.TestCase):
             ("daily", "2026-01-01", "2026-07-15", "2025-12-31"),
             ("monthly", "2026-01", "2026-07", "2025-12"),
             ("quarterly", "2026-Q1", "2026-Q3", "2025-Q4"),
-            ("annual", "2026", "2026", "2025"),
+            ("annual", "2025", "2026", "2024"),
         ):
             with self.subTest(kind=kind):
                 validate_run_period(first, kind)

@@ -38,7 +38,7 @@ PERIOD_PARTITIONS = {
         start="2026-01-01", fmt="%Y-%m-%d", cron_schedule="0 0 1 */3 *", end_offset=1
     ),
     "annual": dg.TimeWindowPartitionsDefinition(
-        start="2026-01-01", fmt="%Y-%m-%d", cron_schedule="0 0 1 1 *", end_offset=1
+        start="2025-01-01", fmt="%Y-%m-%d", cron_schedule="0 0 1 1 *", end_offset=1
     ),
 }
 
