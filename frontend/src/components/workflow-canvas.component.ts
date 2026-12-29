@@ -59,6 +59,7 @@ export class WorkflowCanvasComponent implements OnChanges, DoCheck, OnInit, Afte
   @Input() statuses: any;
   @Input() issues = new Map<string, WorkbenchIssue>();
   @Input() checkResults: any = {};
+  @Input() inferredCheckInputs: Record<string, string[]> = {};
 
   checkSummary(id: string) {
     const names = Object.keys(this.config.checks?.[id] || {});
@@ -88,8 +89,9 @@ export class WorkflowCanvasComponent implements OnChanges, DoCheck, OnInit, Afte
 
   get comparisonInputs(): string[] {
     if (!this.focusedChecks || this.focusedChecks !== this.selected) return [];
-    const rules = Object.values(this.config.checks?.[this.selected] || {});
-    return [...new Set<string>(rules.flatMap((rule: any) => rule.compare_with || []))];
+    const rules = Object.keys(this.config.checks?.[this.selected] || {});
+    const inputs = rules.flatMap(name => this.inferredCheckInputs[this.selected + ':' + name] || []);
+    return [...new Set<string>(inputs)].filter(id => this.config.steps[id]);
   }
 
   comparisonPath(input: string) {

@@ -12,13 +12,13 @@ const registry = nodeTypes([
 ]);
 test('checks follow renamed steps and cannot be orphaned by deletion', () => {
   const config = sample();
-  config.checks = { summary: { totals: { compare_with: ['raw'], sql: 'select 1' } } };
+  config.checks = { summary: { totals: { sql: 'select * from inputs.sales' } } };
   const before = graph.edgesFor(config);
   graph.renameNode(config, 'raw', 'data');
   graph.renameNode(config, 'summary', 'totals');
-  assert.deepEqual(config.checks.totals.totals.compare_with, ['data']);
+  assert.deepEqual(config.checks.totals.totals, {sql: 'select * from inputs.sales'});
   assert.equal(graph.edgesFor(config).length, before.length);
-  assert.throws(() => graph.removeNode(config, 'data'), /totals/);
+  assert.throws(() => graph.removeNode(config, 'data', {'totals:totals': ['data']}), /totals/);
   graph.removeNode(config, 'totals');
   assert.equal(config.checks?.totals, undefined);
 });

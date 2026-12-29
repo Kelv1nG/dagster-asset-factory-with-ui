@@ -14,20 +14,25 @@
           @if (result?.count != null) { · {{ result.count }} discrepancies }
         </b>
         <small>Target · {{ config.steps[target].target_table }}</small>
-        @if (tables.length) {
-          <details class="inputs">
-            <summary>Comparison inputs ({{ rule.compare_with?.length || 0 }})</summary>
-            @for (id of tables; track id) {
-              <label><input type="checkbox" [disabled]="busy" [checked]="rule.compare_with?.includes(id)"
-                (change)="toggle(rule, id, $any($event.target).checked)" />
-                {{ id }} · {{ config.steps[id].target_table }}</label>
-            }
-          </details>
-        }
         <label class="field">Discrepancy SQL
           <textarea spellcheck="false" rows="9" required [disabled]="busy" [value]="rule.sql"
             (input)="rule.sql = $any($event.target).value; change()"></textarea>
         </label>
+        @let key = target + ':' + name;
+        <div class="inputs" aria-live="polite">
+          <strong>Detected dependencies</strong>
+          @if (checkErrors[key]) {
+            <small class="failed">{{ checkErrors[key] }}</small>
+          } @else if (inferredCheckInputs[key]) {
+            @for (id of inferredCheckInputs[key]; track id) {
+              <small>{{ config.steps[id]?.target_table }} · {{ id }}</small>
+            } @empty {
+              <small>Target only</small>
+            }
+          } @else {
+            <small>Checking SQL…</small>
+          }
+        </div>
         <label class="field">On failure
           <select [disabled]="busy" [value]="rule.on_failure || 'warn'"
             (change)="rule.on_failure = $any($event.target).value; change()">

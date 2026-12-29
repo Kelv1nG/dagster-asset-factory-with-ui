@@ -235,7 +235,7 @@ export function dependencyPath({ source, target }, positions) {
   return `M ${x1} ${y1} C ${x1 + curve} ${y1}, ${x2 - curve} ${y2}, ${x2} ${y2}`;
 }
 
-export function removeNode(config, id) {
+export function removeNode(config, id, checkInputs = {}) {
   if (id.startsWith('source:')) {
     const name = id.slice(7);
     delete config.sources[name];
@@ -250,8 +250,10 @@ export function removeNode(config, id) {
     }
   } else {
     for (const [target, checks] of Object.entries(config.checks || {})) {
-      for (const [name, rule] of Object.entries(checks)) {
-        if (rule.compare_with?.includes(id)) throw new Error(`Remove ${id} from check ${target}.${name} first.`);
+      for (const name of Object.keys(checks)) {
+        if (checkInputs[target + ':' + name]?.includes(id)) {
+          throw new Error(`Update the SQL in check ${target}.${name} before removing ${id}.`);
+        }
       }
     }
     if (config.checks) delete config.checks[id];
@@ -293,12 +295,8 @@ export function renameNode(config, oldId, newName) {
   }
   config.steps = renamed;
   if (config.checks) {
-    config.checks = Object.fromEntries(Object.entries(config.checks).map(([target, checks]) => {
-      for (const rule of Object.values(checks)) {
-        if (rule.compare_with) rule.compare_with = rule.compare_with.map(key => key === oldId ? newName : key);
-      }
-      return [target === oldId ? newName : target, checks];
-    }));
+    config.checks = Object.fromEntries(Object.entries(config.checks).map(([target, checks]) =>
+      [target === oldId ? newName : target, checks]));
   }
   for (const step of Object.values(config.steps)) {
     if (step.depends_on) step.depends_on = step.depends_on.map((name) => name === node.name ? newName : name);

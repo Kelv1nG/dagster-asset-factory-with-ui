@@ -120,6 +120,8 @@ export class NodeSettingsComponent {
 
   @Input() onrun: any;
   @Input() checkResults: any;
+  @Input() inferredCheckInputs: Record<string, string[]> = {};
+  @Input() checkErrors: Record<string, string> = {};
   @Input() oncheck: any;
   @Input() onchange: any;
   @Input() revision = '';

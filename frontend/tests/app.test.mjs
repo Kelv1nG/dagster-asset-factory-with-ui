@@ -100,6 +100,10 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
   }
   if (options.emptyReports) reports.clear();
   let report = reports.get('local/monthly_sales');
+  if (options.checks) {
+    report.configuration.checks = options.checks;
+    report.inferred_check_inputs = options.inferredCheckInputs;
+  }
   if (options.extraSteps) Object.assign(report.configuration.steps, options.extraSteps);
   if (options.mailSources) Object.assign(report.configuration.sources, options.mailSources);
   if (options.periodType) report.configuration.period_type = options.periodType;
@@ -177,6 +181,13 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
         path: `/sandbox/reports/`+reportId+'/defs.yaml', text: 'attributes: [', truncated: false,
         compatibility: blocked.find((entry) => entry.id === reportId).compatibility,
       };
+    } else if (url === '/api/checks/dependencies') {
+      const { checks } = JSON.parse(options.body);
+      result = { inferred_check_inputs: {}, check_errors: {} };
+      for (const [key, sql] of Object.entries(checks)) {
+        if (sql.includes('inputs.missing')) result.check_errors[key] = 'Unknown report table inputs.missing';
+        else result.inferred_check_inputs[key] = sql.includes('inputs.targets') ? ['targets'] : [];
+      }
     } else if (url === '/api/email-tables') {
       const range = JSON.parse(options.body);
       const grouped = range.header_row === 1 && range.header_row_end === 2;
@@ -1163,6 +1174,28 @@ async function toggleRunNode(app, id, modifier = 'ctrlKey', target = '.node-sele
   await tick();
 }
 
+test('SQL references appear as check inputs without a transform edge', async () => {
+  const app = await openApp(undefined, undefined, undefined, {
+    checks: { raw: { tie: { sql: 'select * from inputs.targets' } } },
+    inferredCheckInputs: { 'raw:tie': ['targets'] },
+  });
+  try {
+    await app.click('[data-node="raw"] .check-card');
+    await waitFor(() => app.byId('asset-checks')?.open);
+    assert.match(app.byId('asset-checks').textContent, /Detected dependencies.*inputs.targets/);
+    assert.equal(app.document.querySelector('#asset-checks input[type="checkbox"]'), null);
+    assert.equal(app.document.querySelectorAll('.edges path[stroke-dasharray]').length, 1);
+    assert.equal(app.byId('run-selected').disabled, true);
+    await editInput(app, '#asset-checks textarea', 'select * from inputs.missing');
+    await waitFor(() => app.byId('asset-checks').textContent.includes('Unknown report table inputs.missing'));
+    assert.equal(app.document.querySelectorAll('.edges path[stroke-dasharray]').length, 0);
+    await editInput(app, '#asset-checks textarea', 'select * from inputs.sales');
+    await waitFor(() => app.byId('asset-checks').textContent.includes('Target only'));
+    assert.ok(!app.calls.some(c => c.options.method === 'PUT'));
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
 test('SQL checks keep their own run action, comparison input and dotted card', async () => {
   const app = await openApp();
   try {
@@ -1176,6 +1209,7 @@ test('SQL checks keep their own run action, comparison input and dotted card', a
     const sql = app.document.querySelector('#asset-checks textarea').value;
     assert.match(sql, /count\(\*\) FROM inputs.sales/);
     assert.match(sql, /count\(\*\) FROM inputs.targets/);
+    await waitFor(() => app.document.querySelector('#asset-checks .inputs')?.textContent.includes('inputs.targets'));
     await app.click('[aria-label="Configure summary"]');
     await app.click('[data-node="raw"] .check-card');
     await waitFor(() => app.byId('asset-checks')?.open);
@@ -1186,6 +1220,8 @@ test('SQL checks keep their own run action, comparison input and dotted card', a
     await waitFor(() => app.calls.some(c => c.url === '/api/runs' && c.options.method === 'POST'));
     const launch = app.calls.find(c => c.url === '/api/runs' && c.options.method === 'POST');
     assert.equal(JSON.parse(launch.options.body).check_name, 'sales_tie');
+    const saved = app.calls.find(c => c.options.method === 'PUT' && c.url.startsWith('/api/report?'));
+    assert.equal('compare_with' in JSON.parse(saved.options.body).configuration.checks.raw.sales_tie, false);
     assert.equal(JSON.parse(launch.options.body).asset_id, 'raw');
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }

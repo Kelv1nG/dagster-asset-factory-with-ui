@@ -10,6 +10,8 @@ export class SqlChecksComponent implements OnChanges {
   @Input() config: any;
   @Input() target = '';
   @Input() results: any = {};
+  @Input() inferredCheckInputs: Record<string, string[]> = {};
+  @Input() checkErrors: Record<string, string> = {};
   @Input() busy = false;
   @Input() canCheck = false;
   @Input() oncheck: any;
@@ -89,7 +91,7 @@ UNION ALL
 SELECT 'missing' AS issue, * FROM missing`;
     }
     this.config.checks = { ...this.config.checks, [this.target]: {
-      ...this.rules, [name]: { sql, compare_with: compare ? [compare] : [], on_failure: 'warn' },
+      ...this.rules, [name]: { sql, on_failure: 'warn' },
     }};
     this.newName = this.other = '';
     this.change();
@@ -100,14 +102,6 @@ SELECT 'missing' AS issue, * FROM missing`;
     delete this.rules[name];
     if (!this.names.length) delete this.config.checks[this.target];
     if (!Object.keys(this.config.checks).length) delete this.config.checks;
-    this.change();
-  }
-
-  toggle(rule: any, id: string, checked: boolean) {
-    const inputs = new Set(rule.compare_with || []);
-    if (checked) inputs.add(id);
-    else inputs.delete(id);
-    rule.compare_with = [...inputs];
     this.change();
   }
 
