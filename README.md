@@ -21,7 +21,9 @@ editor in `./analyst-sandbox`. Use `--workspace <folder>` to choose another sand
 or `--help` for all options. The [startup guide](docs/ARCHITECTURE.MD#application-startup)
 traces the Python entry point through to the first report run.
 On Windows, double-click `launch-ui.bat` after installing
-the project dependencies. Copy an archived example into your workspace to try it.
+the project dependencies. For a private plugin in a sibling checkout,
+[configure local add-ons once](docs/REPORTS.md#local-add-ons) and use the same
+launcher after pulling updates. Copy an archived example into your workspace to try it.
 Workbench supports editable nodes and dependencies and runs reports with progress,
 asset outputs, and persistent history. **Run report** runs the graph; select a node
 and choose **Run this asset** to rerun just that step, or **Cancel run** to stop

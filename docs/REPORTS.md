@@ -356,9 +356,10 @@ Import and SQL steps write to the partition database. Their downloadable
 inspection workbooks are previews. Choose headers or an exact column layout
 for legacy BIFF workbooks. Native Excel Table names require `xlsx`.
 
-Set `WORKBENCH_ADDONS_CONFIG` to the absolute path of a trusted version 1
-[manifest](../examples/source_addons/addons.json). Use unique lowercase type
-names containing letters and digits, without dots. Empty or omitted lists mean
+Use [local add-ons](#local-add-ons) or set `WORKBENCH_ADDONS_CONFIG` to the
+absolute path of a trusted version 1 [manifest](../examples/source_addons/addons.json).
+Use unique lowercase type names containing letters and digits, without dots.
+Empty or omitted lists mean
 no inputs or outputs. A file source requires at least one output and accepts
 no inputs. A processor can be a sink. `mail` is reserved for Outlook. A processor
 that writes to the partition database declares `["duckdb"]` as its sole output.
@@ -485,6 +486,52 @@ steps:
     columns: [region, period]
     target_table: inputs.sales
 ```
+
+### Local add-ons
+
+For a source checkout with a trusted sibling plugin, copy the
+[example](../addons.local.json.example) once from the Workbench root.
+
+```powershell
+Copy-Item addons.local.json.example addons.local.json
+```
+
+Edit `addons.local.json` to match your directories. Git ignores this file,
+so ordinary pulls leave your paths in place. Both relative and absolute paths
+work. Relative paths start at the Workbench checkout root.
+
+```json
+{
+  "manifest": "../some-plugin/addons.json",
+  "packages": ["../some-plugin"]
+}
+```
+
+Keep registrations in one existing `addons.json`. List each editable Python
+project directory containing a `pyproject.toml` in `packages`. Use `[]` if
+all providers are already available. Only point to trusted code. The launcher
+checks the paths and runs `uv run` with `--with-editable` for each project.
+This keeps private dependencies out of the core project files. The first run
+or a dependency change may require access to your Python package index.
+
+Run `.\launch-ui.bat` as usual, optionally passing a sandbox path. For other
+Workbench options or platforms, use the same launcher from the repository root.
+
+```powershell
+uv run --no-project --python 3.12 python tools/launch_ui.py --workspace ./analyst-sandbox --no-browser
+```
+
+Restart Workbench after Python edits. For a custom Angular panel, also run
+`npm run dev --prefix frontend` and open the dev server. It reads the same
+manifest. Restart both processes after manifest changes. The bundled UI uses
+standard settings for panels absent from its build.
+
+An explicit `WORKBENCH_ADDONS_CONFIG` overrides the entire local setup,
+including the package list. Clear it in PowerShell with
+`Remove-Item Env:WORKBENCH_ADDONS_CONFIG` to resume using the file. With
+neither setting, Workbench starts without private add-ons. A broken local
+configuration raises a startup error. Direct `python -m report_workbench`
+calls, frontend builds and packaged releases ignore the local file.
 
 ### Try the bundled source examples
 

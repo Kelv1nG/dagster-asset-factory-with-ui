@@ -1,0 +1,4 @@
+{
+  "manifest": "../some-plugin/addons.json",
+  "packages": ["../some-plugin"]
+}

@@ -19,6 +19,7 @@ uv run python -m report_workbench --workspace ./analyst-sandbox
 The older `python -m report_workbench.ui` command still accepts the same options.
 On Windows, `launch-ui.bat` starts the same app. Pass a workspace directory as its
 first argument, or use the default `analyst-sandbox` next to the launcher.
+The launcher also loads [local add-ons](REPORTS.md#local-add-ons) when configured.
 For example, `launch-ui.bat "%USERPROFILE%\Documents\My Report Sandbox"` opens
 an analyst-owned folder outside the application directory.
 Python 3.12, uv, and the existing project dependencies must already be installed.

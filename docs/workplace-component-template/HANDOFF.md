@@ -74,8 +74,14 @@ Keep credentials in the workplace runtime.
 
 ## Run during development
 
-Run these PowerShell commands from the core checkout. In each terminal, set
-the manifest to the same absolute path. Install the approved workplace wheels
+For a sibling source checkout, [configure local add-ons](../REPORTS.md#local-add-ons)
+once. Start `.\launch-ui.bat` and, for custom panels, run
+`npm run dev --prefix frontend` in a second terminal after installing frontend
+dependencies. Both use the same local manifest.
+
+To test installed wheels instead, run these PowerShell commands from the core
+checkout. In each terminal, set the manifest to the same absolute path.
+Install the approved workplace wheels
 in the Python environment used by Workbench, including any runtime dependencies.
 
 ```powershell
