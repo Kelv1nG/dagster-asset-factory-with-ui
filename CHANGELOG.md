@@ -6,6 +6,10 @@ reports and the [roadmap](docs/todo/README.md) for planned work.
 
 ## Unreleased
 
+- The Windows source launcher and Angular dev server support
+  [local add-ons](docs/REPORTS.md#local-add-ons) through a Git-ignored
+  `addons.local.json`. The launcher loads editable Python projects on each run.
+
 - Workbench exports [asset check summaries](docs/REPORTS.md#offline-check-summary)
   to `monitoring/latest_asset_checks.json` for full report runs and keeps
   separate per-run history. A full run after removing all checks clears

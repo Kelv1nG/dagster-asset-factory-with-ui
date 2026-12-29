@@ -6,6 +6,7 @@ import {
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { stageAssets } from './stage-assets.mjs';
+import { selectManifest } from './local-addons.mjs';
 
 const frontend = fileURLToPath(new URL('../', import.meta.url));
 const checkout = resolve(frontend, '..');
@@ -95,7 +96,7 @@ function register(configured, output) {
   ].join('\n'));
 }
 
-const manifest = process.env.WORKBENCH_ADDONS_CONFIG;
+const manifest = selectManifest(checkout, mode, process.env.WORKBENCH_ADDONS_CONFIG);
 const cli = join(frontend, 'node_modules/@angular/cli/bin/ng.js');
 const env = manifest ? { ...process.env, CI: 'true' } : process.env;
 function run(args) {
