@@ -408,7 +408,7 @@ def _validate_revision(workspace, source, record, *, all_files=False):
                     workspace.report_name,
                     workspace.report_location,
                     workspace.period.key,
-                    workspace.variant,
+                    workspace.storage_variant,
                 )
             ):
                 raise ValueError(
@@ -498,7 +498,7 @@ def _publish(workspace, source, record, entries):
                     path.name: record["hashes"][name] for name, path in targets.items()
                 },
                 email_received_at=record.get("email_received_at"),
-                variant=workspace.variant,
+                variant=workspace.storage_variant,
             )
             record["registrations"] = {
                 key: item["id"] for key, item in zip(keys, registered, strict=True)
@@ -516,7 +516,7 @@ def _refresh_requested(workspace: "ReportWorkspace", source: str) -> bool:
         )
         if journal.is_file():
             run = json.loads(journal.read_text(encoding="utf-8"))
-            return (
+            return (workspace.shared and run.get("refresh_shared") is True) or (
                 run.get("asset_id") == f"source:{source}"
                 and run.get("refresh_mail") is True
             )
@@ -535,6 +535,7 @@ def fetch_outlook_mail(
     settings: OutlookMailSettings,
     *,
     attachments: Sequence[AttachmentSettings] = (),
+    attachment_variants: Sequence[str] = (),
     refresh: bool = False,
 ) -> dict[str, str | int]:
     folder = _mail_results(workspace, source_name)
@@ -548,8 +549,9 @@ def fetch_outlook_mail(
         identity = _identity(workspace, source_name, settings)
         requested = sorted(
             {
-                item.filename_for(workspace.period, variant=workspace.variant)
+                item.filename_for(workspace.period, variant=key)
                 for item in attachments
+                for key in (attachment_variants or (workspace.variant,))
                 if item.mail == source_name
             },
             key=str.casefold,
@@ -719,6 +721,13 @@ def _attachment_fingerprint(settings: AttachmentSettings) -> str:
     return hashlib.sha256(settings.model_dump_json().encode()).hexdigest()
 
 
+def verify_saved_mail(workspace: "ReportWorkspace", source: str) -> None:
+    """Check the stored outcome and all requested files before sharing across runs."""
+    result = _mail_for_run(workspace, source)
+    if result["mail_outcome"] == "matched":
+        _validate_revision(workspace, source, result, all_files=True)
+
+
 def _configured_mail(
     workspace: "ReportWorkspace",
     source_name: str,
@@ -774,7 +783,9 @@ def fetch_attachment(
     settings: AttachmentSettings,
     mail_settings: OutlookMailSettings | None = None,
 ) -> dict[str, str | int]:
-    result = _configured_mail(workspace, settings.mail, mail_settings)
+    result = _configured_mail(
+        workspace.for_asset("source:" + settings.mail), settings.mail, mail_settings
+    )
     filename, saved = settings.resolved_filenames(
         workspace.period, variant=workspace.variant
     )
@@ -813,7 +824,9 @@ def fetch_attachment(
                     f"Could not capture attachment {filename!r}. Refresh Outlook Mail and check permissions."
                 )
             key = f"attachment-{names.index(filename.casefold())}"
-            archive = _archive(workspace, settings.mail, result)
+            archive = _archive(
+                workspace.for_asset("source:" + settings.mail), settings.mail, result
+            )
             shutil.copyfile(_verified(archive, result, key), staged)
             if checksum(staged) != result["hashes"][key]:
                 raise _attachment_error(
@@ -897,7 +910,7 @@ def fetch_attachment(
                 revision,
                 destination,
                 metadata,
-                variant=workspace.variant,
+                variant=workspace.storage_variant,
             )
         else:
             atomic_text(
@@ -938,7 +951,7 @@ def fetched_attachment(
             workspace.period.key,
             workspace.report_location,
             source_name,
-            variant=workspace.variant,
+            variant=workspace.storage_variant,
         )
     else:
         receipt = _attachment_receipt(workspace, source_name)
@@ -950,7 +963,9 @@ def fetched_attachment(
     mail_source = settings.mail if settings else records[0].get("mail_source")
     if not mail_source:
         raise FileNotFoundError(missing)
-    result = _configured_mail(workspace, mail_source, mail_settings)
+    result = _configured_mail(
+        workspace.for_asset("source:" + mail_source), mail_source, mail_settings
+    )
     entry = next(
         (
             record

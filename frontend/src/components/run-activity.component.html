@@ -52,7 +52,7 @@
   @if (canCancel && activeRun.id !== run?.id) {
     <p class="file-note"
       >Active run: {{ activeRun.report_id }} · {{ activeRun.month
-      }}{{ activeRun.variant ? ` · Variant ${activeRun.variant}` : '' }}{{ activeRun.asset_id ? ` · ${activeRun.asset_id}` : '' }}</p
+      }}{{ activeRun.variant === '_shared' ? ' · Shared assets' : activeRun.variant ? ' · Variant ' + activeRun.variant : '' }}{{ activeRun.asset_id ? ` · ${activeRun.asset_id}` : '' }}</p
     >
   }
   <div
@@ -93,7 +93,7 @@
         }
         <header class="run-detail-header">
           <strong>{{ run.report_id }}</strong>
-          @if (run.resolved_asset_ids?.length) {
+          @if (run.selection_mode !== 'full' && run.resolved_asset_ids?.length) {
             <span>Selected ({{ run.resolved_asset_ids.length }})</span>
           }
           @if (run.asset_id) {
@@ -102,16 +102,19 @@
           <span>{{ run.month }}</span
           ><code>{{ run.id.slice(0, 8) }}</code>
           @if (run.variant) {
-            <span>Variant {{ run.variant }}</span>
+            <span>{{ run.variant === '_shared' ? 'Shared assets' : 'Variant ' + run.variant }}</span>
           }
           <span>{{ run.report_location === 'shared' ? 'Shared report' : 'Local report' }}</span>
+          @if (run.reused_shared?.length) {
+            <span [title]="run.reused_shared.join(', ')">{{ run.reused_shared.length }} shared assets reused</span>
+          }
           @if (run.duration !== undefined) {
             <span>{{ run.duration }}s</span>
           }
         </header>
         @if (run.resolved_asset_ids?.length) {
           <details class="file-note" open>
-            <summary>Selected assets</summary>
+            <summary>{{ run.selection_mode === 'full' ? 'Execution details' : 'Selected assets' }}</summary>
             @for (id of run.resolved_asset_ids; track id) {
               <div>{{ id }} · {{ run.nodes?.[id] || 'Not run' }}</div>
             }

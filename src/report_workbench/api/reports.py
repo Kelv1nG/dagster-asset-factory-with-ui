@@ -44,6 +44,8 @@ def email_tables(
     root = workspace.root / "workspaces"
     if request.location == "shared":
         root = root / "shared"
+    from report_workbench.domain.sharing import SHARED
+
     scope = ReportWorkspace(
         root,
         request.report_id,
@@ -51,7 +53,8 @@ def email_tables(
         datetime.combine(period.end, time.min),
         period_type=period.period_type,
         report_location=request.location,
-        variant=request.variant,
+        variant=None if request.variant == SHARED else request.variant,
+        shared=request.variant == SHARED,
     )
     body = saved_mail_body(scope, request.source)
     return preview_tables(body.read_bytes(), request.header_row, request.header_row_end)

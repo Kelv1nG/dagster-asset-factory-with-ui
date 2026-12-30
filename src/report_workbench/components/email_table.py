@@ -15,6 +15,7 @@ from pydantic import Field, field_validator, model_validator
 from report_workbench.components.dbt_table import assert_target_does_not_replace_dbt
 from report_workbench.domain.identifiers import identifier
 from report_workbench.domain.issues import IssueError, WorkbenchIssue
+from report_workbench.domain.sharing import Scope
 from report_workbench.execution.context import ReportWorkspace
 from report_workbench.ingestion.frames import override_type, text_column
 from report_workbench.ingestion.tables import publish_input
@@ -256,6 +257,8 @@ class EmailColumn(dg.Model, dg.Resolvable):
 
 class EmailTableStep(dg.Model, dg.Resolvable):
     """Import one email table. Header rows and matching occurrences start at one."""
+
+    scope: Scope = "variant"
 
     type: Literal["email_table"] = "email_table"
     depends_on: Annotated[list[str], Field(min_length=1, max_length=1)]

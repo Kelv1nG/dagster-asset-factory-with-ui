@@ -16,6 +16,7 @@ from report_workbench.dbt_cli import parse_project, run_model
 from report_workbench.domain.artifacts import validate_single_row
 from report_workbench.domain.identifiers import identifier, table_identifier
 from report_workbench.domain.issues import IssueError, WorkbenchIssue
+from report_workbench.domain.sharing import Scope
 from report_workbench.execution.relations import relation_sql
 from report_workbench.outputs.inspection import export_table
 from report_workbench.outputs.transactions import (
@@ -53,13 +54,17 @@ def _selected_model(manifest: dict, name: str) -> tuple[dict, str]:
     return node, table
 
 
-def dbt_variables(workspace: "ReportWorkspace") -> dict[str, str]:
+def dbt_variables(workspace: "ReportWorkspace") -> dict[str, str | None]:
     """Use the same database and period bounds for parse and materialization."""
     return {
         "duckdb_path": str(workspace.database_path),
         "partition_start": workspace.partition_start.date().isoformat(),
         "partition_end": workspace.partition_end.date().isoformat(),
-        **({"variant": workspace.variant} if workspace.variant is not None else {}),
+        **(
+            {"variant": workspace.variant}
+            if workspace.variant is not None or workspace.shared
+            else {}
+        ),
     }
 
 
@@ -110,11 +115,11 @@ class DbtPreflight:
     """Keep successful dbt parses within one report run."""
 
     def __init__(self) -> None:
-        self.manifests: dict[tuple[Path, tuple[tuple[str, str], ...]], dict] = {}
+        self.manifests: dict[tuple[Path, tuple[tuple[str, str | None], ...]], dict] = {}
         self.fresh_projects: set[Path] = set()
 
     def manifest(
-        self, project: Path, artifacts: Path, variables: dict[str, str]
+        self, project: Path, artifacts: Path, variables: dict[str, str | None]
     ) -> dict:
         if project in self.fresh_projects:
             return parse_project(project, artifacts, variables)
@@ -240,6 +245,8 @@ class DbtTableStep(dg.Model, dg.Resolvable):
         target_table: Expected output in schema.table form. Legacy steps may omit
             it and continue using dbt's configured schema and alias.
     """
+
+    scope: Scope = "variant"
 
     type: Literal["dbt_table"] = "dbt_table"
     depends_on: list[str] = Field(default_factory=list)

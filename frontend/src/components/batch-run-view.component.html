@@ -67,6 +67,9 @@
                 <td>{{ title(item.location) }}</td>
                 <td>{{ statusLabels[item.status] || item.status }}</td>
                 <td>
+                  @if (item.reused_shared?.length) {
+                    <div [title]="item.reused_shared.join(', ')">{{ item.reused_shared.length }} shared assets reused</div>
+                  }
                   @if (item.error) {
                     <div class="item-error">{{ item.error }}</div>
                   }

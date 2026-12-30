@@ -28,6 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 from report_workbench.domain.identifiers import IDENTIFIER
 from report_workbench.domain.periods import ReportPeriod
 from report_workbench.domain.report_graph import ReportGraph
+from report_workbench.domain.sharing import Scope
 from report_workbench.execution.context import ReportWorkspace
 from report_workbench.outputs.layout import validate_source_filename
 
@@ -42,6 +43,8 @@ IMPORT_PATH = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*:[A-Za-z_]\w*", re.ASC
 
 class AddOnStep(dg.Model, dg.Resolvable):
     """Base settings and execution interface for workplace processing steps."""
+
+    scope: Scope = "variant"
 
     type: str
     depends_on: list[str] = Field(default_factory=list)

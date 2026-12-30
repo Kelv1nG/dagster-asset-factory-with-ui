@@ -190,6 +190,11 @@ export class NodeSettingsComponent {
   jsonError = '';
   jsonLoading = false;
 
+  get mailVariant() {
+    const source = this.node.settings.depends_on?.[0]?.slice(7);
+    return this.config.sources?.[source]?.scope === 'shared' ? '_shared' : this.variant;
+  }
+
   get jsonRequest() {
     const settings = this.node.settings;
     const source = this.config.sources?.[settings.depends_on?.[0]?.slice(7)];
@@ -321,6 +326,12 @@ export class NodeSettingsComponent {
   readonly Object = Object;
 
   readonly Array = Array;
+
+  toggleSharing(event: Event) {
+    const input = event.target as HTMLInputElement;
+    this.updateField('scope', input.checked);
+    input.checked = this.node.settings.scope === 'shared';
+  }
 
   updateField = (key: string, text: string | boolean) => this.onfield(this.node, key, text);
 

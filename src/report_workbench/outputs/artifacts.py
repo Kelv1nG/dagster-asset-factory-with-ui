@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from report_workbench.domain.artifacts import Artifact
 from report_workbench.domain.periods import ReportPeriod
-from report_workbench.domain.variants import validate_variant
+from report_workbench.domain.variants import variant_segment
 from report_workbench.outputs.layout import (
     STAGES,
     OutputPolicy,
@@ -469,7 +469,7 @@ class ArtifactStore:
     ) -> list[dict]:
         validate_identity(report, period, location)
         if variant is not None:
-            validate_variant(variant)
+            variant_segment(variant)
         if run_id is not None and not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", run_id):
             raise ValueError("Invalid report run")
         entries = self.entries()
@@ -599,7 +599,7 @@ class ArtifactStore:
                 workspace.report_name,
                 workspace.period.key,
                 workspace.report_location,
-                workspace.variant,
+                workspace.storage_variant,
                 stage,
             )
             and not item.get("attachment_revision")
@@ -820,6 +820,11 @@ class ArtifactStore:
             * 1_000_000_000
         )
         for asset, stage, filename in missing:
+            variant = (
+                "_shared"
+                if asset in entry.get("shared_assets", ())
+                else entry.get("variant")
+            )
             try:
                 path = policy.file_path(
                     entry["report_id"],

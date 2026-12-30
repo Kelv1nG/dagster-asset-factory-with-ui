@@ -22,6 +22,15 @@
       @if (declaration; as types) {
         <p class="inspector-note">Accepts {{ types.input_types.join(', ') || 'no input' }} / Produces {{ types.output_types.join(', ') || 'no output' }}</p>
       }
+      @if (config.variants?.length >= 2 && node.type !== 'excel_report') {
+        <p class="section-label">EXECUTION SCOPE</p>
+        <label class="share-setting">
+          <input type="checkbox" data-field="scope" [disabled]="busy"
+            [checked]="node.settings.scope === 'shared'" (change)="toggleSharing($event)" />
+          Share across variants
+        </label>
+        <p class="group-note">All variants use the same result for this reporting period.</p>
+      }
       <p class="section-label">CONFIGURATION</p>
       @if (node.settings.api) {
         <p class="group-note">Use a single-page HTTPS endpoint. The full JSON response is saved in Sources, including fields you do not extract. Connect one or more JSON Tables to this snapshot.</p>
@@ -41,7 +50,7 @@
         <wb-email-table-settings [settings]="node.settings" [sources]="compatibleSources"
           [issuePath]="path"
           [busy]="busy" [report]="config.report_id" [month]="month" [location]="location"
-          [variant]="variant" [needsVariant]="!!config.variants?.length && !variant"
+          [variant]="mailVariant" [needsVariant]="!!config.variants?.length && !mailVariant"
           [update]="updateField"></wb-email-table-settings>
       }
       @if (outlook) {
@@ -548,7 +557,7 @@
           </label>
         }
         <button type="button" class="button small secondary" data-json-preview
-          [disabled]="busy || jsonLoading || invalidJsonDraft || !jsonRequest.source || (config.variants?.length && !variant)"
+          [disabled]="busy || jsonLoading || invalidJsonDraft || !jsonRequest.source || (config.variants?.length && !variant && node.settings.scope !== 'shared')"
           (click)="previewJson()">{{ jsonLoading ? 'Checking snapshot…' : 'Preview saved snapshot' }}</button>
         <div role="status">
           @if (jsonError) { <p class="notice">{{ jsonError }}</p> }

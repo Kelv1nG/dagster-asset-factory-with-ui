@@ -127,6 +127,10 @@ class ExcelReportStep(dg.Model, dg.Resolvable):
                 f"Run upstream assets first: {workspace.database_path}"
             )
         with duckdb.connect(str(workspace.database_path), read_only=True) as connection:
+            from report_workbench.execution.shared_tables import attach, attachment
+
+            if path := attachment.get():
+                attach(connection, path)
             for name in names:
                 artifact = workspace.inputs.get(name)
                 if not artifact or artifact.type != "duckdb" or not artifact.table:

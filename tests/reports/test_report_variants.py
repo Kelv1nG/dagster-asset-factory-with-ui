@@ -130,12 +130,7 @@ class ReportVariantsTest(unittest.TestCase):
 
             for variant, quantity in (("A", 10), ("B", 20)):
                 database = (
-                    root
-                    / "workspaces"
-                    / "sales"
-                    / "2026-10"
-                    / f"variant={variant}"
-                    / "data.duckdb"
+                    root / "workspaces" / "sales" / "2026-10" / variant / "data.duckdb"
                 )
                 with duckdb.connect(str(database), read_only=True) as connection:
                     self.assertEqual(
@@ -147,7 +142,7 @@ class ReportVariantsTest(unittest.TestCase):
                 output = (
                     root
                     / "storage"
-                    / f"variant={variant}"
+                    / variant
                     / "reports"
                     / "2026-10"
                     / "sales_2026-Q4_20261030.xlsx"
@@ -236,12 +231,8 @@ class ReportVariantsTest(unittest.TestCase):
                     str(path),
                 )
             self.assertEqual((root / "share/2026-10/sales.xlsx").read_bytes(), b"None")
-            self.assertEqual(
-                (root / "share/2026-10/variant=A/sales.xlsx").read_bytes(), b"A"
-            )
-            self.assertEqual(
-                (root / "share/2026-10/variant=B/sales.xlsx").read_bytes(), b"B"
-            )
+            self.assertEqual((root / "share/2026-10/A/sales.xlsx").read_bytes(), b"A")
+            self.assertEqual((root / "share/2026-10/B/sales.xlsx").read_bytes(), b"B")
             self.assertEqual(len(artifacts.outputs("sales", "2026-10")), 1)
 
     def test_preflight_checks_the_selected_variants_concrete_folders(self):
@@ -310,7 +301,7 @@ class ReportVariantsTest(unittest.TestCase):
                     ).json()
                     self.assertEqual(len(files), 1)
                     self.assertEqual(files[0]["variant"], "B")
-                    self.assertIn("variant=B", Path(files[0]["path"]).parts)
+                    self.assertIn("B", Path(files[0]["path"]).parts)
                     self.assertEqual(
                         client.get(
                             "/api/outputs", params={**query, "variant": "A"}

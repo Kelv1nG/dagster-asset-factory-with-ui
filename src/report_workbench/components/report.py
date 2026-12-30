@@ -275,10 +275,14 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
             base_path: Report configuration folder for original workbook paths.
         """
         reporting_period = workspace.period
+        # Check every original even when a shared-only selection has no account.
+        validation_variant = workspace.variant or (
+            self.variants[0] if self.variants else None
+        )
         originals = [
             project_path(
                 resolve_period_path(
-                    source.path, reporting_period, variant=workspace.variant
+                    source.path, reporting_period, variant=validation_variant
                 ),
                 base_path,
             )
@@ -288,7 +292,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
         outputs = [
             workspace.source_path(
                 name,
-                source.filename_for(name, reporting_period, variant=workspace.variant),
+                source.filename_for(name, reporting_period, variant=validation_variant),
             )
             for name, source in self.sources.items()
             if source.path is not None or source.api
@@ -302,7 +306,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                             resolve_period_path(
                                 step.source_path,
                                 reporting_period,
-                                variant=workspace.variant,
+                                variant=validation_variant,
                             ),
                             base_path,
                         )
@@ -318,7 +322,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
             elif isinstance(step, ExcelReportStep):
                 originals.append(project_path(step.template_path, base_path))
                 filename = resolve_report_filename(
-                    step.output_filename, reporting_period, variant=workspace.variant
+                    step.output_filename, reporting_period, variant=validation_variant
                 )
                 outputs.append(workspace.report_path(filename))
                 outputs.append(workspace.report_path(partial_filename(filename)))
@@ -346,7 +350,8 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 {
                     key: value.model_dump(exclude_none=True)
                     for key, value in self.sources.items()
-                    if value.outlook or value.attachment
+                    if (value.outlook or value.attachment)
+                    and ((value.scope == "shared") == workspace.shared)
                 },
                 reporting_period,
                 workspace.variant,
@@ -361,7 +366,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 fallback = resolve_period_path(
                     source.attachment.fallback_path,
                     reporting_period,
-                    variant=workspace.variant,
+                    variant=validation_variant,
                 )
                 if os.path.normpath(fallback).casefold() in destinations:
                     raise ValueError(
@@ -481,10 +486,11 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
             for parent, item in plan.items():
                 if not available(item) or "table" not in item:
                     continue
-                if not workspace.database_path.is_file():
+                database = workspace.for_asset(parent).database_path
+                if not database.is_file():
                     item.update(status="missing", reason="Period database unavailable")
                     continue
-                with duckdb.connect(str(workspace.database_path), read_only=True) as db:
+                with duckdb.connect(str(database), read_only=True) as db:
                     try:
                         _, fingerprint = table_signature(db, item["table"])
                     except duckdb.CatalogException:
@@ -520,11 +526,18 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 raise ValueError(unavailable_message(parent))
             if isinstance(self.steps[name], EmailTableStep):
                 source = parent.removeprefix("source:")
-                body = saved_mail_body(workspace, source, self.sources[source].outlook)
+                body = saved_mail_body(
+                    workspace.for_asset(parent), source, self.sources[source].outlook
+                )
                 artifact = Artifact("mail", body)
             else:
                 artifact = self._artifact(
-                    workspace, parent, producer, report_base=report_base
+                    workspace.for_asset(parent),
+                    parent,
+                    producer,
+                    report_base=base_path
+                    if parent in workspace.shared_assets
+                    else report_base,
                 )
             expected = plan.get(parent, {}).get("file_checksum") if plan else None
             if expected and checksum(artifact.path) != expected:
@@ -543,7 +556,11 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 )
             consumer.check_input(parent, (artifact.type,), name, actual=True)
             inputs[parent] = artifact
-        metadata = run(replace(workspace, inputs=inputs))
+        worker = replace(workspace, inputs=inputs)
+        from report_workbench.execution.shared_tables import shared_views
+
+        with shared_views(worker):
+            metadata = run(worker)
         if consumer.output_types == ("duckdb",):
             step = self.steps[name]
             table = (
@@ -674,6 +691,21 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
             },
             **{key: registry.types_for(step.type) for key, step in self.steps.items()},
         }
+        from report_workbench.domain.sharing import shared_ids, validate_sharing
+
+        definition = {
+            "variants": self.variants,
+            "sources": {
+                k: v.model_dump(exclude_none=True) for k, v in self.sources.items()
+            },
+            "steps": {
+                k: v.model_dump(exclude_none=True) for k, v in self.steps.items()
+            },
+        }
+        shared = frozenset(shared_ids(definition))
+        if shared:
+            validate_sharing(definition)
+        partitions = [*self.variants, "_shared"] if shared else self.variants
         parents = graph.parents
         for name, step in self.steps.items():
             if isinstance(step, EmailTableStep):
@@ -711,6 +743,11 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
             self._validate_paths, base_path=context.path, registry=registry
         )
         gates, comparisons = check_dependencies(self.checks, declared_tables, graph)
+        for check, inputs in comparisons.items():
+            if check.split(":")[0] in shared and not set(inputs) <= shared:
+                raise ValueError(
+                    f"Check {check} on a shared table uses per-variant data. Move this check to the per-variant table."
+                )
         definitions = []
         if self.checks:
             definitions.append(
@@ -724,8 +761,9 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                             comparisons[f"{target}:{name}"],
                             declared_tables,
                             self.period_type,
-                            self.variants,
+                            partitions,
                             storage,
+                            shared,
                         )
                         for target, rules in self.checks.items()
                         for name, rule in rules.items()
@@ -745,6 +783,9 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                     fetch_outlook_mail,
                     source_name=name,
                     settings=source.outlook,
+                    attachment_variants=self.variants
+                    if source.scope == "shared"
+                    else (),
                     attachments=[
                         item.attachment
                         for item in self.sources.values()
@@ -774,7 +815,8 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                     storage_path=storage,
                     validate_paths=validate_paths,
                     period_type=self.period_type,
-                    variants=self.variants,
+                    variants=partitions,
+                    shared_assets=shared,
                 )
             )
         dbt_models = {
@@ -837,7 +879,8 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                     storage_path=storage,
                     validate_paths=validate_paths,
                     period_type=self.period_type,
-                    variants=self.variants,
+                    variants=partitions,
+                    shared_assets=shared,
                     use_dbt_preflight=bool(dbt_models)
                     and (
                         isinstance(

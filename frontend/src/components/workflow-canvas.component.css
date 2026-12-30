@@ -343,6 +343,10 @@ footer kbd {
   color: var(--success);
 }
 
+.node-state[data-status='reused'] {
+  color: var(--blue-text);
+}
+.node-state[data-status='stale'],
 .node-state[data-status='no_match'] {
   color: var(--warning);
 }
@@ -425,3 +429,13 @@ footer {
 }
 
 .zoom-controls button:enabled:hover { background: var(--surface-raised); }
+
+.shared-badge {
+  flex: none;
+  border-radius: 4px;
+  padding: 1px 5px;
+  background: color-mix(in srgb, #9461ec 16%, var(--surface));
+  color: color-mix(in srgb, #9461ec 58%, var(--text));
+  font-size: 11px;
+  font-weight: 600;
+}

@@ -9,6 +9,7 @@ from pydantic import Field, model_validator
 from report_workbench.components.dbt_table import assert_target_does_not_replace_dbt
 from report_workbench.domain.identifiers import identifier, table_identifier
 from report_workbench.domain.issues import IssueError, WorkbenchIssue
+from report_workbench.domain.sharing import Scope
 from report_workbench.execution.context import ReportWorkspace
 from report_workbench.ingestion.json_document import MAX_BYTES, parse_json
 from report_workbench.ingestion.json_records import (
@@ -23,6 +24,7 @@ from report_workbench.runtime.filesystem import PROJECT_ROOT
 
 
 class JsonTableStep(dg.Model, dg.Resolvable):
+    scope: Scope = "variant"
     type: Literal["json_table"] = "json_table"
     depends_on: Annotated[list[str], Field(min_length=1, max_length=1)]
     target_table: str

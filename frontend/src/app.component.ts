@@ -178,7 +178,7 @@ export class AppComponent implements AfterViewInit, DoCheck, OnDestroy {
   }
 
   retryBatch(items: any, month: any) {
-    const reports = new Map<string, { id: string; location: string; selectedVariants: (string | null)[] }>();
+    const reports = new Map<string, { id: string; location: string; has_shared_assets?: boolean; selectedVariants: (string | null)[] }>();
     for (const { report_id: id, location, variant } of items) {
       const entry = this.model.workspace?.reports.find((report) =>
         report.id === id && (report.location || 'local') === (location || 'local'));
@@ -187,7 +187,7 @@ export class AppComponent implements AfterViewInit, DoCheck, OnDestroy {
         return this.selectReportForView(id, location || 'local');
       }
       const key = `${location}/${id}`;
-      if (!reports.has(key)) reports.set(key, { id, location, selectedVariants: [] });
+      if (!reports.has(key)) reports.set(key, { id, location, has_shared_assets: entry?.has_shared_assets, selectedVariants: [] });
       reports.get(key).selectedVariants.push(variant || null);
     }
     this.batches.beginReview([...reports.values()], month);
@@ -273,6 +273,18 @@ export class AppComponent implements AfterViewInit, DoCheck, OnDestroy {
     event.preventDefault();
     if (this.workbench.addVariant(input.value)) input.value = '';
     input.focus();
+  }
+
+  get sharedReports() {
+    return (this.batchState.review?.reports || []).filter((item: any) => item.refresh_shared !== undefined);
+  }
+
+  get refreshCount() {
+    return this.sharedReports.filter((item: any) => item.refresh_shared).length;
+  }
+
+  setRefreshAll(checked: boolean) {
+    for (const item of this.sharedReports) item.refresh_shared = checked;
   }
 
   get batchRunLabel() {

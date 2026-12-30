@@ -273,3 +273,21 @@ test('invalid and duplicate renames leave the graph unchanged', () => {
   assert.equal(graph.renameNode(config, 'summary', 'summary'), 'summary');
   assert.deepEqual(config, before);
 });
+
+test('changing scope asks before moving connected nodes', () => {
+  const config = { variants: ['A','B'], sources: { file: { path: 'file.xlsx' } }, steps: {
+    raw: { type: 'excel_table', source: 'file' },
+    sql: { type: 'dbt_table', depends_on: ['raw'] },
+    output: { type: 'excel_report', depends_on: ['sql'] },
+  }};
+  assert.equal(graph.changeScope(config, 'sql', true, () => false), false);
+  assert.equal(config.steps.sql.scope, undefined);
+  assert.equal(graph.changeScope(config, 'sql', true, () => true), true);
+  assert.equal(config.sources.file.scope, 'shared');
+  assert.equal(config.steps.raw.scope, 'shared');
+  assert.equal(config.steps.output.scope, undefined);
+  assert.equal(graph.changeScope(config, 'source:file', false, () => false), false);
+  assert.equal(config.steps.sql.scope, 'shared');
+  graph.changeScope(config, 'source:file', false, () => true);
+  assert.equal(config.steps.sql.scope, undefined);
+});

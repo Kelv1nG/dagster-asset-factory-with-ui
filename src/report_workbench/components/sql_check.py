@@ -104,6 +104,7 @@ def build_check(
     period_type: PeriodType,
     variants: list[str],
     storage: Path | None,
+    shared_assets: frozenset[str] = frozenset(),
 ) -> dg.AssetChecksDefinition:
     blocking = rule.on_failure == "block"
 
@@ -132,6 +133,9 @@ def build_check(
             rule.sql,
             workspace.period.start,
             workspace.period.end,
+            shared_tables={
+                tables[key] for key in [target, *comparisons] if key in shared_assets
+            },
         )
         return dg.AssetCheckResult(
             passed=result.count == 0,

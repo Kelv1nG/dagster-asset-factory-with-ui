@@ -28,10 +28,13 @@ def partitions_for(
     time_partitions = PERIOD_PARTITIONS[period_type]
     if not variants:
         return time_partitions
+    keys = validate_variants([v for v in variants if v != "_shared"])
+    if "_shared" in variants:
+        keys = (*keys, "_shared")
     return dg.MultiPartitionsDefinition(
         {
             "period": time_partitions,
-            "variant": dg.StaticPartitionsDefinition(validate_variants(variants)),
+            "variant": dg.StaticPartitionsDefinition(keys),
         }
     )
 

@@ -367,7 +367,7 @@ On an **Excel Report** node, **Delivery folder** optionally copies the finished
 workbook after the app generates it. Enter a local folder or a network path,
 for example `\\server\Finance\Sales\{period}`. The `Sales` folder must exist, and
 the app creates the period folder if needed. Variant runs get their own
-`variant=<key>` subdirectory. The copy uses the node's **Output
+`<key>` subdirectory. The copy uses the node's **Output
 filename**. A mapped drive such as `N:\Accounts` also works if the Workbench
 process can see the mapping. Workbench accepts network aliases when Windows
 can verify the referral or identify both addresses as the same folder.

@@ -2,7 +2,7 @@
 
 import json
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -70,6 +70,17 @@ class ReportWorkspace:
     staging_path: Path | None = None
     variant: str | None = None
     reserved_source_paths: frozenset[str] = frozenset()
+    shared_assets: frozenset[str] = frozenset()
+    shared: bool = False
+
+    @property
+    def storage_variant(self) -> str | None:
+        return "_shared" if self.shared else self.variant
+
+    def for_asset(self, name: str) -> "ReportWorkspace":
+        if name in self.shared_assets and not self.shared:
+            return replace(self, shared=True, variant=None)
+        return self
 
     def __post_init__(self):
         identifier(self.report_name)
@@ -92,7 +103,11 @@ class ReportWorkspace:
     @property
     def directory(self) -> Path:
         base = self.root / self.report_name / self.period.key
-        return base if self.variant is None else base / variant_segment(self.variant)
+        return (
+            base
+            if self.storage_variant is None
+            else base / variant_segment(self.storage_variant)
+        )
 
     @property
     def database_path(self) -> Path:
@@ -123,12 +138,12 @@ class ReportWorkspace:
                 self.period.key,
                 stage,
                 self.report_location,
-                variant=self.variant,
+                variant=self.storage_variant,
             )
         base = (
             self.storage_directory
-            if self.variant is None
-            else self.storage_directory / variant_segment(self.variant)
+            if self.storage_variant is None
+            else self.storage_directory / variant_segment(self.storage_variant)
         )
         path = base / stage / self.period.key
         if path.resolve() != path:
@@ -171,7 +186,7 @@ class ReportWorkspace:
                 "sources",
                 selected_filename,
                 self.report_location,
-                variant=self.variant,
+                variant=self.storage_variant,
             )
         path = self.sources_dir / selected_filename
         if not path.resolve().is_relative_to(self.sources_dir):
@@ -209,7 +224,7 @@ class ReportWorkspace:
                 self.report_location,
                 name,
                 filename,
-                variant=self.variant,
+                variant=self.storage_variant,
             )
             if path is not None:
                 return path
@@ -256,7 +271,7 @@ class ReportWorkspace:
             asset_id,
             launch_id,
             files,
-            variant=self.variant,
+            variant=self.storage_variant,
             partial=bool(metadata.get("partial")),
             report_fingerprint=str(metadata["report_fingerprint"])
             if metadata.get("report_fingerprint")
@@ -286,7 +301,7 @@ class ReportWorkspace:
                         period,
                         stage,
                         self.report_location,
-                        variant=self.variant,
+                        variant=self.storage_variant,
                     ),
                 )
                 for stage in ("sources", "inputs", "processed", "reports")
@@ -313,7 +328,7 @@ class ReportWorkspace:
                         self.report_location,
                         period,
                         stage,
-                        self.variant,
+                        self.storage_variant,
                     ),
                     known | (mail_inputs or set()),
                 )

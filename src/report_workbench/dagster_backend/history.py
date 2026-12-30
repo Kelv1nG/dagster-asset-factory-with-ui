@@ -5,10 +5,11 @@ import threading
 from datetime import datetime
 from pathlib import Path
 
-from report_workbench.dagster_backend.freshness import digest
+from report_workbench.dagster_backend.freshness import digest, invalid_reason
 from report_workbench.dagster_backend.models import UpstreamRebuildRequired
 from report_workbench.domain.identifiers import identifier
 from report_workbench.domain.report_graph import ReportGraph
+from report_workbench.domain.sharing import SHARED, shared_ids
 from report_workbench.domain.variants import variant_segment
 from report_workbench.runtime.filesystem import atomic_text
 
@@ -46,6 +47,20 @@ class RunProjection:
         return base / (entry["month"] + ".json")
 
     def read(self, entry: dict) -> dict:
+        with self.lock:
+            state = self._read(entry)
+            shared = shared_ids(entry.get("configuration", {}))
+            if shared and entry.get("variant") != SHARED:
+                common = self._read({**entry, "variant": SHARED})
+                for key in state.keys() | common.keys():
+                    values = state.setdefault(key, {})
+                    for name in shared:
+                        values.pop(name, None)
+                        if name in common.get(key, {}):
+                            values[name] = common[key][name]
+            return state
+
+    def _read(self, entry: dict) -> dict:
         path = self.path(entry)
         return (
             json.loads(path.read_text(encoding="utf-8"))
@@ -55,12 +70,29 @@ class RunProjection:
 
     def nodes(self, entry: dict) -> dict[str, str]:
         with self.lock:
-            return self.read(entry)["nodes"]
+            state = self.read(entry)
+            nodes = state["nodes"]
+            if entry.get("shared_assets") and entry.get("node_revisions"):
+                reason = invalid_reason(state, entry, False)
+                for key, status in nodes.items():
+                    if (
+                        status == "SUCCESS"
+                        and key in state.get("validated", {})
+                        and reason(key)
+                    ):
+                        nodes[key] = "STALE"
+            return nodes
 
     def restore_missing(self, entries: list[dict]) -> None:
         with self.lock:
             missing = {
-                self.path(entry) for entry in entries if not self.path(entry).exists()
+                self.path(entry)
+                for entry in entries
+                if not self.path(entry).exists()
+                or (
+                    shared_ids(entry.get("configuration", {}))
+                    and not self.path({**entry, "variant": SHARED}).exists()
+                )
             }
             for entry in sorted(entries, key=lambda item: item["created_at"]):
                 if self.path(entry) not in missing:
@@ -165,9 +197,17 @@ class RunProjection:
                             state["times"][name] = state["times"].get(
                                 name, entry.get("end_time") or 0
                             )
-            path = self.path(entry)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            atomic_text(path, json.dumps(state))
+            shared = shared_ids(entry.get("configuration", {}))
+            for common in [True, False] if shared else [False]:
+                if shared and not common and entry.get("variant") == SHARED:
+                    continue
+                path = self.path({**entry, "variant": SHARED} if common else entry)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                subset = {
+                    key: {k: v for k, v in items.items() if (k in shared) == common}
+                    for key, items in state.items()
+                }
+                atomic_text(path, json.dumps(subset))
 
     def assert_reusable(
         self,
@@ -184,6 +224,7 @@ class RunProjection:
             "report_location": location,
             "month": month,
             "variant": variant,
+            "configuration": config,
         }
         ancestors = ReportGraph.from_config(config).ancestors({asset_id})
         with self.lock:

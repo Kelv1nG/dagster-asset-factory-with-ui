@@ -43,6 +43,7 @@ def component_definitions(
     use_dbt_preflight: bool = False,
     period_type: PeriodType = "monthly",
     variants: Sequence[str] = (),
+    shared_assets: frozenset[str] = frozenset(),
 ) -> dg.Definitions:
     """Give each component the same partition, workspace, and failure context."""
     from report_workbench.execution.context import ReportWorkspace
@@ -113,6 +114,12 @@ def component_definitions(
                     and workspace.input_plan is None
                 ):
                     raise ValueError("Missing input selection for partial render")
+            node_id = ("source:" if len(asset_key.path) == 3 else "") + asset_key.path[
+                -1
+            ]
+            workspace = replace(workspace, shared_assets=shared_assets).for_asset(
+                node_id
+            )
             paths = validate_paths(workspace) if validate_paths else None
             if paths:
                 workspace = replace(workspace, reserved_source_paths=paths.reserved)
