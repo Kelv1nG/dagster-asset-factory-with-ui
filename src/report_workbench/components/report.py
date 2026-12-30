@@ -4,7 +4,6 @@ import json
 import os
 from dataclasses import replace
 from functools import lru_cache, partial
-from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 from typing import Annotated, Any, Self
 
@@ -49,11 +48,12 @@ from report_workbench.components.sql_check import (
 from report_workbench.domain.artifacts import Artifact
 from report_workbench.domain.identifiers import identifier, table_identifier
 from report_workbench.domain.periods import PeriodType
+from report_workbench.domain.report_graph import ReportGraph
 from report_workbench.domain.variants import validate_variants
+from report_workbench.execution.asset_factory import asset_key, component_definitions
 from report_workbench.execution.context import (
     ReportWorkspace,
     ValidatedPaths,
-    component_definitions,
 )
 from report_workbench.execution.sql_checks import table_signature
 from report_workbench.ingestion.outlook.publication import (
@@ -465,7 +465,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
         *,
         run,
         name: str,
-        parents: list[str],
+        parents: tuple[str, ...],
         base_path: Path,
         declarations: dict[str, NodeTypes | None],
     ) -> dict[str, str | int]:
@@ -653,35 +653,19 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                         raise ValueError(
                             f"Direct source snapshot name conflicts with named source {source_name!r}"
                         )
-            if (
-                isinstance(step, ExcelTableStep)
-                and step.source is not None
-                and step.source not in self.sources
-            ):
-                raise ValueError(f"Unknown source {step.source!r} for step {name!r}")
-            for upstream in step.depends_on:
-                if upstream.startswith("source:"):
-                    if upstream.removeprefix("source:") not in self.sources:
-                        raise ValueError(
-                            f"Unknown source dependency {upstream!r} for step {name!r}"
-                        )
-                    continue
-                identifier(upstream)
-                if upstream not in self.steps:
-                    raise ValueError(
-                        f"Unknown dependency {upstream!r} for step {name!r}"
-                    )
-                if upstream == name:
-                    raise ValueError(f"Step {name!r} cannot depend on itself")
 
-        # Check the whole graph before creating assets; YAML order is immaterial.
-        graph = {name: step.depends_on for name, step in self.steps.items()}
-        try:
-            ordered = tuple(TopologicalSorter(graph).static_order())
-        except CycleError as error:
-            raise ValueError(
-                f"Report dependencies contain a cycle: {error.args[1]}"
-            ) from error
+        graph = ReportGraph.build(
+            steps={name: step.depends_on for name, step in self.steps.items()},
+            sources={
+                name: source.attachment.mail if source.attachment else None
+                for name, source in self.sources.items()
+            },
+            workbook_sources={
+                name: step.source
+                for name, step in self.steps.items()
+                if isinstance(step, ExcelTableStep) and step.source is not None
+            },
+        )
 
         declarations = {
             **{
@@ -690,10 +674,8 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
             },
             **{key: registry.types_for(step.type) for key, step in self.steps.items()},
         }
-        parents = {key: list(step.depends_on) for key, step in self.steps.items()}
+        parents = graph.parents
         for name, step in self.steps.items():
-            if isinstance(step, ExcelTableStep) and step.source:
-                parents[name].append(f"source:{step.source}")
             if isinstance(step, EmailTableStep):
                 parent = step.depends_on[0]
                 if (
@@ -728,9 +710,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
         validate_paths = partial(
             self._validate_paths, base_path=context.path, registry=registry
         )
-        gates, comparisons = check_dependencies(
-            self.checks, declared_tables, graph, ordered
-        )
+        gates, comparisons = check_dependencies(self.checks, declared_tables, graph)
         definitions = []
         if self.checks:
             definitions.append(
@@ -753,7 +733,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 )
             )
         for name, source in self.sources.items():
-            dependencies = []
+            source_id = f"source:{name}"
             if source.addon:
                 run_source = partial(
                     source.addon.fetch, source_name=name, registry=registry
@@ -772,9 +752,6 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                     ],
                 )
             elif source.attachment:
-                dependencies = [
-                    dg.AssetKey([self.report_id, "sources", source.attachment.mail])
-                ]
                 run_source = partial(
                     fetch_attachment,
                     source_name=name,
@@ -788,8 +765,11 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
             definitions.append(
                 component_definitions(
                     self.report_id,
-                    dg.AssetKey([self.report_id, "sources", name]),
-                    dependencies,
+                    asset_key(self.report_id, source_id),
+                    [
+                        asset_key(self.report_id, parent)
+                        for parent in parents[source_id]
+                    ],
                     run_source,
                     storage_path=storage,
                     validate_paths=validate_paths,
@@ -805,15 +785,10 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
         # Bind values now so each asset keeps its own runner, name, and base folder.
         for name, step in self.steps.items():
             dependencies = [
-                dg.AssetKey(
-                    [self.report_id, "sources", upstream.removeprefix("source:")]
-                )
-                if upstream.startswith("source:")
-                else dg.AssetKey([self.report_id, upstream])
-                for upstream in parents[name]
+                asset_key(self.report_id, parent) for parent in parents[name]
             ]
             dependencies.extend(
-                dg.AssetKey([self.report_id, key])
+                asset_key(self.report_id, key)
                 for key in sorted(gates[name].difference(parents[name]))
             )
             run_kwargs: dict[str, Any] = {
@@ -849,7 +824,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
             definitions.append(
                 component_definitions(
                     self.report_id,
-                    dg.AssetKey([self.report_id, name]),
+                    asset_key(self.report_id, name),
                     dependencies,
                     partial(
                         self._run_step,

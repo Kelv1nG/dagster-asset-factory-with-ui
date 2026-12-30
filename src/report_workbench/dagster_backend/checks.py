@@ -1,25 +1,14 @@
 """Select checks without expanding the set of assets to materialize."""
 
 from report_workbench.dagster_backend.freshness import invalid_reason
-from report_workbench.dagster_backend.history import asset_parents
 from report_workbench.dagster_backend.models import UpstreamRebuildRequired
+from report_workbench.domain.report_graph import ReportGraph
 from report_workbench.execution.sql_checks import inferred_check_inputs
-
-
-def ancestors(config: dict, nodes: set[str]) -> set[str]:
-    found = set()
-    pending = list(nodes)
-    while pending:
-        for parent in asset_parents(config, pending.pop()):
-            if parent not in found:
-                found.add(parent)
-                pending.append(parent)
-    return found
 
 
 def plan_checks(config: dict, selected: set[str], only: tuple[str, str] | None) -> dict:
     """Also gate downstream-only launches when the checked table is reused."""
-    upstream = ancestors(config, selected)
+    upstream = ReportGraph.from_config(config).ancestors(selected)
     planned = {}
     for target, rules in config.get("checks", {}).items():
         for name, rule in rules.items():
@@ -41,6 +30,7 @@ def plan_checks(config: dict, selected: set[str], only: tuple[str, str] | None) 
 def check_inputs(state: dict, context: dict, selected: set[str], checks: dict) -> dict:
     """Mark unavailable warning checks skipped and pin reused inputs for the rest."""
     config = context["configuration"]
+    graph = ReportGraph.from_config(config)
     inferred = inferred_check_inputs(config)
     reason = invalid_reason(state, context, False)
 
@@ -50,7 +40,7 @@ def check_inputs(state: dict, context: dict, selected: set[str], checks: dict) -
             reason(key)
             or not record.get("fingerprint")
             or record.get("table") != config["steps"][key]["target_table"]
-            or ancestors(config, {key}) & selected
+            or graph.ancestors({key}) & selected
         )
 
     required = set()
@@ -71,7 +61,9 @@ def check_inputs(state: dict, context: dict, selected: set[str], checks: dict) -
 
 
 def blocked_by_checks(entry: dict, name: str) -> bool:
-    upstream = ancestors(entry["configuration"], {name})
+    if not entry.get("checks"):
+        return False
+    upstream = ReportGraph.from_config(entry["configuration"]).ancestors({name})
     return any(
         check["blocking"]
         and check["target"] in upstream

@@ -24,7 +24,7 @@ from report_workbench.dagster_backend.freshness import (
     selection_plans,
 )
 from report_workbench.dagster_backend.graphql import DagsterApi
-from report_workbench.dagster_backend.history import RunProjection, asset_parents
+from report_workbench.dagster_backend.history import RunProjection
 from report_workbench.dagster_backend.models import (
     EngineOperationError,
     EngineUnavailable,
@@ -43,13 +43,14 @@ from report_workbench.dagster_backend.selection import (
 )
 from report_workbench.dagster_backend.snapshots import SnapshotCatalog
 from report_workbench.domain.periods import PeriodType, ReportPeriod
+from report_workbench.domain.report_graph import ReportGraph
 from report_workbench.domain.variants import validate_run_variant
-from report_workbench.execution.context import (
+from report_workbench.execution.context import ReportWorkspace
+from report_workbench.execution.issues import UNKNOWN_FAILURE
+from report_workbench.execution.partitions import (
     PERIOD_PARTITIONS,
-    ReportWorkspace,
     native_partition_tags,
 )
-from report_workbench.execution.issues import UNKNOWN_FAILURE
 from report_workbench.execution.sql_checks import evaluate
 from report_workbench.ingestion.http.authentication import authenticator_digest
 from report_workbench.outputs.artifacts import ArtifactStore
@@ -393,8 +394,7 @@ class ExecutionService:
                     "Asset selection cannot include a separate single-asset action"
                 )
             selection = resolve_selection(config, asset_ids)
-            for name in selection.asset_ids:
-                self.library.addons.assert_available(config, name)
+            self.library.addons.assert_available(config, selection.asset_ids)
         else:
             self.library.addons.assert_available(config, asset_id)
         with self.refresh_lock:
@@ -1047,25 +1047,24 @@ class ExecutionService:
                 ("source:" if len(key) == 3 else "") + key[-1]
                 for key in entry["selection"]
             }
-            for _ in selected:
-                for name in selected:
-                    if name in entry["nodes"]:
-                        continue
-                    parents = asset_parents(entry["configuration"], name)
-                    if any(
-                        entry["nodes"].get(parent) in {"FAILURE", "SKIPPED"}
-                        for parent in parents
-                    ):
-                        entry["nodes"][name] = "SKIPPED"
-                        skipped.append(
-                            {
-                                "step_key": entry["report_id"]
-                                + "__"
-                                + name.replace("source:", "sources__", 1),
-                                "event_type": "STEP_SKIPPED",
-                                "time": entry.get("end_time") or 0,
-                            }
-                        )
+            graph = ReportGraph.from_config(entry["configuration"])
+            for name in graph.asset_ids:
+                if name not in selected or name in entry["nodes"]:
+                    continue
+                if any(
+                    entry["nodes"].get(parent) in {"FAILURE", "SKIPPED"}
+                    for parent in graph.parents[name]
+                ):
+                    entry["nodes"][name] = "SKIPPED"
+                    skipped.append(
+                        {
+                            "step_key": entry["report_id"]
+                            + "__"
+                            + name.replace("source:", "sources__", 1),
+                            "event_type": "STEP_SKIPPED",
+                            "time": entry.get("end_time") or 0,
+                        }
+                    )
             if skipped:
                 self.projection.record(entry, skipped)
         if entry["status"] in TERMINAL and entry.get("events_complete"):

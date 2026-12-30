@@ -2,12 +2,11 @@
 
 from report_workbench.domain.artifacts import Artifact, validate_single_row
 from report_workbench.domain.identifiers import identifier, table_identifier
-from report_workbench.execution.context import (
+from report_workbench.execution.asset_factory import component_definitions
+from report_workbench.execution.context import ReportWorkspace, ValidatedPaths
+from report_workbench.execution.partitions import (
     PERIOD_PARTITIONS,
     REPORT_PARTITIONS,
-    ReportWorkspace,
-    ValidatedPaths,
-    component_definitions,
     native_partition_tags,
     partitions_for,
 )

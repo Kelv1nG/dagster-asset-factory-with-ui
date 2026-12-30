@@ -8,6 +8,7 @@ from pathlib import Path
 from report_workbench.dagster_backend.freshness import digest
 from report_workbench.dagster_backend.models import UpstreamRebuildRequired
 from report_workbench.domain.identifiers import identifier
+from report_workbench.domain.report_graph import ReportGraph
 from report_workbench.domain.variants import variant_segment
 from report_workbench.runtime.filesystem import atomic_text
 
@@ -20,15 +21,8 @@ STEP_STATUS = {
 
 
 def asset_parents(config: dict, asset_id: str) -> list[str]:
-    if asset_id.startswith("source:"):
-        settings = config.get("sources", {}).get(asset_id.removeprefix("source:"), {})
-        attachment = settings.get("attachment")
-        return ["source:" + attachment["mail"]] if attachment else []
-    step = config["steps"][asset_id]
-    parents = list(step.get("depends_on", []))
-    if step["type"] == "excel_table" and step.get("source"):
-        parents.append("source:" + step["source"])
-    return parents
+    """Compatibility adapter for callers that need a single asset's direct inputs."""
+    return list(ReportGraph.from_config(config).parents[asset_id])
 
 
 class RunProjection:
@@ -102,6 +96,7 @@ class RunProjection:
     def record(self, entry: dict, events: list[dict]) -> None:
         with self.lock:
             state = self.read(entry)
+            graph = None
             for event in events:
                 if (
                     not event.get("step_key")
@@ -132,10 +127,11 @@ class RunProjection:
                         validated = state.setdefault("validated", {})
                         saved = entry.setdefault("validated", {})
                         if name not in saved:
-                            parents = asset_parents(entry["configuration"], name)
+                            if graph is None:
+                                graph = ReportGraph.from_config(entry["configuration"])
                             inputs = {
                                 parent: validated.get(parent, {}).get("version")
-                                for parent in parents
+                                for parent in graph.parents[name]
                             }
                             revision = entry["node_revisions"][name]
                             fingerprint = entry.get("fingerprints", {}).get(name)
@@ -189,15 +185,7 @@ class RunProjection:
             "month": month,
             "variant": variant,
         }
-        ancestors: set[str] = set()
-
-        def visit(name):
-            for parent in asset_parents(config, name):
-                if parent not in ancestors:
-                    ancestors.add(parent)
-                    visit(parent)
-
-        visit(asset_id)
+        ancestors = ReportGraph.from_config(config).ancestors({asset_id})
         with self.lock:
             invalid = self.read(entry)["invalid"]
             affected = sorted(name for name in ancestors if name in invalid)

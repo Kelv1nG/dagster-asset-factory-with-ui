@@ -11,7 +11,9 @@ from pydantic import BaseModel, field_validator, model_validator
 
 from report_workbench.domain.identifiers import identifier
 from report_workbench.domain.periods import PeriodType
-from report_workbench.execution.context import ReportWorkspace, partitions_for
+from report_workbench.domain.report_graph import ReportGraph
+from report_workbench.execution.context import ReportWorkspace
+from report_workbench.execution.partitions import partitions_for
 from report_workbench.execution.sql_checks import (
     check_dependencies_from_sql,
     evaluate,
@@ -46,11 +48,10 @@ Checks = dict[str, dict[str, SqlCheck]]
 def check_dependencies(
     checks: Checks,
     tables: dict[str, str],
-    graph: dict[str, list[str]],
-    ordered: tuple[str, ...],
+    graph: ReportGraph,
 ) -> tuple[dict[str, set[str]], dict[str, list[str]]]:
     """Preserve blocking edges when a run reuses intermediate tables."""
-    gates: dict[str, set[str]] = {key: set() for key in ordered}
+    gates: dict[str, set[str]] = {key: set() for key in graph.asset_ids}
     if not checks:
         return gates, {}
     comparisons = check_dependencies_from_sql(
@@ -61,9 +62,9 @@ def check_dependencies(
             for name, rule in rules.items()
         },
     )
-    dependencies = {key: set(values) for key, values in graph.items()}
+    dependencies = {key: set(values) for key, values in graph.parents.items()}
     blocking: dict[str, set[str]] = {}
-    op_names = set(graph)
+    op_names = set(graph.asset_ids)
     for target, rules in checks.items():
         for name, rule in rules.items():
             identifier(name)
@@ -78,8 +79,8 @@ def check_dependencies(
             if rule.on_failure == "block":
                 blocking.setdefault(target, set()).add(gate)
 
-    for key in ordered:
-        for parent in graph.get(key, []):
+    for key in graph.asset_ids:
+        for parent in graph.parents[key]:
             gates[key].update(gates[parent])
             if parent in blocking:
                 gates[key].add(parent)
