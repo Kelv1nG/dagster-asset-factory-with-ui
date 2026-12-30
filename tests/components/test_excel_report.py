@@ -30,7 +30,7 @@ class ExcelReportTest(unittest.TestCase):
         self.template = Path(root) / "template.xlsx"
         self.output = self.target.report_path("test.xlsx")
 
-    def render(self, *rows, inputs=None, **settings):
+    def render(self, *rows, inputs=None, output_filename="test.xlsx", **settings):
         book = Workbook()
         for row in rows:
             book.active.append(row)
@@ -40,7 +40,7 @@ class ExcelReportTest(unittest.TestCase):
         step = ExcelReportStep(
             depends_on=list(inputs),
             template_path=str(self.template),
-            output_filename="test.xlsx",
+            output_filename=output_filename,
             **settings,
         )
         return step.run(replace(self.target, inputs=inputs), "report")
@@ -51,6 +51,21 @@ class ExcelReportTest(unittest.TestCase):
             return list(book.active.values)
         finally:
             book.close()
+
+    def test_output_filename_preserves_spaces_after_variant_and_date_resolution(self):
+        self.target = replace(self.target, variant="ABC123")
+        result = self.render(
+            ["{{ run.variant }}"],
+            output_filename=(
+                "{{ run.variant }} Factor Attribution "
+                '{{ run.period.calendar_end | date("YYYYMMDD") }}.xlsx'
+            ),
+        )
+        self.output = (
+            self.target.reports_dir / "ABC123 Factor Attribution 20261031.xlsx"
+        )
+        self.assertEqual(Path(result["report_path"]), self.output)
+        self.assertEqual(self.values(), [("ABC123",)])
 
     def test_no_connections_need_no_database_and_preserve_unbound_tags_and_repeats(
         self,

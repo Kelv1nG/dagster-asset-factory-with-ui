@@ -141,6 +141,15 @@ class ReportWorkspaceTest(unittest.TestCase):
                 datetime(2026, 10, 1, tzinfo=UTC),
                 datetime(2026, 11, 1, tzinfo=UTC),
             )
-            for name in ("../outside.xlsx", "/outside.xlsx", "nested/report.xlsx"):
+            for name in (
+                "../outside.xlsx",
+                "/outside.xlsx",
+                "nested/report.xlsx",
+                r"nested\Sales Report.xlsx",
+                "Sales Report.xls",
+                "Sales: Report.xlsx",
+                "~$Sales Report.xlsx",
+                "CON.xlsx",
+            ):
                 with self.subTest(filename=name), self.assertRaises(ValueError):
                     workspace.report_path(name)
