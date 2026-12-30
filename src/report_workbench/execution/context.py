@@ -21,7 +21,11 @@ from report_workbench.ingestion.outlook.mailbox import (
     NoMatchingOutlookEmail,
     OutlookSearchError,
 )
-from report_workbench.outputs.layout import OutputPolicy, validate_source_filename
+from report_workbench.outputs.layout import (
+    OutputPolicy,
+    validate_source_filename,
+    validate_workbook_filename,
+)
 from report_workbench.outputs.transactions import publication_transaction
 from report_workbench.runtime.filesystem import project_path
 
@@ -220,11 +224,7 @@ class ReportWorkspace:
 
     def report_path(self, filename: str) -> Path:
         """Keep rendered output filenames inside the partition's reports directory."""
-        if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*\.xlsx", filename):
-            raise ValueError(
-                f"Expected a plain .xlsx output filename, got {filename!r}"
-            )
-        path = self.reports_dir / filename
+        path = self.reports_dir / validate_workbook_filename(filename)
         if not path.resolve().is_relative_to(self.reports_dir):
             raise ValueError("Output path escapes the workspace")
         return path
