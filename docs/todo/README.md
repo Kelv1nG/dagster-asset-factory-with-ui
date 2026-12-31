@@ -6,9 +6,9 @@ The remaining [implementation plan](../superpowers/plans/2026-12-26-selective-as
 covers Run from node, Run up to node and manual Retry failed.
 
 **[Phase 2.3 — Concurrent variants](02.3-variant-concurrency.md) is in progress.**
-Workspace limits and reservations are in place. Batches still run sequentially.
-Next, separate [shared preparation](../superpowers/specs/2026-12-31-variant-concurrency-design.md)
-from the first variant.
+Workspace limits, reservations and [shared preparation](../superpowers/specs/2026-12-31-variant-concurrency-design.md)
+are in place. Variants still run sequentially. Concurrent scheduling and
+recovery are next.
 
 See the [changelog](../../CHANGELOG.md) for completed milestones and
 [upgrade guide](../WORKBENCH-MIGRATION.md) for changes to saved reports.

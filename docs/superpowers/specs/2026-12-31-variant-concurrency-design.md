@@ -1,6 +1,6 @@
 # Concurrent variants and shared asset preparation
 
-**Phase 2.3 design.** Workspace settings and reservations are implemented.
+**Phase 2.3 design.** Workspace settings, reservations and shared preparation are implemented.
 Parallel scheduling and Outlook throttling are pending.
 [Current execution](../../ARCHITECTURE.MD#shared-assets-in-a-batch)
 · [Implementation checklist](../../todo/02.3-variant-concurrency.md)
@@ -40,9 +40,8 @@ normal shared reuse or explicit refresh. It uses the same workspace limits.
 
 ## One report in a batch
 
-`BatchRuns` currently gives the first variant the refresh request and reads
-its versions for the remaining variants. Move that responsibility to a
-persisted record for each report in the batch. A **pin** records the exact
+`BatchRuns` persists the refresh request and verified versions in a separate
+preparation record for each report with shared assets. A **pin** records the exact
 version of each shared asset that consumers must use.
 
 ```mermaid
@@ -67,8 +66,8 @@ flowchart TD
 2. Use [ReportGraph](../../../src/report_workbench/domain/report_graph.py)
    and [freshness rules](../../../src/report_workbench/dagster_backend/freshness.py)
    to separate reusable inputs, shared work and per-variant work.
-   Today `shared_selection()` includes every non-reused node. Restrict the
-   preparation selection to shared IDs so no variant nodes run there.
+   During preparation, `shared_selection()` returns only shared nodes that
+   need work and the versions of reusable shared inputs.
 3. If work is required, submit one internal `_shared` partition through
    the existing launch journal. Wait for final events, checks and receipts.
    Combine verified reused and newly produced versions. Persist the complete

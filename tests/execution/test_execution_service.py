@@ -113,6 +113,53 @@ class ExecutionServiceTest(unittest.TestCase):
         self.assertTrue(service._has_capacity(free, "batch"))
         service.write({**entry, "shared_assets": ["raw"]})
         self.assertFalse(service._has_capacity(free, "batch"))
+        pins = {"raw": "v1"}
+        service.write(
+            {
+                **entry,
+                "shared_assets": ["raw"],
+                "shared_consumer": True,
+                "shared_versions": pins,
+            }
+        )
+        self.assertTrue(service._has_capacity(free, "batch", pins))
+        self.assertFalse(service._has_capacity(free, "batch", {"raw": "v2"}))
+        self.assertFalse(service._has_capacity(free, "batch"))
+        self.assertFalse(
+            service._has_capacity(
+                RunPartition("local", "sales", "2026-10", "_shared"), "batch", pins
+            )
+        )
+
+    def test_preparation_rejects_unpassed_blocking_checks_but_allows_warnings(self):
+        entry = {
+            "id": "b" * 32,
+            "report_id": "sales",
+            "report_location": "local",
+            "month": "2026-10",
+            "variant": "_shared",
+            "shared_preparation": True,
+            "events_complete": True,
+            "shared_assets": ["raw"],
+            "shared_versions": {"raw": "v1"},
+        }
+        with patch(
+            "report_workbench.dagster_backend.execution.shared_selection",
+            return_value=(None, entry["shared_versions"]),
+        ) as selection:
+            for status in ("FAILED", "SKIPPED", "QUEUED"):
+                entry["checks"] = {"raw:balance": {"blocking": True, "status": status}}
+                self.service.write(entry)
+                with self.assertRaisesRegex(ValueError, "blocking shared check"):
+                    self.service.verify_preparation(entry)
+            selection.assert_not_called()
+            entry["checks"] = {
+                "raw:balance": {"blocking": True, "status": "PASSED"},
+                "raw:quality": {"blocking": False, "status": "FAILED"},
+            }
+            self.service.write(entry)
+            self.service.verify_preparation(entry)
+            selection.assert_called_once()
 
     def test_batch_admission_rejects_a_changed_snapshot_before_reload(self):
         draft = self.workspace.report("monthly_sales")

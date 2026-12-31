@@ -18,9 +18,11 @@ from report_workbench.dagster_backend.checks import (
     record_check,
 )
 from report_workbench.dagster_backend.freshness import (
+    SharedInputsChanged,
     input_plan,
     invalid_reason,
     node_revisions,
+    require_shared_versions,
     selection_plans,
     shared_selection,
 )
@@ -182,7 +184,12 @@ class ExecutionService:
                 entry["status"] not in TERMINAL for entry in self.entries()
             )
 
-    def _has_capacity(self, partition: RunPartition, batch_id: str | None) -> bool:
+    def _has_capacity(
+        self,
+        partition: RunPartition,
+        batch_id: str | None,
+        pinned_shared: dict[str, str] | None = None,
+    ) -> bool:
         # Snapshot activation and submission are serialized. Once submitted,
         # the launch journal owns the reservation until the run is terminal.
         owner = self.active_batch
@@ -198,8 +205,13 @@ class ExecutionService:
             and len(active) < owner.run_limit
             and all(
                 entry.get("batch_id") == batch_id
-                # Until preparation is independent, a variant can write shared data.
-                and not entry.get("shared_assets")
+                and (
+                    not entry.get("shared_assets")
+                    or (
+                        entry.get("shared_consumer")
+                        and entry["shared_versions"] == pinned_shared
+                    )
+                )
                 and not partition.conflicts(entry)
                 for entry in active
             )
@@ -376,6 +388,7 @@ class ExecutionService:
         check_name: str | None = None,
         launch_id: str | None = None,
         batch_id: str | None = None,
+        pinned_snapshot: str | None = None,
         refresh_shared: bool = False,
         pinned_shared: dict[str, str] | None = None,
         refresh_mail: bool = False,
@@ -393,6 +406,7 @@ class ExecutionService:
                 revision,
                 asset_id,
                 batch_id=batch_id,
+                pinned_shared=pinned_shared,
                 asset_ids=asset_ids,
                 variant=variant,
                 refresh_mail=refresh_mail,
@@ -407,6 +421,7 @@ class ExecutionService:
             asset_id,
             launch_id,
             batch_id=batch_id,
+            pinned_snapshot=pinned_snapshot,
             asset_ids=asset_ids,
             selection=selection,
             refresh_shared=refresh_shared,
@@ -425,6 +440,7 @@ class ExecutionService:
         asset_id: str | None,
         *,
         batch_id: str | None = None,
+        pinned_shared: dict[str, str] | None = None,
         variant: str | None = None,
         refresh_mail: bool = False,
         asset_ids: tuple[str, ...] | None = None,
@@ -438,7 +454,12 @@ class ExecutionService:
         validate_run_period(month, config.get("period_type", "monthly"))
         validate_sharing(config, report.get("sql"))
         requested = set(asset_ids or ([asset_id] if asset_id else ()))
-        if requested and requested <= shared_ids(config):
+        if batch_id and variant == SHARED:
+            if requested or not shared_ids(config):
+                raise ValueError(
+                    "Shared preparation requires a report with shared assets"
+                )
+        elif requested and requested <= shared_ids(config):
             variant = SHARED
         else:
             validate_run_variant(config.get("variants", []), variant)
@@ -484,7 +505,7 @@ class ExecutionService:
                     raise ValueError(
                         "This workspace is stopping; reopen the application"
                     )
-                if not self._has_capacity(partition, batch_id):
+                if not self._has_capacity(partition, batch_id, pinned_shared):
                     raise RunSlotBusy(
                         "A report is already running or its submission is still being confirmed"
                     )
@@ -528,6 +549,7 @@ class ExecutionService:
         launch_id: str | None = None,
         *,
         batch_id: str | None = None,
+        pinned_snapshot: str | None = None,
         variant: str | None = None,
         refresh_mail: bool = False,
         selection: ResolvedSelection | None = None,
@@ -538,8 +560,13 @@ class ExecutionService:
     ) -> dict:
         entry = None
         try:
-            deliveries = delivery_destinations(
-                config, month, asset_id, variant=variant, asset_ids=asset_ids
+            preparing_shared = batch_id is not None and variant == SHARED
+            deliveries = (
+                {}
+                if preparing_shared
+                else delivery_destinations(
+                    config, month, asset_id, variant=variant, asset_ids=asset_ids
+                )
             )
             policy = validate_policy(
                 self.library,
@@ -552,6 +579,10 @@ class ExecutionService:
             prepared = self.catalog.prepare(
                 report_id, location, report["revision"], output_policy=policy
             )
+            if pinned_snapshot is not None and pinned_snapshot != prepared.snapshot_id:
+                raise SharedInputsChanged(
+                    "The prepared report snapshot changed. Review and retry the affected variants together."
+                )
             if batch_id and any(
                 active["status"] not in TERMINAL
                 and active.get("snapshot_id") != prepared.snapshot_id
@@ -601,16 +632,28 @@ class ExecutionService:
             versions = {}
             if shared and full:
                 state = self.projection.read(scope)
-                selection, reused = shared_selection(
-                    self.root, scope, state, context, refresh=refresh_shared
+                selection, versions = shared_selection(
+                    self.root,
+                    scope,
+                    state,
+                    context,
+                    refresh=refresh_shared,
+                    prepare_only=preparing_shared,
                 )
-                versions = {key: state["validated"][key]["version"] for key in reused}
-                if pinned_shared is not None and (
-                    set(reused) != shared or pinned_shared != versions
-                ):
-                    raise ValueError(
-                        "Shared inputs failed or changed during this batch. Retry the affected variants together."
-                    )
+                reused = sorted(versions)
+                if pinned_shared is not None:
+                    require_shared_versions(shared, versions, pinned_shared)
+                if preparing_shared and not selection.asset_ids:
+                    # The batch record itself is the receipt for a cache hit.
+                    require_shared_versions(shared, versions)
+                    return {
+                        "status": "SUCCESS",
+                        "events_complete": True,
+                        "snapshot_id": prepared.snapshot_id,
+                        "shared_versions": versions,
+                        "reused_shared": reused,
+                        "shared_assets": sorted(shared),
+                    }
                 keys = tuple(available[name] for name in selection.asset_ids)
             if selection is not None:
                 plans = selection_plans(self.projection.read(scope), context, selection)
@@ -684,6 +727,10 @@ class ExecutionService:
                     refresh_shared=refresh_shared,
                     shared_versions=versions,
                 )
+                if preparing_shared:
+                    entry["shared_preparation"] = True
+                elif pinned_shared is not None:
+                    entry["shared_consumer"] = True
             if config.get("checks") or full:
                 entry["summary_export"] = {"version": 1}
             if config.get("checks"):
@@ -700,7 +747,9 @@ class ExecutionService:
                     entry["check_name"] = check_name
             if selection is not None:
                 entry.update(
-                    selection_mode="full" if full else "selected",
+                    selection_mode="full"
+                    if full and not preparing_shared
+                    else "selected",
                     requested_asset_ids=list(asset_ids or ()),
                     resolved_asset_ids=list(selection.asset_ids),
                 )
@@ -768,6 +817,29 @@ class ExecutionService:
             with self.condition:
                 self._preparing = None
                 self.condition.notify_all()
+
+    def verify_preparation(self, run: dict) -> None:
+        """Reconcile the completed launch against physical outputs before pinning."""
+        path = self.root / "runs" / (run["id"] + ".json")
+        entry = json.loads(path.read_text(encoding="utf-8"))
+        if not entry.get("shared_preparation") or not entry.get("events_complete"):
+            raise SharedInputsChanged("Shared preparation results are incomplete.")
+        if any(
+            check["blocking"] and check["status"] != "PASSED"
+            for check in entry.get("checks", {}).values()
+        ):
+            raise SharedInputsChanged("A blocking shared check did not pass.")
+        _, verified = shared_selection(
+            self.root,
+            entry,
+            self.projection.read(entry),
+            entry,
+            refresh=False,
+            prepare_only=True,
+        )
+        require_shared_versions(
+            set(entry["shared_assets"]), verified, run["shared_versions"]
+        )
 
     def submission_result(self, entry: dict, native_id: str | None = None) -> None:
         with self.refresh_lock:

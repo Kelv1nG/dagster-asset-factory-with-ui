@@ -201,10 +201,14 @@ shared tables. Put checks that need account data on a per-account table.
 or stale producers. Check **Refresh shared assets** to reread external data
 even if settings have not changed. Remote corrections cannot be detected
 from a local snapshot alone. The Reports batch review offers this choice
-for each eligible report and a toggle for all of them. In a batch, the first
-selected account handles shared work. Later accounts must use those same
-versions. If the versions change or become unavailable, review the shared
-failure before retrying the affected accounts together.
+for each eligible report and a toggle for all of them.
+
+Before any account starts, the batch verifies shared assets for the report
+and period. It skips the shared run if everything is reusable. Otherwise it
+prepares the affected assets once. Every account uses the same verified
+versions. If preparation fails or the versions change, review the shared
+error in batch history, correct the cause and use **Retry failed** to
+review the affected accounts together.
 
 **Run this asset** and **Run selected** execute exactly the chosen nodes.
 Shared-only selections need no account. To evaluate a rule against existing

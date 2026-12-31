@@ -235,10 +235,33 @@ def selection_plans(state: dict, entry: dict, selection: "ResolvedSelection") ->
     return plans
 
 
+class SharedInputsChanged(ValueError):
+    """A batch cannot switch to another generation of its shared inputs."""
+
+
+def require_shared_versions(
+    shared: set[str], versions: dict[str, str], expected: dict[str, str] | None = None
+) -> None:
+    if (
+        set(versions) != shared
+        or not all(versions.values())
+        or (expected is not None and versions != expected)
+    ):
+        raise SharedInputsChanged(
+            "Shared inputs failed or changed during this batch. Retry the affected variants together."
+        )
+
+
 def shared_selection(
-    root: Path, scope: dict, state: dict, context: dict, *, refresh: bool
-):
-    """Recompute stale shared producers and their descendants before consuming them."""
+    root: Path,
+    scope: dict,
+    state: dict,
+    context: dict,
+    *,
+    refresh: bool,
+    prepare_only: bool = False,
+) -> tuple["ResolvedSelection", dict[str, str]]:
+    """Select stale shared producers and, outside preparation, variant work."""
     from datetime import datetime, time
 
     import duckdb
@@ -311,8 +334,12 @@ def shared_selection(
             and intact(name)
         ):
             reused.add(name)
-    chosen = tuple(name for name in graph.asset_ids if name not in reused)
+    chosen = tuple(
+        name
+        for name in graph.asset_ids
+        if name not in reused and (not prepare_only or name in shared)
+    )
     return ResolvedSelection(
         chosen,
         {name: tuple(p for p in graph.parents[name] if p in reused) for name in chosen},
-    ), sorted(reused)
+    ), {name: records[name]["version"] for name in sorted(reused)}

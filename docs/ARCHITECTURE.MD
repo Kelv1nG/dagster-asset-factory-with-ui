@@ -129,19 +129,27 @@ The scheduler still waits for all active runs to finish before advancing.
 
 ### Shared assets in a batch
 
-The first selected variant of each report handles shared work today.
-`shared_selection()` omits verified shared outputs from the full run.
-The remaining shared nodes execute in the first variant's run.
-`ReportWorkspace.for_asset()` routes shared writes to `_shared`. Later variants
-must match the shared versions recorded by the first item. They open the
-shared database [read-only](../src/report_workbench/execution/shared_tables.py)
-and write to their own databases.
+`BatchRuns` stores one entry in `preparations` for each report with shared
+assets. It records the report location, revision, refresh choice, snapshot,
+status, launch ID and shared versions. Reports without shared assets go
+straight to their variants. Older batches retain their first-variant pins.
 
-The [proposed concurrency design](superpowers/specs/2026-12-31-variant-concurrency-design.md)
-moves preparation into a separate run when needed. The
-[Phase 2.3 checklist](todo/02.3-variant-concurrency.md) tracks implementation.
-Current [sharing and refresh controls](REPORTS.md#share-work-across-variants)
-remain the same.
+`shared_selection()` verifies existing outputs. If all are reusable, the
+batch records their versions without launching a Dagster run. Otherwise one
+`_shared` run builds missing or stale producers and affected shared descendants.
+An explicit refresh rebuilds the entire shared selection once, including
+shared Outlook captures. The batch waits for final events, checks blocking
+results and verifies the outputs before saving the complete version map.
+
+Each variant must match the saved snapshot and versions at launch. Workers
+recheck the versions before using inputs, open the shared database
+[read-only](../src/report_workbench/execution/shared_tables.py) and write to
+their own databases. If preparation fails, the batch records the error once,
+marks waiting variants of that report `blocked_by_shared` and can continue
+with other reports. **Retry failed** includes blocked variants.
+
+Variants still run sequentially. See the [concurrency design](superpowers/specs/2026-12-31-variant-concurrency-design.md)
+and [Phase 2.3 checklist](todo/02.3-variant-concurrency.md) for scheduling work.
 
 ### When you save
 

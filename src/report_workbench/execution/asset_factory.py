@@ -24,6 +24,26 @@ if TYPE_CHECKING:
     from report_workbench.execution.context import ReportWorkspace, ValidatedPaths
 
 
+def _verify_consumer(root: Path, entry: dict) -> None:
+    """Check the pinned generation again in the worker, before reading inputs."""
+    from report_workbench.dagster_backend.freshness import (
+        invalid_reason,
+        require_shared_versions,
+    )
+    from report_workbench.dagster_backend.history import RunProjection
+    from report_workbench.domain.sharing import SHARED
+
+    state = RunProjection(root).read({**entry, "variant": SHARED})
+    invalid = invalid_reason(state, entry, False)
+    shared = set(entry["shared_assets"])
+    versions = {
+        name: state["validated"][name]["version"]
+        for name in shared
+        if not invalid(name)
+    }
+    require_shared_versions(shared, versions, entry["shared_versions"])
+
+
 def asset_key(report: str, asset_id: str) -> dg.AssetKey:
     """Translate a report-local graph ID to the existing Dagster namespace."""
     if asset_id.startswith("source:"):
@@ -95,6 +115,8 @@ def component_definitions(
                 )
                 if journal.exists():
                     journal_data = json.loads(journal.read_text(encoding="utf-8"))
+                    if journal_data.get("shared_consumer"):
+                        _verify_consumer(workspace.sandbox_path, journal_data)
                     # Sources need the launch fingerprint, but only steps have input plans.
                     plan = (
                         journal_data.get("input_plans", {}).get(asset_key.path[-1])

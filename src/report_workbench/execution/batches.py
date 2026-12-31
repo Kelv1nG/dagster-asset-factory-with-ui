@@ -14,12 +14,33 @@ from report_workbench.dagster_backend.execution import (
     RunSlotBusy,
     validate_run_period,
 )
+from report_workbench.dagster_backend.freshness import SharedInputsChanged
+from report_workbench.domain.sharing import SHARED, shared_ids
 from report_workbench.domain.variants import validate_run_variant, validate_variants
 from report_workbench.execution.settings import ExecutionSettings
 from report_workbench.runtime.filesystem import atomic_text
 
 logger = logging.getLogger(__name__)
 ACTIVE_ITEMS = {"STARTING", "RUNNING"}
+
+
+def _same_report(left: dict, right: dict) -> bool:
+    return (left["report_id"], left["location"]) == (
+        right["report_id"],
+        right["location"],
+    )
+
+
+def _active(batch: dict) -> dict | None:
+    return next(
+        (
+            row
+            for group in ("preparations", "items")
+            for row in batch.get(group, ())
+            if row["status"] in ACTIVE_ITEMS
+        ),
+        None,
+    )
 
 
 class BatchConflict(ValueError):
@@ -142,6 +163,7 @@ class BatchRuns:
                     "Finish the current report batch before starting another."
                 )
             items = []
+            preparations = []
             for (report_id, location), request in zip(
                 identities, requests, strict=True
             ):
@@ -165,23 +187,28 @@ class BatchRuns:
                         variants = configured or (None,)
                 except (ValueError, OSError) as error:
                     raise ValueError(f"{report_id} ({location}): {error}") from error
-                from report_workbench.domain.sharing import shared_ids
-
-                has_shared = bool(shared_ids(config))
+                row = {
+                    "report_id": report_id,
+                    "location": location,
+                    "revision": saved["revision"],
+                    "status": "WAITING",
+                    "launch_id": None,
+                    "error": None,
+                }
+                if shared_ids(config):
+                    preparations.append(
+                        {
+                            **row,
+                            "variant": SHARED,
+                            "snapshot_id": None,
+                            "refresh_shared": bool(request.get("refresh_shared")),
+                            "shared_versions": {},
+                            "reused_shared": [],
+                        }
+                    )
                 items.extend(
                     {
-                        "report_id": report_id,
-                        "location": location,
-                        "revision": saved["revision"],
-                        **({"has_shared_assets": True} if has_shared else {}),
-                        **(
-                            {"refresh_shared": True}
-                            if request.get("refresh_shared") and variant == variants[0]
-                            else {}
-                        ),
-                        "status": "WAITING",
-                        "launch_id": None,
-                        "error": None,
+                        **row,
                         **({"variant": variant} if variant is not None else {}),
                     }
                     for variant in variants
@@ -193,6 +220,7 @@ class BatchRuns:
                 "execution_settings": self.settings.model_dump(),
                 "status": "QUEUED",
                 "items": items,
+                "preparations": preparations,
                 "requests": requests,
                 "error": None,
             }
@@ -204,7 +232,7 @@ class BatchRuns:
         with self.lock:
             batch = self.get(batch_id)
             if batch and batch["status"] == "PAUSED" and not self.stopped.is_set():
-                active = any(item["status"] in ACTIVE_ITEMS for item in batch["items"])
+                active = _active(batch)
                 batch.update(status="RUNNING" if active else "QUEUED", error=None)
                 self._write(batch)
                 self.start()
@@ -253,8 +281,7 @@ class BatchRuns:
                         "Batch progress could not be confirmed. Review and resume the batch.",
                     )
             advancing = batch and (
-                batch["status"] != "PAUSED"
-                or any(item["status"] in ACTIVE_ITEMS for item in batch["items"])
+                batch["status"] != "PAUSED" or _active(batch) is not None
             )
             self.wake.wait(timeout=0.25 if advancing else 1 if watching else None)
             self.wake.clear()
@@ -267,9 +294,7 @@ class BatchRuns:
                 self._write(batch)
 
     def _advance(self, batch: dict) -> None:
-        active = next(
-            (item for item in batch["items"] if item["status"] in ACTIVE_ITEMS), None
-        )
+        active = _active(batch)
         if active:
             run = self.execution.run(active["launch_id"])
             if run is None:
@@ -291,13 +316,30 @@ class BatchRuns:
         )
         if waiting is None:
             return
+        preparation = next(
+            (
+                row
+                for row in batch.get("preparations", ())
+                if _same_report(row, waiting)
+            ),
+            None,
+        )
+        pinned = {}
+        if preparation:
+            if preparation["status"] == "SUCCESS":
+                pinned = {
+                    "pinned_shared": preparation["shared_versions"],
+                    "pinned_snapshot": preparation["snapshot_id"],
+                }
+            else:
+                waiting = preparation
         launch_id = uuid4().hex
         if not self._update_item(
             batch["id"], waiting, status="STARTING", launch_id=launch_id
         ):
             return
         waiting = {**waiting, "status": "STARTING", "launch_id": launch_id}
-        pinned = {}
+        # Batches saved before dedicated preparation retain first-variant pins.
         if waiting.get("has_shared_assets"):
             first = next(
                 item
@@ -325,6 +367,19 @@ class BatchRuns:
             )
         except RunSlotBusy:
             self._update_item(batch["id"], waiting, status="WAITING", launch_id=None)
+        except SharedInputsChanged as error:
+            if preparation is None:
+                self._update_item(
+                    batch["id"],
+                    waiting,
+                    status="FAILURE",
+                    launch_id=None,
+                    error=str(error),
+                )
+            else:
+                self._update_item(
+                    batch["id"], preparation, status="FAILURE", error=str(error)
+                )
         except (ValueError, RuntimeError, OSError, KeyError) as error:
             run = self.execution.run(launch_id, refresh=False)
             if run is not None:
@@ -342,9 +397,25 @@ class BatchRuns:
 
     def _apply_run(self, batch_id: str, item: dict, run: dict) -> None:
         status = run["status"]
+        preparation = item.get("variant") == SHARED
+        if (
+            preparation
+            and run.get("dagster_run_id")
+            and status in TERMINAL
+            and not run.get("events_complete")
+        ):
+            status = "RUNNING"
         if status not in TERMINAL:
             status = "STARTING" if status == "QUEUED" else "RUNNING"
         error = run.get("error") or run.get("engine_warning")
+        if preparation and status == "SUCCESS" and run.get("id"):
+            try:
+                self.execution.verify_preparation(run)
+            except (ValueError, RuntimeError, OSError, KeyError) as exc:
+                status, error = "FAILURE", str(exc)
+        if preparation and status == "FAILURE" and run.get("issues"):
+            issue = run["issues"][0]
+            error = f"{issue['asset_id']}: {issue['message']}"
         if status in {"FAILURE", "INTERRUPTED"} and not error:
             error = (
                 "The report run failed."
@@ -352,11 +423,15 @@ class BatchRuns:
                 else "The report run was interrupted."
             )
         shared = {}
-        if run.get("shared_assets"):
-            shared = {
-                "shared_versions": run.get("shared_versions", {}),
-                "reused_shared": run.get("reused_shared", []),
-            }
+        if preparation:
+            shared.update(snapshot_id=run.get("snapshot_id"), launch_id=run.get("id"))
+        if run.get("shared_assets") and (not preparation or status == "SUCCESS"):
+            shared.update(
+                {
+                    "shared_versions": run.get("shared_versions", {}),
+                    "reused_shared": run.get("reused_shared", []),
+                }
+            )
         self._update_item(batch_id, item, status=status, error=error, **shared)
 
     def _update_item(self, batch_id: str, previous: dict, **changes) -> bool:
@@ -370,23 +445,30 @@ class BatchRuns:
                 and (batch["status"] == "PAUSED" or self.stopped.is_set())
             ):
                 return False
+            preparation = previous.get("variant") == SHARED
             item = next(
                 item
-                for item in batch["items"]
-                if (item["report_id"], item["location"])
-                == (previous["report_id"], previous["location"])
+                for item in batch["preparations" if preparation else "items"]
+                if _same_report(item, previous)
                 and item.get("variant") == previous.get("variant")
             )
             if all(item.get(key) == value for key, value in changes.items()):
                 return True
             item.update(changes)
+            if preparation and item["status"] in TERMINAL - {"SUCCESS"}:
+                # Record the cause once. Block unlaunched variants without
+                # fabricating native runs or touching successful siblings.
+                for row in batch["items"]:
+                    if _same_report(row, item) and row["status"] in {
+                        "WAITING",
+                        "STARTING",
+                    }:
+                        row.update(
+                            status="FAILURE", blocked_by_shared=True, launch_id=None
+                        )
             if all(item["status"] in TERMINAL for item in batch["items"]):
                 batch.update(status="COMPLETE", error=None)
             elif batch["status"] != "PAUSED":
-                batch["status"] = (
-                    "RUNNING"
-                    if any(item["status"] in ACTIVE_ITEMS for item in batch["items"])
-                    else "QUEUED"
-                )
+                batch["status"] = "RUNNING" if _active(batch) else "QUEUED"
             self._write(batch)
             return True

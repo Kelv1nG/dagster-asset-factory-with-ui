@@ -47,7 +47,8 @@ class ReportGraph:
     @classmethod
     def from_config(cls, config: dict) -> Self:
         """Read a saved definition or a run's configuration snapshot in memory."""
-        steps = config["steps"]
+        # Source-only journals can omit steps, including saved Outlook searches.
+        steps = config.get("steps", {})
         return cls.build(
             steps={name: step.get("depends_on", ()) for name, step in steps.items()},
             sources={
