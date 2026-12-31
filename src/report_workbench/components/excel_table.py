@@ -21,6 +21,7 @@ from pydantic import ConfigDict, Field, model_validator
 from report_workbench.components.dbt_table import assert_target_does_not_replace_dbt
 from report_workbench.domain.identifiers import identifier, table_identifier
 from report_workbench.domain.issues import IssueError
+from report_workbench.domain.sharing import Scope
 from report_workbench.execution.context import ReportWorkspace
 from report_workbench.ingestion.excel.diagnostics import (
     header_failure,
@@ -226,6 +227,8 @@ class ExcelTableStep(dg.Model, dg.Resolvable):
         column_types: Optional DuckDB-style type overrides; other columns are inferred.
         target_table: Destination in schema.table form, such as inputs.data.
     """
+
+    scope: Scope = "variant"
 
     type: Literal["excel_table"] = "excel_table"
     depends_on: list[str] = Field(default_factory=list)

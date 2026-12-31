@@ -610,3 +610,14 @@ wb-node-settings .excel-settings .settings-group-content > wb-setting-field:last
 wb-node-settings .excel-settings .settings-group-content > .field:last-child {
   margin-bottom: 0;
 }
+
+.shared-review {
+  display: grid;
+  gap: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 14px;
+}
+.shared-review p { margin: 0; color: var(--muted); }
+.share-setting { display: flex; align-items: center; gap: 7px; font-size: 13px; }
+.share-setting input[type="checkbox"] { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); }

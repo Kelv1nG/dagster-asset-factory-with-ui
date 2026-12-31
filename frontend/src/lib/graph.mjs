@@ -303,3 +303,27 @@ export function renameNode(config, oldId, newName) {
   }
   return newName;
 }
+
+export function changeScope(config, id, share, confirmChanges = message => window.confirm(message)) {
+  const nodes = new Map(nodesFor(config).map(node => [node.id, node]));
+  if ((config.variants?.length || 0) < 2 || !nodes.has(id) || nodes.get(id).type === 'excel_report') return false;
+  const pending = new Set([id]);
+  const edges = edgesFor(config);
+  for (const current of pending) {
+    for (const { source, target } of edges) {
+      if ((share ? target : source) !== current) continue;
+      const next = share ? source : target;
+      if (nodes.has(next) && (nodes.get(next).settings.scope === 'shared') !== share) pending.add(next);
+    }
+  }
+  if (pending.size > 1) {
+    const action = share ? 'Share these upstream assets too?' : 'Run these downstream assets per variant too?';
+    if (!confirmChanges(action + '\n\n' + [...pending].slice(1).join('\n'))) return false;
+  }
+  for (const key of pending) {
+    const { settings } = nodes.get(key);
+    if (share) settings.scope = 'shared';
+    else delete settings.scope;
+  }
+  return true;
+}

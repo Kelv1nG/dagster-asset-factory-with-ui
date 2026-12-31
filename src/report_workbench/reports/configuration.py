@@ -182,6 +182,9 @@ def validate_structure(config: dict, folder: Path) -> None:
         raise TypeError(
             f"Invalid report settings at {field}. {issue['msg']}"
         ) from error
+    from report_workbench.domain.sharing import validate_sharing
+
+    validate_sharing(config)
     storage = config.get("output_storage")
     if storage is not None:
         if not isinstance(storage, dict) or any(

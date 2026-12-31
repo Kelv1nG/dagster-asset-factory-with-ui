@@ -4273,3 +4273,33 @@ test('a saved unavailable workplace node is readable and removable', async () =>
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });
+
+test('shared node controls require two variants and persist through save and batch review', async () => {
+  for (const variants of [[], ['A'], ['A', 'B']]) {
+    const app = await openApp(undefined, undefined, undefined, {variants});
+    try {
+      await app.click('[data-node="raw"] .node-select');
+      const scope = '#inspector [data-field="scope"]';
+      assert.equal(Boolean(app.document.querySelector(scope)), variants.length > 1);
+      if (variants.length < 2) continue;
+      app.window.confirm = () => false;
+      await app.click(scope);
+      assert.equal(app.document.querySelector(scope).checked, false);
+      app.window.confirm = () => true;
+      await app.click(scope);
+      assert.equal(app.document.querySelectorAll('.shared-badge').length, 2);
+      assert.equal(app.byId('refresh-shared').checked, false);
+      await app.click('#save');
+      await waitFor(() => app.report.configuration.steps.raw.scope === 'shared');
+      assert.equal(app.report.configuration.sources.sales_pack.scope, 'shared');
+      await app.click('.nav-button[title="Reports"]');
+      await app.click('[data-report-select="monthly_sales"][data-location="local"]');
+      await app.click('#review-batch');
+      await app.click('[data-refresh-shared="monthly_sales"]');
+      await app.click('#submit-batch');
+      const request = app.calls.find(({url,options}) => url === '/api/run-batches' && options.method === 'POST');
+      assert.equal(JSON.parse(request.options.body).reports[0].refresh_shared, true);
+      assert.deepEqual(app.errors, []);
+    } finally { app.close(); }
+  }
+});

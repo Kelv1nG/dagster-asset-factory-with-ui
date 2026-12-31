@@ -32,4 +32,4 @@ def validate_run_variant(variants: Sequence[str], variant: str | None) -> None:
 
 
 def variant_segment(variant: str) -> str:
-    return f"variant={validate_variant(variant)}"
+    return variant if variant == "_shared" else validate_variant(variant)

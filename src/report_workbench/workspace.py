@@ -207,6 +207,7 @@ class Workspace:
         asset_ids: tuple[str, ...] | None = None,
         check_name: str | None = None,
         refresh_mail: bool = False,
+        refresh_shared: bool = False,
         variant: str | None = None,
     ) -> dict:
         try:
@@ -220,6 +221,7 @@ class Workspace:
                 **({"check_name": check_name} if check_name is not None else {}),
                 variant=variant,
                 refresh_mail=refresh_mail,
+                **({"refresh_shared": True} if refresh_shared else {}),
             )
         finally:
             # An ambiguous submission must also be reconciled.
@@ -301,4 +303,23 @@ class Workspace:
             if variant:
                 directory = directory / variant_segment(variant)
             annotate_mail_outputs(directory, files)
+        if variant and variant != "_shared":
+            from report_workbench.domain.sharing import shared_ids
+
+            if run_id:
+                shared = set((run or {}).get("shared_assets", []))
+            else:
+                from report_workbench.reports.configuration import inspect_definition
+
+                _, config = inspect_definition(self.library.folder(report_id, location))
+                shared = shared_ids(config)
+            if shared:
+                files = [item for item in files if item["asset_id"] not in shared]
+                common = self.outputs(report_id, month, location, variant="_shared")
+                files.extend(
+                    item
+                    for item in common
+                    if item["asset_id"] in shared
+                    and (run_id is None or item["run_id"] == run_id)
+                )
         return files

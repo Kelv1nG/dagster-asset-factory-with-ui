@@ -1,6 +1,6 @@
 import { addonDefaults, addonFor, nodeType, parseAddonField, validateAddonSettings } from './addons.mjs';
 import { api, outputsUrl, reportUrl } from './api.js';
-import { connect, disconnect, nodeChoice, nodesFor, edgesFor, layoutFor, removeNode, renameNode, API_CHOICE, compatible, OUTLOOK_CHOICE, ATTACHMENT_CHOICE, isWorkbookSource, validateConnections } from './graph.mjs';
+import { changeScope, connect, disconnect, nodeChoice, nodesFor, edgesFor, layoutFor, removeNode, renameNode, API_CHOICE, compatible, OUTLOOK_CHOICE, ATTACHMENT_CHOICE, isWorkbookSource, validateConnections } from './graph.mjs';
 import { periodFor, PERIOD_TYPES } from './periods.mjs';
 import { EXCEL_SELECTORS, FIELD_LABELS, apiOrigin, columnPatternError, excelOutputColumns, excelSelectionMode, headerRangeError, normalizeExcelHeader, parseSetting, individualValuesError, stopBodyMode, templateDestinationError } from './settings.js';
 
@@ -43,6 +43,7 @@ export function createWorkbench() {
     missingAssetIds: [],
     month: periodFor('monthly'),
     variantScope: null,
+    refreshShared: false,
     browseVariant: null,
     variantError: '',
     view: 'workflow',
@@ -211,6 +212,7 @@ export function createWorkbench() {
     }
     clearSelection();
     model.variantScope = null;
+    model.refreshShared = false;
     model.browseVariant = model.config.variants?.[0] || null;
     model.variantError = '';
     model.month = periodFor(report.configuration.period_type || 'monthly', selectedPeriod);
@@ -325,6 +327,12 @@ export function createWorkbench() {
       }
     }
     validateConnections(model.config, model.workspace?.node_types);
+    const shared = new Set(sharedNodes().map(node => node.id));
+    for (const {source, target} of edgesFor(model.config)) {
+      if (shared.has(target) && !shared.has(source)) {
+        throw new Error(target + ' uses ' + source + '. Share the upstream node or clear Share across variants on ' + target + '.');
+      }
+    }
     const destinations = new Map();
     for (const [name, settings] of Object.entries(model.config.steps)) {
       const addon = addonFor(model.workspace?.addons, settings.type);
@@ -416,6 +424,7 @@ export function createWorkbench() {
     if (listed) {
       listed.period_type = saved.configuration.period_type || 'monthly';
       listed.variants = saved.configuration.variants || [];
+      listed.has_shared_assets = sharedNodes().length > 0;
     }
     model.conflict = false;
     model.dirty = false;
@@ -512,7 +521,19 @@ export function createWorkbench() {
     delete model.invalidValues[`${node.id}:table_name`];
   }
 
+  function sharedNodes() {
+    return model.config ? nodesFor(model.config).filter(node => node.settings.scope === 'shared') : [];
+  }
+
   function updateField(node, key, text) {
+    if (key === 'scope') {
+      if (!changeScope(model.config, node.id, text)) return false;
+      changed();
+      clearSelection();
+      model.refreshShared = false;
+      notify();
+      return true;
+    }
     const draftKey = `${node.id}:${key}`;
     const [group, field] = key.split('.');
     if (['outlook', 'attachment'].includes(group) && node.settings[group] && field) {
@@ -697,7 +718,10 @@ export function createWorkbench() {
     if (selection && (!selection.length || activeRun())) return;
     const { reportId, month, reportLocation, variantScope } = model;
     const allVariants = model.config.variants?.length && !variantScope;
-    if ((assetId || selection) && allVariants) {
+    const shared = new Set(sharedNodes().map(node => node.id));
+    const sharedOnly = assetId ? shared.has(assetId) : selection?.every(id => shared.has(id));
+    const refresh = model.refreshShared && shared.size && !assetId && !selection ? {refresh_shared: true} : {};
+    if ((assetId || selection) && allVariants && !sharedOnly) {
       notify('Choose a variant before running individual assets.', 'info');
       return;
     }
@@ -709,16 +733,17 @@ export function createWorkbench() {
           throw new Error('The workflow changed. Review your selection and try again.');
         }
       }
-      if (allVariants) {
-        const scope = JSON.stringify([reportId, reportLocation, month, model.revision]);
+      if (allVariants && !sharedOnly) {
+        const scope = JSON.stringify([reportId, reportLocation, month, model.revision, refresh]);
         if (pendingVariantBatch?.scope !== scope) {
           pendingVariantBatch = { scope, requestId: crypto.randomUUID() };
         }
         const batch = await api('/api/run-batches', 'POST', {
           request_id: pendingVariantBatch.requestId, month,
-          reports: [{ report_id: reportId, location: reportLocation }],
+          reports: [{ report_id: reportId, location: reportLocation, ...refresh }],
         });
         pendingVariantBatch = undefined;
+        model.refreshShared = false;
         return batch;
       }
       let run;
@@ -729,7 +754,8 @@ export function createWorkbench() {
           ...(assetId ? { asset_id: assetId } : {}),
           ...(checkName ? { check_name: checkName } : {}),
           ...(refreshMail ? { refresh_mail: true } : {}),
-          ...(variantScope ? { variant: variantScope } : {}),
+          ...refresh,
+          ...(variantScope && !sharedOnly ? { variant: variantScope } : {}),
         });
       } catch (error) {
         if (selection && error.code === 'upstream_rebuild_required') {
@@ -738,6 +764,7 @@ export function createWorkbench() {
         if (error.status === 503 || (selection && !error.status)) await refreshRuns().catch(() => {});
         throw error;
       }
+      if (!assetId && !selection) model.refreshShared = false;
       if (selection) clearSelection();
       model.runs.unshift({ ...run, nodes: {}, logs: [] });
       model.selectedRun = run.id;
@@ -759,6 +786,11 @@ export function createWorkbench() {
   }
 
   function updateVariants(variants) {
+    if (variants.length < 2 && sharedNodes().length) {
+      if (!window.confirm('Fewer than two variants will remain. Remove sharing from ' + sharedNodes().length + ' assets and rebuild them on the next run?')) return;
+      for (const node of sharedNodes()) delete node.settings.scope;
+      model.refreshShared = false;
+    }
     clearSelection();
     if (variants.length) model.config.variants = variants;
     else delete model.config.variants;
@@ -778,6 +810,22 @@ export function createWorkbench() {
     get nodes() { return model.config ? nodesFor(model.config) : []; },
     get edges() { return model.config ? edgesFor(model.config) : []; },
     get currentRun() { return currentRun(); },
+    get hasShared() { return model.config?.variants?.length >= 2 && sharedNodes().length > 0; },
+    get sharedSelection() {
+      const shared = new Set(sharedNodes().map(node => node.id));
+      return model.selectedAssetIds.length > 0 && model.selectedAssetIds.every(id => shared.has(id));
+    },
+    get nodeStatuses() {
+      const run = currentRun();
+      const result = { ...(run?.asset_nodes || run?.nodes) };
+      for (const node of sharedNodes()) {
+        const latest = model.runs.find(item => item.report_id === model.reportId && item.month === model.month
+          && (item.report_location || 'local') === model.reportLocation && (item.asset_nodes || item.nodes)?.[node.id]);
+        if (latest) result[node.id] = (latest.asset_nodes || latest.nodes)[node.id];
+        if (run?.reused_shared?.includes(node.id) && result[node.id] === 'SUCCESS' && latest === run) result[node.id] = 'REUSED';
+      }
+      return result;
+    },
     get checkResults() {
       const results = {};
       if (!this.state.config?.checks) return results;
@@ -790,9 +838,10 @@ export function createWorkbench() {
       };
       for (const run of model.runs) {
         if (run.report_id !== model.reportId || run.month !== model.month ||
-            (run.report_location || 'local') !== model.reportLocation ||
-            (run.variant || null) !== model.browseVariant) continue;
+            (run.report_location || 'local') !== model.reportLocation) continue;
+        const sameVariant = (run.variant || null) === model.browseVariant;
         for (const [key, item] of Object.entries(run.checks || {})) {
+          if (!sameVariant && model.config.steps[item.target]?.scope !== 'shared') continue;
           const rule = model.config?.checks?.[item.target]?.[item.name];
           if (!rule || results[key]) continue;
           const stale = model.dirty || model.revision !== run.source_revision ||
@@ -800,7 +849,9 @@ export function createWorkbench() {
               .some(id => changed.has(id));
           results[key] = stale ? { ...item, status: 'STALE', count: null } : item;
         }
-        for (const id of Object.keys(run.nodes || {})) markChanged(id);
+        for (const id of Object.keys(run.nodes || {})) {
+          if (sameVariant || run.shared_assets?.includes(id)) markChanged(id);
+        }
       }
       return results;
     },
@@ -808,9 +859,9 @@ export function createWorkbench() {
       const schemas = Object.create(null);
       for (const run of model.runs) {
         if (run.report_id !== model.reportId || run.month !== model.month
-          || (run.report_location || 'local') !== model.reportLocation
-          || (run.variant || null) !== model.browseVariant) continue;
+          || (run.report_location || 'local') !== model.reportLocation) continue;
         for (const [name, schema] of Object.entries(run.table_schemas || {})) {
+          if ((run.variant || null) !== model.browseVariant && model.config?.steps?.[name]?.scope !== 'shared') continue;
           if (run.nodes?.[name] === 'SUCCESS') schemas[name] ??= schema;
         }
       }

@@ -164,34 +164,49 @@ def validate_sql(sql: str) -> set[str]:
 
 
 def evaluate(
-    path: Path, inputs: dict[str, str | None], sql: str, start: date, end: date
+    path: Path,
+    inputs: dict[str, str | None],
+    sql: str,
+    start: date,
+    end: date,
+    *,
+    shared_tables: set[str] | None = None,
 ) -> CheckResult:
     """Expose only declared tables. Keep a bounded sample and count all rows."""
     params = validate_sql(sql)
     _resolve(sql, {table: table for table in inputs})
     bounds = {"partition_start": start, "partition_end": end}
     with duckdb.connect(":memory:") as db:
-        source = str(path).replace("'", "''")
-        db.execute(f"ATTACH '{source}' AS check_source (READ_ONLY)")
-        physical = {
-            f"{schema}.{table}".lower()
-            for schema, table in db.execute(
-                "SELECT table_schema, table_name FROM information_schema.tables "
-                "WHERE table_catalog = 'check_source' AND table_type = 'BASE TABLE'"
-            ).fetchall()
-        }
-        for name, fingerprint in inputs.items():
-            if name.lower() not in physical:
-                raise ValueError(
-                    f"Expected a materialized table at {name}. Rerun its producer."
+        from report_workbench.execution.shared_tables import attach
+
+        shared_tables = shared_tables or set()
+        for shared in (True, False):
+            names = [name for name in inputs if (name in shared_tables) == shared]
+            if not names:
+                continue
+            source = path.parent.parent / "_shared" / "data.duckdb" if shared else path
+            attach(db, source, "check_source")
+            physical = {
+                f"{schema}.{table}".lower()
+                for schema, table in db.execute(
+                    "SELECT table_schema, table_name FROM information_schema.tables "
+                    "WHERE table_catalog = 'check_source' AND table_type = 'BASE TABLE'"
+                ).fetchall()
+            }
+            for name in names:
+                if name.lower() not in physical:
+                    raise ValueError(
+                        f"Expected a materialized table at {name}. Rerun its producer."
+                    )
+                table = table_identifier(name)
+                schema = table.split(".")[0]
+                db.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
+                db.execute(
+                    f"CREATE TABLE {table} AS SELECT * FROM check_source.{table}"
                 )
-            table = table_identifier(name)
-            schema = table.split(".")[0]
-            db.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
-            db.execute(f"CREATE TABLE {table} AS SELECT * FROM check_source.{table}")
-            if fingerprint and table_signature(db, name)[1] != fingerprint:
-                raise ValueError(f"Table {name} changed. Rerun its producer.")
-        db.execute("DETACH check_source")
+                if inputs[name] and table_signature(db, name)[1] != inputs[name]:
+                    raise ValueError(f"Table {name} changed. Rerun its producer.")
+            db.execute("DETACH check_source")
         db.execute("SET enable_external_access = false")
         db.execute("SET lock_configuration = true")
         timer = Timer(30, db.interrupt)

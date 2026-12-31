@@ -9,6 +9,8 @@ CHECK_ORDER = ("ERROR", "FAILED", "SKIPPED", "PASSED")
 def run_scope(entry: dict) -> str:
     if entry.get("check_name"):
         return "check"
+    if entry.get("selection_mode") == "full":
+        return "full"
     if entry.get("selection_mode") or entry.get("resolved_asset_ids"):
         return "selected"
     return "asset" if entry.get("asset_id") else "full"

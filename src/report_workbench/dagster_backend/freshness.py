@@ -70,7 +70,16 @@ def node_revisions(
     revisions = {}
     for name, settings in config.get("sources", {}).items():
         extra = None
-        if settings.get("api"):
+        if settings.get("scope") == "shared" and settings.get("outlook"):
+            extra = [
+                config.get("variants"),
+                sorted(
+                    item["attachment"]["filename"]
+                    for item in config.get("sources", {}).values()
+                    if (item.get("attachment") or {}).get("mail") == name
+                ),
+            ]
+        elif settings.get("api"):
             extra = api_authenticator_digest
         elif settings.get("addon"):
             extra = addons
@@ -224,3 +233,86 @@ def selection_plans(state: dict, entry: dict, selection: "ResolvedSelection") ->
     if blocked:
         raise UpstreamRebuildRequired(sorted(blocked))
     return plans
+
+
+def shared_selection(
+    root: Path, scope: dict, state: dict, context: dict, *, refresh: bool
+):
+    """Recompute stale shared producers and their descendants before consuming them."""
+    from datetime import datetime, time
+
+    import duckdb
+
+    from report_workbench.domain.periods import ReportPeriod
+    from report_workbench.domain.report_graph import ReportGraph, ResolvedSelection
+    from report_workbench.domain.sharing import SHARED, shared_ids
+    from report_workbench.execution.context import ReportWorkspace
+    from report_workbench.execution.sql_checks import table_signature
+    from report_workbench.outputs.artifacts import ArtifactStore
+
+    config = context["configuration"]
+    shared = shared_ids(config)
+    graph = ReportGraph.from_config(config)
+    reason = invalid_reason(state, context, False)
+    location = scope["report_location"]
+    period = ReportPeriod.parse(scope["month"])
+    workspace = ReportWorkspace(
+        root / "workspaces" / ("shared" if location == "shared" else ""),
+        scope["report_id"],
+        datetime.combine(period.start, time.min),
+        datetime.combine(period.end, time.min),
+        period_type=period.period_type,
+        report_location=location,
+        shared=True,
+    )
+    database = workspace.database_path
+    records = state.get("validated", {})
+
+    def intact(name):
+        record = records[name]
+        try:
+            if table := record.get("table"):
+                if not database.is_file() or database.resolve() != database:
+                    return False
+                with duckdb.connect(str(database), read_only=True) as db:
+                    return table_signature(db, table)[1] == record.get("fingerprint")
+            store = ArtifactStore(root)
+            if name.startswith("source:"):
+                source = config["sources"][name[7:]]
+                if source.get("outlook"):
+                    from report_workbench.ingestion.outlook.publication import (
+                        verify_saved_mail,
+                    )
+
+                    verify_saved_mail(workspace, name[7:])
+                    return True
+                if source.get("attachment"):
+                    return store.attachment(
+                        scope["report_id"],
+                        scope["month"],
+                        location,
+                        name[7:],
+                        variant=SHARED,
+                    ).is_file()
+                artifact = store.published_file(workspace, name, "sources")
+                return checksum(artifact.path) == record.get("fingerprint")
+            store.published_file(workspace, name, "processed")
+            return True
+        except (ValueError, OSError, duckdb.Error, KeyError):
+            return False
+
+    reused = set()
+    for name in graph.asset_ids:
+        if (
+            name in shared
+            and not refresh
+            and not reason(name)
+            and all(p in reused for p in graph.parents[name])
+            and intact(name)
+        ):
+            reused.add(name)
+    chosen = tuple(name for name in graph.asset_ids if name not in reused)
+    return ResolvedSelection(
+        chosen,
+        {name: tuple(p for p in graph.parents[name] if p in reused) for name in chosen},
+    ), sorted(reused)

@@ -16,7 +16,7 @@ from report_workbench.dagster_backend.models import (
     PreparedReport,
 )
 from report_workbench.domain.issues import WorkbenchIssue
-from report_workbench.execution.context import native_partition_tags
+from report_workbench.execution.partitions import native_partition_tags
 
 REPOSITORIES = """{
   repositoriesOrError {

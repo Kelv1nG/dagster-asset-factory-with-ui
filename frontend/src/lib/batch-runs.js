@@ -72,7 +72,8 @@ export function createBatchRuns() {
       state.review = {
         request_id: crypto.randomUUID(),
         month,
-        reports: reports.map(({ id, location, selectedVariants }) => ({
+        reports: reports.map(({ id, location, selectedVariants, has_shared_assets }) => ({
+          ...(has_shared_assets ? { refresh_shared: false } : {}),
           report_id: id, location: location || 'local',
           ...(selectedVariants?.length ? { variants: selectedVariants } : {}),
         })),

@@ -205,12 +205,19 @@ class ReportLibrary:
                         )
                     if status.status != "current":
                         configuration = {}
+                    from report_workbench.domain.sharing import shared_ids
+
                     reports.append(
                         {
                             "id": path.parent.name,
                             "location": location,
                             "compatibility": status.public(),
                             "steps": len(configuration.get("steps", {})),
+                            **(
+                                {"has_shared_assets": True}
+                                if shared_ids(configuration)
+                                else {}
+                            ),
                             "period_type": configuration.get("period_type", "monthly"),
                             **(
                                 {"variants": configuration["variants"]}
@@ -350,6 +357,9 @@ class ReportLibrary:
                 library=self,
                 validate=validate,
             )
+            from report_workbench.domain.sharing import validate_sharing
+
+            validate_sharing(configuration, data.get("sql"))
             previous = {
                 model_key(folder, step)
                 for step in saved["steps"].values()

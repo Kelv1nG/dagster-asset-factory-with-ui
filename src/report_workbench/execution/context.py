@@ -1,10 +1,8 @@
-"""Paths and reporting period boundaries shared by report components."""
+"""Per-run paths, storage and publication records for report components."""
 
 import json
 import os
-import re
-from collections.abc import Callable, Sequence
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -14,64 +12,34 @@ import dagster as dg
 from report_workbench.domain.artifacts import Artifact
 from report_workbench.domain.identifiers import identifier
 from report_workbench.domain.periods import PeriodType, ReportPeriod
-from report_workbench.domain.variants import validate_variants, variant_segment
-from report_workbench.execution.issues import describe_failure
-from report_workbench.ingestion.outlook.mailbox import (
-    NO_MATCH_MESSAGE,
-    NoMatchingOutlookEmail,
-    OutlookSearchError,
+from report_workbench.domain.variants import variant_segment
+from report_workbench.execution.asset_factory import component_definitions
+from report_workbench.execution.partitions import (
+    PERIOD_PARTITIONS,
+    REPORT_PARTITIONS,
+    native_partition_tags,
+    partitions_for,
 )
 from report_workbench.outputs.layout import (
     OutputPolicy,
     validate_source_filename,
     validate_workbook_filename,
 )
-from report_workbench.outputs.transactions import publication_transaction
 from report_workbench.runtime.filesystem import project_path
 
 if TYPE_CHECKING:
     from report_workbench.components.dbt_table import DbtPreflight
 
-REPORT_PARTITIONS = dg.MonthlyPartitionsDefinition(
-    start_date="2026-01-01", end_offset=1
-)
-PERIOD_PARTITIONS = {
-    "monthly": REPORT_PARTITIONS,
-    "daily": dg.DailyPartitionsDefinition(start_date="2026-01-01", end_offset=1),
-    "quarterly": dg.TimeWindowPartitionsDefinition(
-        start="2026-01-01", fmt="%Y-%m-%d", cron_schedule="0 0 1 */3 *", end_offset=1
-    ),
-    "annual": dg.TimeWindowPartitionsDefinition(
-        start="2025-01-01", fmt="%Y-%m-%d", cron_schedule="0 0 1 1 *", end_offset=1
-    ),
-}
-
-
-def partitions_for(
-    period_type: PeriodType, variants: Sequence[str] = ()
-) -> dg.PartitionsDefinition:
-    time_partitions = PERIOD_PARTITIONS[period_type]
-    if not variants:
-        return time_partitions
-    return dg.MultiPartitionsDefinition(
-        {
-            "period": time_partitions,
-            "variant": dg.StaticPartitionsDefinition(validate_variants(variants)),
-        }
-    )
-
-
-def native_partition_tags(month: str, variant: str | None = None) -> dict[str, str]:
-    period = ReportPeriod.parse(month)
-    start = period.start.isoformat()
-    if variant is None:
-        return {"dagster/partition": start}
-    definition = partitions_for(period.period_type, (variant,))
-    return dict(
-        definition.get_tags_for_partition_key(
-            dg.MultiPartitionKey({"period": start, "variant": variant})
-        )
-    )
+# Preserve the original imports for installed components.
+__all__ = [
+    "PERIOD_PARTITIONS",
+    "REPORT_PARTITIONS",
+    "ReportWorkspace",
+    "ValidatedPaths",
+    "component_definitions",
+    "native_partition_tags",
+    "partitions_for",
+]
 
 
 @dataclass(frozen=True)
@@ -102,6 +70,17 @@ class ReportWorkspace:
     staging_path: Path | None = None
     variant: str | None = None
     reserved_source_paths: frozenset[str] = frozenset()
+    shared_assets: frozenset[str] = frozenset()
+    shared: bool = False
+
+    @property
+    def storage_variant(self) -> str | None:
+        return "_shared" if self.shared else self.variant
+
+    def for_asset(self, name: str) -> "ReportWorkspace":
+        if name in self.shared_assets and not self.shared:
+            return replace(self, shared=True, variant=None)
+        return self
 
     def __post_init__(self):
         identifier(self.report_name)
@@ -124,7 +103,11 @@ class ReportWorkspace:
     @property
     def directory(self) -> Path:
         base = self.root / self.report_name / self.period.key
-        return base if self.variant is None else base / variant_segment(self.variant)
+        return (
+            base
+            if self.storage_variant is None
+            else base / variant_segment(self.storage_variant)
+        )
 
     @property
     def database_path(self) -> Path:
@@ -155,12 +138,12 @@ class ReportWorkspace:
                 self.period.key,
                 stage,
                 self.report_location,
-                variant=self.variant,
+                variant=self.storage_variant,
             )
         base = (
             self.storage_directory
-            if self.variant is None
-            else self.storage_directory / variant_segment(self.variant)
+            if self.storage_variant is None
+            else self.storage_directory / variant_segment(self.storage_variant)
         )
         path = base / stage / self.period.key
         if path.resolve() != path:
@@ -203,7 +186,7 @@ class ReportWorkspace:
                 "sources",
                 selected_filename,
                 self.report_location,
-                variant=self.variant,
+                variant=self.storage_variant,
             )
         path = self.sources_dir / selected_filename
         if not path.resolve().is_relative_to(self.sources_dir):
@@ -241,7 +224,7 @@ class ReportWorkspace:
                 self.report_location,
                 name,
                 filename,
-                variant=self.variant,
+                variant=self.storage_variant,
             )
             if path is not None:
                 return path
@@ -288,7 +271,7 @@ class ReportWorkspace:
             asset_id,
             launch_id,
             files,
-            variant=self.variant,
+            variant=self.storage_variant,
             partial=bool(metadata.get("partial")),
             report_fingerprint=str(metadata["report_fingerprint"])
             if metadata.get("report_fingerprint")
@@ -318,7 +301,7 @@ class ReportWorkspace:
                         period,
                         stage,
                         self.report_location,
-                        variant=self.variant,
+                        variant=self.storage_variant,
                     ),
                 )
                 for stage in ("sources", "inputs", "processed", "reports")
@@ -345,7 +328,7 @@ class ReportWorkspace:
                         self.report_location,
                         period,
                         stage,
-                        self.variant,
+                        self.storage_variant,
                     ),
                     known | (mail_inputs or set()),
                 )
@@ -420,175 +403,3 @@ class ReportWorkspace:
             period_type=period_type,
             variant=variant,
         )
-
-
-def component_definitions(
-    report_name: str,
-    asset_key: dg.AssetKey,
-    dependencies: list[dg.AssetKey],
-    run: Callable[[ReportWorkspace], dict[str, str | int]],
-    *,
-    storage_path: Path | None = None,
-    validate_paths: Callable[[ReportWorkspace], ValidatedPaths] | None = None,
-    deliver: bool = False,
-    use_dbt_preflight: bool = False,
-    period_type: PeriodType = "monthly",
-    variants: Sequence[str] = (),
-) -> dg.Definitions:
-    """Give each component the same partition, workspace, and failure context."""
-    identifier(report_name)
-    for key in [asset_key, *dependencies]:
-        if key.path[0] != report_name:
-            raise ValueError("Assets must belong to the containing report")
-        for part in key.path:
-            identifier(part)
-
-    resources = {}
-    if use_dbt_preflight:
-        from report_workbench.components.dbt_table import dbt_preflight_resource
-
-        resources["dbt_preflight"] = dbt_preflight_resource
-
-    @dg.asset(
-        key=asset_key,
-        resource_defs=resources or None,
-        required_resource_keys=set(resources),
-        deps=dependencies,
-        partitions_def=partitions_for(period_type, variants),
-        group_name=report_name,
-    )
-    def report_asset(context: dg.AssetExecutionContext) -> dg.MaterializeResult:
-        try:
-            workspace = ReportWorkspace.from_context(
-                context,
-                report_name,
-                storage_path,
-                dbt_preflight=context.resources.dbt_preflight
-                if use_dbt_preflight
-                else None,
-                period_type=period_type,
-            )
-            workspace = replace(
-                workspace,
-                run_id=context.run.run_id,
-                launch_id=context.run.tags.get("workbench/parent_launch")
-                or context.run.tags.get("analyst_launch"),
-            )
-            journal_data = {}
-            if workspace.sandbox_path and workspace.launch_id:
-                if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", workspace.launch_id):
-                    raise ValueError("Invalid launch ID")
-                journal = (
-                    workspace.sandbox_path / "runs" / (workspace.launch_id + ".json")
-                )
-                if journal.exists():
-                    journal_data = json.loads(journal.read_text(encoding="utf-8"))
-                    # Sources need the launch fingerprint, but only steps have input plans.
-                    plan = (
-                        journal_data.get("input_plans", {}).get(asset_key.path[-1])
-                        if len(asset_key.path) == 2
-                        else None
-                    )
-                    workspace = replace(
-                        workspace,
-                        input_plan=plan,
-                        api_authenticator_digest=journal_data.get(
-                            "api_authenticator_digest"
-                        ),
-                    )
-                if (
-                    len(asset_key.path) == 2
-                    and context.run.tags.get("workbench/parent_launch")
-                    and workspace.input_plan is None
-                ):
-                    raise ValueError("Missing input selection for partial render")
-            paths = validate_paths(workspace) if validate_paths else None
-            if paths:
-                workspace = replace(workspace, reserved_source_paths=paths.reserved)
-            workspace.create(paths.mail_inputs if paths else None)
-            with publication_transaction():
-                metadata = run(workspace)
-                receipts = []
-                if workspace.output_policy is not None:
-                    launch_id = workspace.launch_id
-                    assert launch_id
-                    receipts = workspace.record_publications(
-                        metadata, asset_key, launch_id
-                    )
-            if receipts and len(asset_key.path) == 3:
-                metadata["output_version"] = receipts[0]["sha256"]
-            if oversized := metadata.get("oversized_json_cells"):
-                context.log.warning(
-                    f"{asset_key.path[-1]}: {oversized} JSON cells exceed Excel's text limit. "
-                    "The full values are available in DuckDB."
-                )
-            if metadata.get("mail_outcome") == "matched":
-                origin = (
-                    "manual MSG"
-                    if metadata["source_origin"] == "manual_msg"
-                    else "Outlook email"
-                )
-                reuse = "Reused cached" if metadata["cached"] else "Captured"
-                context.log.info(
-                    f"{reuse} {origin}. Metadata saved to {metadata['metadata_path']}"
-                )
-                if metadata.get("body_path"):
-                    context.log.info(f"HTML body saved to {metadata['body_path']}")
-                else:
-                    context.log.warning(
-                        "No HTML body was available. Metadata and attachments are still usable."
-                    )
-            elif metadata.get("mail_outcome") == "no_match":
-                context.log.info(f"{asset_key.path[-1]}: {NO_MATCH_MESSAGE}")
-            elif metadata.get("attachment_path"):
-                label = {
-                    "network_fallback": "Sources fallback"
-                    if metadata.get("fallback_location") == "sources"
-                    else "network fallback",
-                    "manual_msg": "manual MSG",
-                    "outlook": "Outlook email",
-                }[str(metadata["source_origin"])]
-                if metadata.get("cached"):
-                    label += " (cached)"
-                if metadata["source_origin"] == "network_fallback":
-                    label += " after a completed search with no matches"
-                context.log.info(
-                    f"Retrieved from {label}. Saved to {metadata['attachment_path']}"
-                )
-            if deliver and receipts and workspace.sandbox_path is not None:
-                from report_workbench.outputs.delivery import DeliveryStore
-
-                try:
-                    plan = journal_data.get("delivery_plans", {}).get(
-                        asset_key.path[-1]
-                    )
-                    if plan and (
-                        not metadata.get("partial") or plan.get("partial_path")
-                    ):
-                        result = DeliveryStore(workspace.sandbox_path).deliver(
-                            receipts[0],
-                            Path(plan["path"]),
-                            create_period=plan["create_period"],
-                            partial_path=plan.get("partial_path"),
-                        )
-                        if result["status"] == "failed":
-                            message = result.get("issue", {}).get(
-                                "message", "Check the delivery destination."
-                            )
-                            context.log.warning(f"Delivery failed: {message}")
-                except (OSError, ValueError):
-                    context.log.warning(
-                        "Delivery could not finish. Check the destination and retry delivery."
-                    )
-            return dg.MaterializeResult(metadata=metadata)
-        except Exception as error:
-            if isinstance(error, (OutlookSearchError, NoMatchingOutlookEmail)):
-                context.log.error(f"{asset_key.path[-1]}: {error}")
-            raise dg.Failure(
-                description=f"{asset_key.to_user_string()} [{context.partition_key}]: {error}",
-                metadata={
-                    "workbench_issue": json.dumps(asdict(describe_failure(error)))
-                },
-            ) from error
-
-    return dg.Definitions(assets=[report_asset], executor=dg.in_process_executor)

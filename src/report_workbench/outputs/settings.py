@@ -200,11 +200,20 @@ def validate_policy(
                 if (report, location) == focus and variant is not None
                 else config.get("variants") or [None]
             )
+            from report_workbench.domain.sharing import shared_ids
+
+            shared = shared_ids(config)
+            if shared:
+                keys_for_report = [*keys_for_report, "_shared"]
             for key_variant in keys_for_report:
+                sources = {
+                    k: v
+                    for k, v in config.get("sources", {}).items()
+                    if (("source:" + k) in shared) == (key_variant == "_shared")
+                }
+                value_variant = None if key_variant == "_shared" else key_variant
                 declared = (
-                    mail_input_names(
-                        config.get("sources", {}), reporting_period, key_variant
-                    )
+                    mail_input_names(sources, reporting_period, value_variant)
                     if active
                     else set()
                 )
@@ -278,16 +287,16 @@ def validate_policy(
                     continue
                 filenames = [
                     ("sources", filename)
-                    for name, source in config.get("sources", {}).items()
+                    for name, source in sources.items()
                     if not source.get("attachment")
                     for filename in configured_source_filenames(
-                        name, source, reporting_period, variant=key_variant
+                        name, source, reporting_period, variant=value_variant
                     )
                 ]
-                for name, source in config.get("sources", {}).items():
+                for name, source in sources.items():
                     if source.get("attachment"):
                         (saved,) = configured_source_filenames(
-                            name, source, reporting_period, variant=key_variant
+                            name, source, reporting_period, variant=value_variant
                         )
                         policy.attachment_file_path(
                             report,
@@ -299,6 +308,8 @@ def validate_policy(
                             variant=key_variant,
                         )
                 for name, step in config["steps"].items():
+                    if (name in shared) != (key_variant == "_shared"):
+                        continue
                     if step["type"] == "excel_report":
                         filename = resolve_report_filename(
                             step["output_filename"],

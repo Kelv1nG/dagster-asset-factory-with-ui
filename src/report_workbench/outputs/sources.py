@@ -77,7 +77,7 @@ def _owner(workspace: ReportWorkspace, path: Path) -> SourceOwner | None:
         workspace.report_name,
         workspace.report_location,
         workspace.period.key,
-        workspace.variant,
+        workspace.storage_variant,
         "sources",
     ):
         return SourceOwner.model_validate(latest)

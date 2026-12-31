@@ -5,9 +5,11 @@ import threading
 from datetime import datetime
 from pathlib import Path
 
-from report_workbench.dagster_backend.freshness import digest
+from report_workbench.dagster_backend.freshness import digest, invalid_reason
 from report_workbench.dagster_backend.models import UpstreamRebuildRequired
 from report_workbench.domain.identifiers import identifier
+from report_workbench.domain.report_graph import ReportGraph
+from report_workbench.domain.sharing import SHARED, shared_ids
 from report_workbench.domain.variants import variant_segment
 from report_workbench.runtime.filesystem import atomic_text
 
@@ -20,15 +22,8 @@ STEP_STATUS = {
 
 
 def asset_parents(config: dict, asset_id: str) -> list[str]:
-    if asset_id.startswith("source:"):
-        settings = config.get("sources", {}).get(asset_id.removeprefix("source:"), {})
-        attachment = settings.get("attachment")
-        return ["source:" + attachment["mail"]] if attachment else []
-    step = config["steps"][asset_id]
-    parents = list(step.get("depends_on", []))
-    if step["type"] == "excel_table" and step.get("source"):
-        parents.append("source:" + step["source"])
-    return parents
+    """Compatibility adapter for callers that need a single asset's direct inputs."""
+    return list(ReportGraph.from_config(config).parents[asset_id])
 
 
 class RunProjection:
@@ -52,6 +47,20 @@ class RunProjection:
         return base / (entry["month"] + ".json")
 
     def read(self, entry: dict) -> dict:
+        with self.lock:
+            state = self._read(entry)
+            shared = shared_ids(entry.get("configuration", {}))
+            if shared and entry.get("variant") != SHARED:
+                common = self._read({**entry, "variant": SHARED})
+                for key in state.keys() | common.keys():
+                    values = state.setdefault(key, {})
+                    for name in shared:
+                        values.pop(name, None)
+                        if name in common.get(key, {}):
+                            values[name] = common[key][name]
+            return state
+
+    def _read(self, entry: dict) -> dict:
         path = self.path(entry)
         return (
             json.loads(path.read_text(encoding="utf-8"))
@@ -61,12 +70,29 @@ class RunProjection:
 
     def nodes(self, entry: dict) -> dict[str, str]:
         with self.lock:
-            return self.read(entry)["nodes"]
+            state = self.read(entry)
+            nodes = state["nodes"]
+            if entry.get("shared_assets") and entry.get("node_revisions"):
+                reason = invalid_reason(state, entry, False)
+                for key, status in nodes.items():
+                    if (
+                        status == "SUCCESS"
+                        and key in state.get("validated", {})
+                        and reason(key)
+                    ):
+                        nodes[key] = "STALE"
+            return nodes
 
     def restore_missing(self, entries: list[dict]) -> None:
         with self.lock:
             missing = {
-                self.path(entry) for entry in entries if not self.path(entry).exists()
+                self.path(entry)
+                for entry in entries
+                if not self.path(entry).exists()
+                or (
+                    shared_ids(entry.get("configuration", {}))
+                    and not self.path({**entry, "variant": SHARED}).exists()
+                )
             }
             for entry in sorted(entries, key=lambda item: item["created_at"]):
                 if self.path(entry) not in missing:
@@ -102,6 +128,7 @@ class RunProjection:
     def record(self, entry: dict, events: list[dict]) -> None:
         with self.lock:
             state = self.read(entry)
+            graph = None
             for event in events:
                 if (
                     not event.get("step_key")
@@ -132,10 +159,11 @@ class RunProjection:
                         validated = state.setdefault("validated", {})
                         saved = entry.setdefault("validated", {})
                         if name not in saved:
-                            parents = asset_parents(entry["configuration"], name)
+                            if graph is None:
+                                graph = ReportGraph.from_config(entry["configuration"])
                             inputs = {
                                 parent: validated.get(parent, {}).get("version")
-                                for parent in parents
+                                for parent in graph.parents[name]
                             }
                             revision = entry["node_revisions"][name]
                             fingerprint = entry.get("fingerprints", {}).get(name)
@@ -169,9 +197,17 @@ class RunProjection:
                             state["times"][name] = state["times"].get(
                                 name, entry.get("end_time") or 0
                             )
-            path = self.path(entry)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            atomic_text(path, json.dumps(state))
+            shared = shared_ids(entry.get("configuration", {}))
+            for common in [True, False] if shared else [False]:
+                if shared and not common and entry.get("variant") == SHARED:
+                    continue
+                path = self.path({**entry, "variant": SHARED} if common else entry)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                subset = {
+                    key: {k: v for k, v in items.items() if (k in shared) == common}
+                    for key, items in state.items()
+                }
+                atomic_text(path, json.dumps(subset))
 
     def assert_reusable(
         self,
@@ -188,16 +224,9 @@ class RunProjection:
             "report_location": location,
             "month": month,
             "variant": variant,
+            "configuration": config,
         }
-        ancestors: set[str] = set()
-
-        def visit(name):
-            for parent in asset_parents(config, name):
-                if parent not in ancestors:
-                    ancestors.add(parent)
-                    visit(parent)
-
-        visit(asset_id)
+        ancestors = ReportGraph.from_config(config).ancestors({asset_id})
         with self.lock:
             invalid = self.read(entry)["invalid"]
             affected = sorted(name for name in ancestors if name in invalid)

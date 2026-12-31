@@ -1463,7 +1463,7 @@ class OutlookSourceTest(unittest.TestCase):
         self.adapter.find_messages.assert_called_once()
         self.adapter.capture_message.assert_called_once()
         with duckdb.connect(
-            str(self.root / "dagster/report/2026-10/variant=UK/data.duckdb"),
+            str(self.root / "dagster/report/2026-10/UK/data.duckdb"),
             read_only=True,
         ) as db:
             self.assertEqual(

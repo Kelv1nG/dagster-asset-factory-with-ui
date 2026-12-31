@@ -24,6 +24,7 @@ from report_workbench.domain.filenames import validate_segment
 from report_workbench.domain.identifiers import IDENTIFIER, identifier
 from report_workbench.domain.issues import MissingFileIssue, WorkbenchIssue
 from report_workbench.domain.periods import ReportPeriod
+from report_workbench.domain.sharing import Scope
 from report_workbench.execution.context import ReportWorkspace
 from report_workbench.ingestion.http.authentication import (
     authenticator_digest,
@@ -412,7 +413,7 @@ def publish_file(
                 "processed",
                 filename,
                 workspace.report_location,
-                variant=workspace.variant,
+                variant=workspace.storage_variant,
             )
         else:
             destination = workspace.processed_dir / filename
@@ -556,6 +557,8 @@ class ApiSource(dg.Model, dg.Resolvable):
 
 class ReportSource(dg.Model, dg.Resolvable):
     """A workbook, API response, Outlook mail or attachment, or a registered file provider."""
+
+    scope: Scope = "variant"
 
     api: ApiSource | None = None
     addon: SourceAddOn | None = None

@@ -29,7 +29,7 @@
               <td
                 ><strong>{{ run.month }}</strong>
                 @if (run.variant) {
-                  <div>Variant {{ run.variant }}</div>
+                  <div>{{ run.variant === '_shared' ? 'Shared assets' : 'Variant ' + run.variant }}</div>
                 }
                 @if (run.resolved_asset_ids?.length) {
                   <div>Selected ({{ run.resolved_asset_ids.length }}) · {{ run.resolved_asset_ids.join(', ') }}</div>

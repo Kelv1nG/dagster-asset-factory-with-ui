@@ -38,6 +38,28 @@
             ><p>Report period · {{ batchState.review.month }}</p></div
           >
         </header>
+        @if (sharedReports.length) {
+            <fieldset class="shared-review">
+              <legend>Shared assets</legend>
+              <p>Unchecked reports reuse valid results and rebuild missing or stale assets.</p>
+              @if (sharedReports.length > 1) {
+                <label class="share-setting">
+                  <input type="checkbox" id="refresh-all-shared" [disabled]="batchState.working"
+                    [checked]="refreshCount === sharedReports.length"
+                    [indeterminate]="refreshCount > 0 && refreshCount < sharedReports.length"
+                    (change)="setRefreshAll($any($event.target).checked)" />
+                  Refresh shared assets for all reports
+                </label>
+              }
+              @for (item of sharedReports; track item) {
+                <label class="share-setting">
+                  <input type="checkbox" [attr.data-refresh-shared]="item.report_id" [disabled]="batchState.working"
+                    [checked]="item.refresh_shared" (change)="item.refresh_shared = $any($event.target).checked" />
+                  Refresh {{ title(item.report_id) }} ({{ title(item.location) }})
+                </label>
+              }
+            </fieldset>
+          }
         <ul class="batch-review-list">
           @for (report of batchState.reviewItems; track `${report.location}/${report.report_id}/${report.variant}`) {
             <li
@@ -92,6 +114,13 @@
             · Workbench supports {{ item.compatibility.supported }}
           </p>
           <p>{{ item.compatibility.message }}</p>
+          @if (item.compatibility.status === 'invalid') {
+            <p>Correct the setting shown above in <code>defs.yaml</code>, then refresh Reports.
+              @if (item.text?.includes('scope: shared')) {
+                To run an asset per variant, remove <code>scope: shared</code> from it and any dependent shared steps.
+              }
+              Workbench leaves your files unchanged.</p>
+          }
           @if (['older', 'unversioned'].includes(item.compatibility.status)) {
             <details>
               <summary>Manual update guide</summary>
@@ -241,6 +270,13 @@
                           [value]="model.month" [disabled]="model.working"
                           [selected]="selectPeriod" [typeChanged]="selectPeriodType"
                           [typeDisabled]="workbench.busy || !model.config || !model.reportWritable">
+          @if (workbench.hasShared) {
+            <label class="share-setting" title="Unchecked runs rebuild only missing or stale shared assets.">
+              <input type="checkbox" id="refresh-shared" [disabled]="workbench.busy"
+                [checked]="model.refreshShared" (change)="model.refreshShared = $any($event.target).checked" />
+              Refresh shared assets
+            </label>
+          }
           @if (variants.length) {
             <label for="run-variant" class="report-picker">
               <span>Variant</span>
@@ -387,12 +423,12 @@
               [inferredCheckInputs]="model.inferredCheckInputs"
               [runDisabled]="!!batches.busyBatch"
               [missingAssetIds]="model.missingAssetIds"
-              [needsVariant]="!!model.config.variants?.length && !model.variantScope"
+              [needsVariant]="!!model.config.variants?.length && !model.variantScope && !workbench.sharedSelection"
               (toggleAsset)="workbench.toggleAsset($event)"
               (clearSelection)="workbench.clearSelection()"
               (runSelected)="workbench.runSelected()"
               (addMissingAssets)="workbench.addMissingAssets()"
-              [statuses]="latest?.asset_nodes || latest?.nodes || {}"
+              [statuses]="workbench.nodeStatuses"
               [busy]="workbench.busy"
               [onselect]="handleWorkflowCanvasSelect"
               [onmove]="forwardMoveNode"
@@ -408,7 +444,7 @@
                 [nodes]="workbench.nodes"
                 [edges]="workbench.edges"
                 [outputs]="model.outputs"
-                [statuses]="latest?.asset_nodes || latest?.nodes || {}"
+                [statuses]="workbench.nodeStatuses"
                 [month]="model.month"
                 [workspacePath]="model.workspace?.path"
                 [onfeedback]="toastForView"
@@ -435,11 +471,11 @@
             [invalidValues]="model.invalidValues"
             [busy]="workbench.busy"
             [month]="model.month"
-            [variant]="model.browseVariant"
+            [variant]="selectedNode?.settings?.scope === 'shared' ? null : model.browseVariant"
             [runDisabled]="batches.busyBatch"
             [location]="model.reportLocation"
             [tableSchemas]="selectedNode?.type === 'excel_report' ? workbench.tableSchemas : {}"
-            [statuses]="latest?.asset_nodes || latest?.nodes || {}"
+            [statuses]="workbench.nodeStatuses"
             [onfield]="updateFieldForView"
             [onsql]="forwardUpdateSql"
             [ondependency]="changeConnectionForView"
@@ -453,7 +489,7 @@
             [onchange]="workbench.changed"
             [revision]="model.revision"
             [dirty]="model.dirty"
-            [canCheck]="!model.config.variants?.length || (!!model.variantScope && model.variantScope === model.browseVariant)"
+            [canCheck]="model.config.steps[model.selected]?.scope === 'shared' || !model.config.variants?.length || (!!model.variantScope && model.variantScope === model.browseVariant)"
           ></wb-node-settings> </ng-template
         ><ng-template #activity>
           <wb-run-activity

@@ -164,6 +164,9 @@
                   <strong [title]="node.name">{{ node.name }}</strong>
                   <span class="node-tags" [id]="`node-tags-${node.id}`">
                     <span class="node-category" [title]="label">{{ label }}</span>
+                    @if (node.settings.scope === 'shared') {
+                      <span class="shared-badge" title="One result for all variants in this period">Shared</span>
+                    }
                     @if (isNetworkSource(node)) {
                       <span class="node-category network" data-tag="network">Network</span>
                     }

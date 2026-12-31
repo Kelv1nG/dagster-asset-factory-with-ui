@@ -91,6 +91,7 @@ class CheckPreviewRequest(BaseModel, extra="forbid"):
 
 
 class RunRequest(BaseModel, extra="forbid"):
+    refresh_shared: bool = False
     check_name: StrictStr | None = Field(
         default=None, min_length=1, description="Evaluate only this check on asset_id"
     )
@@ -120,6 +121,7 @@ class SelectionRequest(BaseModel, extra="forbid"):
 
 
 class BatchReport(BaseModel):
+    refresh_shared: bool = False
     report_id: str = Field(min_length=1)
     location: Location = "local"
     variants: list[StrictStr | None] | None = Field(

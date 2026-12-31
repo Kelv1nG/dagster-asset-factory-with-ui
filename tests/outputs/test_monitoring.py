@@ -88,7 +88,7 @@ class MonitoringOutputTest(unittest.TestCase):
                 self.policy.root
                 / "shared"
                 / "2026-10"
-                / f"variant={variant}"
+                / variant
                 / "monitoring"
                 / "sales"
                 / self.latest.name

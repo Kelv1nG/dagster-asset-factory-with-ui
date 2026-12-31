@@ -78,6 +78,7 @@ class BatchRuns:
                 "report_id": report_id,
                 "location": location,
                 "variants": report.get("variants"),
+                **({"refresh_shared": True} if report.get("refresh_shared") else {}),
             }
             for (report_id, location), report in zip(identities, reports, strict=True)
         ]
@@ -133,11 +134,20 @@ class BatchRuns:
                         variants = configured or (None,)
                 except (ValueError, OSError) as error:
                     raise ValueError(f"{report_id} ({location}): {error}") from error
+                from report_workbench.domain.sharing import shared_ids
+
+                has_shared = bool(shared_ids(config))
                 items.extend(
                     {
                         "report_id": report_id,
                         "location": location,
                         "revision": saved["revision"],
+                        **({"has_shared_assets": True} if has_shared else {}),
+                        **(
+                            {"refresh_shared": True}
+                            if request.get("refresh_shared") and variant == variants[0]
+                            else {}
+                        ),
                         "status": "WAITING",
                         "launch_id": None,
                         "error": None,
@@ -255,6 +265,16 @@ class BatchRuns:
         ):
             return
         waiting = {**waiting, "status": "STARTING", "launch_id": launch_id}
+        pinned = {}
+        if waiting.get("has_shared_assets"):
+            first = next(
+                item
+                for item in batch["items"]
+                if (item["report_id"], item["location"])
+                == (waiting["report_id"], waiting["location"])
+            )
+            if first["variant"] != waiting["variant"]:
+                pinned = {"pinned_shared": first.get("shared_versions", {})}
         try:
             run = self.execution.launch(
                 waiting["report_id"],
@@ -262,6 +282,8 @@ class BatchRuns:
                 waiting["location"],
                 waiting["revision"],
                 launch_id=launch_id,
+                **pinned,
+                **({"refresh_shared": True} if waiting.get("refresh_shared") else {}),
                 **(
                     {"variant": waiting["variant"]}
                     if waiting.get("variant") is not None
@@ -296,7 +318,13 @@ class BatchRuns:
                 if status == "FAILURE"
                 else "The report run was interrupted."
             )
-        self._update_item(batch_id, item, status=status, error=error)
+        shared = {}
+        if run.get("shared_assets"):
+            shared = {
+                "shared_versions": run.get("shared_versions", {}),
+                "reused_shared": run.get("reused_shared", []),
+            }
+        self._update_item(batch_id, item, status=status, error=error, **shared)
 
     def _update_item(self, batch_id: str, previous: dict, **changes) -> bool:
         with self.lock:

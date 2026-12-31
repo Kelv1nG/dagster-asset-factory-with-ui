@@ -27,6 +27,8 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
 from report_workbench.domain.identifiers import IDENTIFIER
 from report_workbench.domain.periods import ReportPeriod
+from report_workbench.domain.report_graph import ReportGraph
+from report_workbench.domain.sharing import Scope
 from report_workbench.execution.context import ReportWorkspace
 from report_workbench.outputs.layout import validate_source_filename
 
@@ -41,6 +43,8 @@ IMPORT_PATH = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*:[A-Za-z_]\w*", re.ASC
 
 class AddOnStep(dg.Model, dg.Resolvable):
     """Base settings and execution interface for workplace processing steps."""
+
+    scope: Scope = "variant"
 
     type: str
     depends_on: list[str] = Field(default_factory=list)
@@ -330,23 +334,20 @@ class AddOnRegistry:
                 "The workplace add-ons manifest changed. Restart Workbench to load it."
             )
 
-    def assert_available(self, config: dict, asset_id: str | None) -> None:
-        """Refuse unavailable selected steps and dependencies before starting a worker."""
-        from report_workbench.dagster_backend.history import asset_parents
-
+    def assert_available(
+        self, config: dict, asset_id: str | tuple[str, ...] | None
+    ) -> None:
+        """Check each selected asset and its upstream add-ons only once."""
         steps = config["steps"]
         sources = config.get("sources", {})
-        pending = (
-            [asset_id]
-            if asset_id is not None
-            else [*steps, *("source:" + name for name in sources)]
-        )
-        seen = set()
-        while pending:
-            name = pending.pop()
-            if name in seen:
+        graph = ReportGraph.from_config(config)
+        required = None
+        if asset_id is not None:
+            selected = {asset_id} if isinstance(asset_id, str) else set(asset_id)
+            required = selected | graph.ancestors(selected)
+        for name in graph.asset_ids:
+            if required is not None and name not in required:
                 continue
-            seen.add(name)
             if name.startswith("source:"):
                 source = sources.get(name.removeprefix("source:"), {})
                 if addon := source.get("addon"):
@@ -357,9 +358,6 @@ class AddOnRegistry:
                 kind = steps[name]["type"]
                 if kind not in BUILTIN_STEPS and self.resolve(kind) is None:
                     raise ValueError(unavailable_message(kind))
-            else:
-                continue
-            pending.extend(asset_parents(config, name))
 
 
 def unavailable_message(step_id: str) -> str:

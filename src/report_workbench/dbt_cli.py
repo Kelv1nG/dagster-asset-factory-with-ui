@@ -17,6 +17,42 @@ def _invoke(
     """Run a dbt CLI action with isolated artifacts and interrupt handling."""
     project, artifacts = project.resolve(), artifacts.resolve()
     artifacts.mkdir(parents=True, exist_ok=True)
+    from report_workbench.execution.shared_tables import attachment
+
+    shared = attachment.get()
+    if shared is None:
+        return _execute(project, artifacts, action, variables, model, project)
+
+    from tempfile import TemporaryDirectory
+
+    import yaml
+
+    # Keep profile contents out of retained dbt artifacts.
+    with TemporaryDirectory(dir=artifacts) as directory:
+        profiles = Path(directory)
+        profile = yaml.safe_load((project / "profiles.yml").read_text(encoding="utf-8"))
+        for group in profile.values():
+            if not isinstance(group, dict):
+                continue
+            for output in group.get("outputs", {}).values():
+                if output.get("type") == "duckdb":
+                    output.setdefault("attach", []).append(
+                        {"path": str(shared), "alias": "wb_shared", "read_only": True}
+                    )
+        (profiles / "profiles.yml").write_text(
+            yaml.safe_dump(profile), encoding="utf-8"
+        )
+        _execute(project, artifacts, action, variables, model, profiles)
+
+
+def _execute(
+    project: Path,
+    artifacts: Path,
+    action: str,
+    variables: dict,
+    model: str | None,
+    profiles: Path,
+) -> None:
     command = [
         sys.executable,
         "-m",
@@ -27,7 +63,7 @@ def _invoke(
         "--project-dir",
         str(project),
         "--profiles-dir",
-        str(project),
+        str(profiles),
         "--target-path",
         str(artifacts),
         "--log-path",

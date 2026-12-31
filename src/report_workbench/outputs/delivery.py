@@ -278,22 +278,25 @@ def _is_managed_stage(
     layout = policy.template.casefold().split("/")
     parts = list(relative.parts)
     stage_index = layout.index("{stage}")
-    if len(parts) > stage_index and parts[stage_index].startswith("variant="):
-        parts.pop(stage_index)
-    if len(parts) < len(layout):
-        return False
-    for token, segment in zip(layout, parts):
-        if token == "{period}":
-            try:
-                ReportPeriod.parse(segment.upper())
-            except ValueError:
-                return False
-        elif token == "{stage}":
-            if segment not in STAGES:
-                return False
-        elif segment != (report.casefold() if token == "{report}" else token):
+
+    def matches(parts: list[str]) -> bool:
+        if len(parts) < len(layout):
             return False
-    return True
+        for token, segment in zip(layout, parts):
+            if token == "{period}":
+                try:
+                    ReportPeriod.parse(segment.upper())
+                except ValueError:
+                    return False
+            elif token == "{stage}":
+                if segment not in STAGES:
+                    return False
+            elif segment != (report.casefold() if token == "{report}" else token):
+                return False
+        return True
+
+    # A variant key may itself be a stage name. Check both directory shapes.
+    return matches(parts) or matches(parts[:stage_index] + parts[stage_index + 1 :])
 
 
 def _move_to_new_path(source: Path, destination: Path) -> None:

@@ -11,6 +11,7 @@ import dagster as dg
 
 from report_workbench.dagster_backend.loader import load_report
 from report_workbench.domain.periods import ReportPeriod
+from report_workbench.domain.report_graph import ReportGraph
 
 ACTIVE = {"QUEUED", "RUNNING"}
 
@@ -96,17 +97,13 @@ def read_runs(
             if entry["status"] == "FAILURE":
                 # Dagster abandons steps blocked by failures without a
                 # STEP_SKIPPED event. Derive those from this run's graph.
-                steps = entry["configuration"]["steps"]
-                for _ in steps:
-                    for name, step in steps.items():
-                        parents = list(step.get("depends_on", []))
-                        if step["type"] == "excel_table" and step.get("source"):
-                            parents.append("source:" + step["source"])
-                        if name not in statuses and any(
-                            statuses.get(parent) in {"FAILURE", "SKIPPED"}
-                            for parent in parents
-                        ):
-                            statuses[name] = "SKIPPED"
+                graph = ReportGraph.from_config(entry["configuration"])
+                for name in graph.asset_ids:
+                    if name not in statuses and any(
+                        statuses.get(parent) in {"FAILURE", "SKIPPED"}
+                        for parent in graph.parents[name]
+                    ):
+                        statuses[name] = "SKIPPED"
             if entry["status"] in ACTIVE and not busy():
                 entry["status"] = "INTERRUPTED"
             if entry["status"] == "INTERRUPTED":

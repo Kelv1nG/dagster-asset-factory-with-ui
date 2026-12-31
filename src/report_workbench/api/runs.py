@@ -74,6 +74,7 @@ def start_run(request: RunRequest, workspace: WorkspaceDependency) -> dict[str, 
         asset_id=request.asset_id,
         **({"check_name": request.check_name} if request.check_name else {}),
         refresh_mail=request.refresh_mail,
+        **({"refresh_shared": True} if request.refresh_shared else {}),
         variant=request.variant,
     )
 

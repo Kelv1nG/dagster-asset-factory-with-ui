@@ -22,9 +22,10 @@ from report_workbench.dagster_backend.freshness import (
     invalid_reason,
     node_revisions,
     selection_plans,
+    shared_selection,
 )
 from report_workbench.dagster_backend.graphql import DagsterApi
-from report_workbench.dagster_backend.history import RunProjection, asset_parents
+from report_workbench.dagster_backend.history import RunProjection
 from report_workbench.dagster_backend.models import (
     EngineOperationError,
     EngineUnavailable,
@@ -43,13 +44,15 @@ from report_workbench.dagster_backend.selection import (
 )
 from report_workbench.dagster_backend.snapshots import SnapshotCatalog
 from report_workbench.domain.periods import PeriodType, ReportPeriod
+from report_workbench.domain.report_graph import ReportGraph
+from report_workbench.domain.sharing import SHARED, shared_ids, validate_sharing
 from report_workbench.domain.variants import validate_run_variant
-from report_workbench.execution.context import (
+from report_workbench.execution.context import ReportWorkspace
+from report_workbench.execution.issues import UNKNOWN_FAILURE
+from report_workbench.execution.partitions import (
     PERIOD_PARTITIONS,
-    ReportWorkspace,
     native_partition_tags,
 )
-from report_workbench.execution.issues import UNKNOWN_FAILURE
 from report_workbench.execution.sql_checks import evaluate
 from report_workbench.ingestion.http.authentication import authenticator_digest
 from report_workbench.outputs.artifacts import ArtifactStore
@@ -169,9 +172,12 @@ class ExecutionService:
             report = self.library.read(report_id, location)
             config = report["configuration"]
             validate_run_period(month, config.get("period_type", "monthly"))
-            validate_run_variant(config.get("variants", []), variant)
             step = JsonTableStep.model_validate(settings)
             parent = step.depends_on[0]
+            if parent in shared_ids(config):
+                variant = SHARED
+            else:
+                validate_run_variant(config.get("variants", []), variant)
             if (
                 not parent.startswith("source:")
                 or config.get("sources", {}).get(parent[7:]) != source
@@ -247,7 +253,10 @@ class ExecutionService:
                 )
             config = report["configuration"]
             validate_run_period(month, config.get("period_type", "monthly"))
-            validate_run_variant(config.get("variants", []), variant)
+            if asset_id in shared_ids(config):
+                variant = SHARED
+            else:
+                validate_run_variant(config.get("variants", []), variant)
             rule = config.get("checks", {}).get(asset_id, {}).get(check_name)
             if not rule:
                 raise ValueError("Choose an existing check on the selected asset")
@@ -257,7 +266,7 @@ class ExecutionService:
                 "month": month,
                 "variant": variant,
             }
-            state = self.projection.read(scope)
+            state = self.projection.read({**scope, "configuration": config})
             revisions = node_revisions(
                 report,
                 self.library.addons.digest,
@@ -293,6 +302,11 @@ class ExecutionService:
                         rule["sql"],
                         period.start,
                         period.end,
+                        shared_tables={
+                            config["steps"][key]["target_table"]
+                            for key in inputs
+                            if key in shared_ids(config)
+                        },
                     )
                 )
             except duckdb.Error as error:
@@ -309,6 +323,8 @@ class ExecutionService:
         asset_ids: tuple[str, ...] | None = None,
         check_name: str | None = None,
         launch_id: str | None = None,
+        refresh_shared: bool = False,
+        pinned_shared: dict[str, str] | None = None,
         refresh_mail: bool = False,
         variant: str | None = None,
     ) -> dict:
@@ -327,6 +343,9 @@ class ExecutionService:
                 variant=variant,
                 refresh_mail=refresh_mail,
             )
+        requested = set(asset_ids or ([asset_id] if asset_id else ()))
+        if requested and requested <= shared_ids(config):
+            variant = SHARED
         return self.submit(
             report_id,
             month,
@@ -338,6 +357,8 @@ class ExecutionService:
             launch_id,
             asset_ids=asset_ids,
             selection=selection,
+            refresh_shared=refresh_shared,
+            pinned_shared=pinned_shared,
             check_name=check_name,
             refresh_mail=refresh_mail,
             variant=variant,
@@ -362,7 +383,12 @@ class ExecutionService:
             )
         config = report["configuration"]
         validate_run_period(month, config.get("period_type", "monthly"))
-        validate_run_variant(config.get("variants", []), variant)
+        validate_sharing(config, report.get("sql"))
+        requested = set(asset_ids or ([asset_id] if asset_id else ()))
+        if requested and requested <= shared_ids(config):
+            variant = SHARED
+        else:
+            validate_run_variant(config.get("variants", []), variant)
         if (
             config.get("storage_path") is not None
             and config.get("output_storage") is None
@@ -393,8 +419,7 @@ class ExecutionService:
                     "Asset selection cannot include a separate single-asset action"
                 )
             selection = resolve_selection(config, asset_ids)
-            for name in selection.asset_ids:
-                self.library.addons.assert_available(config, name)
+            self.library.addons.assert_available(config, selection.asset_ids)
         else:
             self.library.addons.assert_available(config, asset_id)
         with self.refresh_lock:
@@ -451,6 +476,8 @@ class ExecutionService:
         variant: str | None = None,
         refresh_mail: bool = False,
         selection: ResolvedSelection | None = None,
+        refresh_shared: bool = False,
+        pinned_shared: dict[str, str] | None = None,
         check_name: str | None = None,
         asset_ids: tuple[str, ...] | None = None,
     ) -> dict:
@@ -465,7 +492,7 @@ class ExecutionService:
                 (month,),
                 focus=(report_id, location),
                 draft=config,
-                variant=variant,
+                variant=None if variant == SHARED else variant,
             )
             prepared = self.catalog.prepare(
                 report_id, location, report["revision"], output_policy=policy
@@ -503,10 +530,32 @@ class ExecutionService:
                 "month": month,
                 "variant": variant,
             }
+            scope["configuration"] = config
             context = {"configuration": config, "node_revisions": revisions}
+            shared = shared_ids(config)
+            reused = []
+            full = selection is None and asset_id is None
+            versions = {}
+            if shared and full:
+                state = self.projection.read(scope)
+                selection, reused = shared_selection(
+                    self.root, scope, state, context, refresh=refresh_shared
+                )
+                versions = {key: state["validated"][key]["version"] for key in reused}
+                if pinned_shared is not None and (
+                    set(reused) != shared or pinned_shared != versions
+                ):
+                    raise ValueError(
+                        "Shared inputs failed or changed during this batch. Retry the affected variants together."
+                    )
+                keys = tuple(available[name] for name in selection.asset_ids)
             if selection is not None:
                 plans = selection_plans(self.projection.read(scope), context, selection)
-            elif not only and asset_id and selected.get("type") == "json_table":
+            elif (
+                not only
+                and asset_id
+                and (shared or selected.get("type") == "json_table")
+            ):
                 plans = selection_plans(
                     self.projection.read(scope),
                     context,
@@ -564,7 +613,14 @@ class ExecutionService:
                 "console": "",
             }
             # A full run without checks can retire a previously generated summary.
-            if config.get("checks") or (not asset_id and selection is None):
+            if shared:
+                entry.update(
+                    shared_assets=sorted(shared),
+                    reused_shared=reused,
+                    refresh_shared=refresh_shared,
+                    shared_versions=versions,
+                )
+            if config.get("checks") or full:
                 entry["summary_export"] = {"version": 1}
             if config.get("checks"):
                 chosen = {
@@ -580,7 +636,7 @@ class ExecutionService:
                     entry["check_name"] = check_name
             if selection is not None:
                 entry.update(
-                    selection_mode="selected",
+                    selection_mode="full" if full else "selected",
                     requested_asset_ids=list(asset_ids or ()),
                     resolved_asset_ids=list(selection.asset_ids),
                 )
@@ -594,6 +650,15 @@ class ExecutionService:
                 entry["addon_workbooks"] = addon_workbooks
             if deliveries:
                 entry["delivery_plans"] = deliveries
+            if full and shared and not keys:
+                entry.update(
+                    status="SUCCESS",
+                    submission_state="accepted",
+                    events_complete=True,
+                    end_time=time.time(),
+                )
+                self.write(entry)
+                return {**self.public(entry), "configuration": config}
             self.write(entry)
             api = self.start()
             if self.loaded_snapshot != prepared.snapshot_id:
@@ -669,6 +734,16 @@ class ExecutionService:
                 "summary_export",
             }
         }
+        if entry.get("shared_assets"):
+            result["shared_versions"] = {
+                **entry.get("shared_versions", {}),
+                **{
+                    key: record["version"]
+                    for key, record in entry.get("validated", {}).items()
+                    if key in entry["shared_assets"]
+                    and entry["nodes"].get(key) == "SUCCESS"
+                },
+            }
         result["issues"] = [
             {**issue, "asset_id": name}
             for name, issue in entry.get("step_issues", {}).items()
@@ -837,6 +912,12 @@ class ExecutionService:
             return
         attempt = entry.get("render_attempt", entry)
         previous = attempt.get("service_generation")
+        if (
+            entry.get("reused_shared")
+            and not entry.get("selection")
+            and not entry.get("checks")
+        ):
+            return
         if attempt.get("submission_state") == "rejected":
             return
         # The pending journal is durable before the first launch request. An
@@ -1047,25 +1128,24 @@ class ExecutionService:
                 ("source:" if len(key) == 3 else "") + key[-1]
                 for key in entry["selection"]
             }
-            for _ in selected:
-                for name in selected:
-                    if name in entry["nodes"]:
-                        continue
-                    parents = asset_parents(entry["configuration"], name)
-                    if any(
-                        entry["nodes"].get(parent) in {"FAILURE", "SKIPPED"}
-                        for parent in parents
-                    ):
-                        entry["nodes"][name] = "SKIPPED"
-                        skipped.append(
-                            {
-                                "step_key": entry["report_id"]
-                                + "__"
-                                + name.replace("source:", "sources__", 1),
-                                "event_type": "STEP_SKIPPED",
-                                "time": entry.get("end_time") or 0,
-                            }
-                        )
+            graph = ReportGraph.from_config(entry["configuration"])
+            for name in graph.asset_ids:
+                if name not in selected or name in entry["nodes"]:
+                    continue
+                if any(
+                    entry["nodes"].get(parent) in {"FAILURE", "SKIPPED"}
+                    for parent in graph.parents[name]
+                ):
+                    entry["nodes"][name] = "SKIPPED"
+                    skipped.append(
+                        {
+                            "step_key": entry["report_id"]
+                            + "__"
+                            + name.replace("source:", "sources__", 1),
+                            "event_type": "STEP_SKIPPED",
+                            "time": entry.get("end_time") or 0,
+                        }
+                    )
             if skipped:
                 self.projection.record(entry, skipped)
         if entry["status"] in TERMINAL and entry.get("events_complete"):

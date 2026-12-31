@@ -113,7 +113,7 @@ class SqlChecksTest(unittest.TestCase):
             )
             self.assertTrue(result.success)
             self.assertTrue(result.get_asset_check_evaluations()[0].passed)
-            db_path = root / "sales/2026-10/variant=east/data.duckdb"
+            db_path = root / "sales/2026-10/east/data.duckdb"
             with duckdb.connect(db_path) as db:
                 db.execute("update inputs.control set quantity = 0")
             check_key = dg.AssetCheckKey(dg.AssetKey(["sales", "actual"]), "tie_out")

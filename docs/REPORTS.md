@@ -148,9 +148,9 @@ remaining variants. **Retry failed** queues only the failed combinations
 using the latest saved report.
 
 Every report, period, and variant combination has its own DuckDB file at
-`workspaces/<report_id>/<period>/variant=<key>/data.duckdb`. The combination's
+`workspaces/<report_id>/<period>/<key>/data.duckdb`. The combination's
 steps and reruns share that database. Generated files include a
-`variant=<key>` directory immediately before the stage folder, and Excel
+`<key>` directory immediately before the stage folder, and Excel
 delivery puts it under the configured destination after resolving `{period}`.
 Run history retains the original key and file paths when the list changes.
 
@@ -161,6 +161,55 @@ use `var('variant')`. The variant value is available when the report runs with a
 up to 64 ASCII letters, digits, hyphens, and underscores. Start each key with
 a letter or digit, avoid Windows device names, and use each key only once
 regardless of case.
+
+### Share work across variants
+
+When a report has at least two variants, select a source or transformation
+and check **Share across variants**. Confirm the upstream changes shown in
+the editor. Clearing sharing on an input also requires confirmation before
+the editor clears it on dependent shared steps. The **Shared** badge stays
+visible when you switch accounts. Final Excel reports always run per variant.
+
+```yaml
+variants: [A, B]
+sources:
+  sales_pack:
+    scope: shared
+    path: sales.xlsx
+steps:
+  sales:
+    scope: shared
+    type: excel_table
+    source: sales_pack
+    sheet: Sales
+    columns: [account, amount]
+    target_table: inputs.sales
+  filtered:
+    type: dbt_table
+    depends_on: [sales]
+    dbt_model: filtered
+    target_table: processed.filtered
+```
+
+The filtered model can query `inputs.sales` by its usual name. Workbench
+attaches the period's `_shared/data.duckdb` read-only during consumption.
+Shared sources and transforms receive no account value. Use
+`var('variant')` only in per-account models. A shared check can compare
+shared tables. Put checks that need account data on a per-account table.
+
+**Run report** reuses verified shared outputs and rebuilds missing, failed
+or stale producers. Check **Refresh shared assets** to reread external data
+even if settings have not changed. Remote corrections cannot be detected
+from a local snapshot alone. The Reports batch review offers this choice
+for each eligible report and a toggle for all of them. Subsequent accounts
+must use the same shared versions. **Run this asset** and **Run selected**
+always execute the chosen nodes. Shared-only selections need no account.
+
+**Folder change.** Workbench uses bare account keys and the reserved
+`_shared` directory. Existing `variant=A` files are left in place.
+Run the report to populate the new paths and update external links manually.
+If a definition fails validation, open **Inspect** in Reports for the
+setting to correct, then refresh Reports. No migration runs automatically.
 
 ## Identity and execution context
 
@@ -897,7 +946,7 @@ to see current discrepancies.
 For a report with SQL asset checks, open `latest_asset_checks.json` in
 Notepad or another text editor. Under the default layout a full run writes
 `<output-root>/monthly_sales/2026-10/monitoring/latest_asset_checks.json`.
-For a variant, look under `variant=<key>/monitoring/`. Custom layouts use
+For a variant, look under `<key>/monitoring/`. Custom layouts use
 `monitoring` in the stage position. Shared reports keep their shared prefix.
 
 Read `execution.status` and `quality.status` separately. A successful report
