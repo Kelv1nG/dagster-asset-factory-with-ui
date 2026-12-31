@@ -145,7 +145,7 @@ dbt naming macros and Workbench's generated schema macro remain eligible for
 reuse.
 
 [Preflight implementation](../src/report_workbench/components/dbt_table.py) ·
-[Dagster resource binding](../src/report_workbench/execution/context.py)
+[Dagster resource binding](../src/report_workbench/execution/asset_factory.py)
 
 ### Windows benchmark
 

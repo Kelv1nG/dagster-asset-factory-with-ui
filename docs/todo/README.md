@@ -5,23 +5,28 @@
 The remaining [implementation plan](../superpowers/plans/2026-12-26-selective-asset-execution.md)
 covers Run from node, Run up to node and manual Retry failed.
 
+**[Phase 2.3 — Concurrent variants](02.3-variant-concurrency.md) is in progress.**
+Workspace limits and reservations are in place. Batches still run sequentially.
+Next, separate [shared preparation](../superpowers/specs/2026-12-31-variant-concurrency-design.md)
+from the first variant.
+
 See the [changelog](../../CHANGELOG.md) for completed milestones and
 [upgrade guide](../WORKBENCH-MIGRATION.md) for changes to saved reports.
 
 ## Python refactoring
 
-**Next up is [R3 — Domain graph and asset factories](python-refactoring.md#r3--domain-graph-and-asset-factories).**
-The [Python refactoring plan](python-refactoring.md) tracks R2–R5 separately
-from the feature milestones below. R1 and the application startup follow-up
-are complete. [R2 — Report management](python-refactoring.md#r2--report-management)
-documents the save and copy flow.
+The [Python refactoring plan](python-refactoring.md) tracks internal work
+separately. R1 through [R3](python-refactoring.md#r3--domain-graph-and-asset-factories)
+are complete. [R4 — Data ingestion and publication](python-refactoring.md#r4--data-ingestion-and-publication)
+is next on that track.
 
 ## Execution milestones
 
 1. [Phase 2.2 — Selective asset execution](02.2-selective-asset-execution.md)
-2. [Phase 3 — Report cycles, retries and revisions](03-report-cycles.md)
-3. [Phase 4 — Scheduling and unattended execution](04-scheduling.md)
-4. [Stable configuration baseline](stable-configuration-baseline.md) after Phase 4
+2. [Phase 2.3 — Concurrent variants](02.3-variant-concurrency.md)
+3. [Phase 3 — Report cycles, retries and revisions](03-report-cycles.md)
+4. [Phase 4 — Scheduling and unattended execution](04-scheduling.md)
+5. [Stable configuration baseline](stable-configuration-baseline.md) after Phase 4
 
 Manual and scheduled runs should share the same execution rules. Reports
 supply defaults, nodes can override applicable settings and schedules supply

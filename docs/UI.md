@@ -309,6 +309,18 @@ use `output/shared/<report-id>/<period>/<stage>`. The output root and layout can
 be changed in folder settings, including destinations outside the sandbox.
 Runs and downloads are filtered by both report name and location.
 
+## Execution settings
+
+Open **Execution settings** in the sidebar to save limits for this workspace.
+Enter a whole number from 1 to 8 for each field. The defaults are 3 concurrent
+runs and 1 concurrent Outlook operation. Saving leaves report drafts and
+folder settings untouched.
+
+Each new batch records both limits. **Resume batch** keeps the original
+values. **Retry failed** creates a new batch with the current settings.
+This release still runs variants sequentially. Increasing the limits does
+not yet start parallel workers or change Outlook behavior.
+
 ## Report variants
 
 On the **Workflow** tab, open **Configure variants**. Enter a key and click
@@ -316,7 +328,14 @@ On the **Workflow** tab, open **Configure variants**. Enter a key and click
 it from the list, then save the report. An empty list runs once per period.
 Choose the reporting period separately from **Variant**. The default
 **All variants** queues one run per key and opens **Run history**. Choose
-an individual key to run one combination, one asset or a selection.
+an individual key to run one combination or work with per-variant assets.
+
+For a report with at least two variants, enable **Share across variants**
+on a source or transformation. Confirm the connected changes and look for
+the **Shared** badge. A shared-only selection needs no variant. Leave
+**Refresh shared assets** off to reuse verified results. Turn it on when
+an upstream file, mailbox or API has changed outside Workbench. See
+[sharing and refresh](REPORTS.md#share-work-across-variants).
 
 When **All variants** is selected, use **View variant** to inspect a
 particular variant's current asset statuses and files. Run history shows

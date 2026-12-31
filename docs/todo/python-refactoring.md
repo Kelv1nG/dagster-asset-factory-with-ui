@@ -1,7 +1,7 @@
 # Python refactoring plan
 
-**Next up is R3.** R2 covers report management. The remaining three milestones
-follow a report from its dependency graph to published files and run history.
+**Next up is R4.** R3 established the dependency graph and asset factories.
+R4 and R5 follow a report through publication and execution recovery.
 Aim for one independently verifiable pull request per milestone. Keep each
 extraction in a focused commit so reviewers can follow the moves.
 
@@ -46,15 +46,15 @@ uv run python -m unittest -v tests.reports.test_report_library tests.reports.tes
 
 ## R3 — Domain graph and asset factories
 
-**Start here.** Compare [ReportComponent.build_defs()](../../src/report_workbench/components/report.py),
-[asset_parents()](../../src/report_workbench/dagster_backend/history.py) and
-[resolve_selection()](../../src/report_workbench/dagster_backend/selection.py).
-They each need to understand parts of the same graph. R3 should consume the
-validated report definition from R2 without reading files again.
+**Implemented in [PR #44](https://github.com/Kelv1nG/dagster-asset-factory-with-ui/pull/44).**
+[ReportComponent](../../src/report_workbench/components/report.py),
+[history](../../src/report_workbench/dagster_backend/history.py) and
+[selection](../../src/report_workbench/dagster_backend/selection.py) now use
+the same dependency rules.
 
-- [ ] Introduce a framework-independent `ReportGraph` under `domain/`. Represent asset IDs, parents, children and deterministic ordering. Include explicit dependencies, named Excel sources and attachment-to-mail edges.
-- [ ] Centralize unknown-node, cycle and exact-selection checks. Return selected IDs and external parents. Leave decisions about whether an external input is fresh to the execution layer.
-- [ ] Make `ReportComponent` translate configuration into the graph. Extract Dagster partition and asset construction from [execution/context.py](../../src/report_workbench/execution/context.py). Keep `ReportWorkspace` focused on run paths and storage. Preserve existing component import paths, asset keys and partition tags.
+- [x] Build a deterministic [ReportGraph](../../src/report_workbench/domain/report_graph.py) from explicit dependencies, named Excel sources and attachment-to-mail edges.
+- [x] Centralize unknown-node, cycle and exact-selection checks. Return selected IDs and external parents. Leave freshness decisions to the execution layer.
+- [x] Extract [partitions](../../src/report_workbench/execution/partitions.py) and [asset construction](../../src/report_workbench/execution/asset_factory.py) from [ReportWorkspace](../../src/report_workbench/execution/context.py). Preserve compatibility imports.
 
 **Done when** the graph can be tested without Dagster or disk access, and
 selection, history and asset construction agree on dependencies. In a chain
@@ -62,7 +62,7 @@ of import, transform and render, selecting import and render while omitting
 transform must identify the missing transform. Never silently expand the run.
 
 ```powershell
-uv run python -m unittest -v tests.domain.test_package_structure tests.components.test_report_component tests.execution.test_asset_selection tests.execution.test_report_workspace tests.reports.test_report_variants tests.dagster_backend.test_dagster_execution
+uv run python -m unittest -v tests.domain.test_package_structure tests.domain.test_report_graph tests.components.test_report_component tests.execution.test_asset_selection tests.execution.test_report_workspace tests.reports.test_report_variants tests.dagster_backend.test_dagster_execution
 ```
 
 ## R4 — Data ingestion and publication
@@ -93,7 +93,7 @@ uv run python -m unittest -v tests.outputs.test_output_artifacts tests.outputs.t
 Use R3's graph to identify required inputs and R4's receipts to verify them.
 
 - [ ] Introduce typed internal plans and submission results alongside [existing Dagster models](../../src/report_workbench/dagster_backend/models.py). Preserve the serialized run journals and HTTP response shapes.
-- [ ] Separate planning, snapshot activation, GraphQL submission and journal updates. Keep the one-run reservation and the write before submission visible in the coordinator.
+- [ ] Separate planning, snapshot activation, GraphQL submission and journal updates. Keep each reservation and the write before submission visible in the coordinator. Preserve the active workspace policy as [concurrent variants](02.3-variant-concurrency.md) roll out.
 - [ ] Isolate event polling, cancellation and restart recovery. Distinguish rejection from an unknown submission result. Reconcile by launch identity before releasing the run slot.
 - [ ] Give [freshness](../../src/report_workbench/dagster_backend/freshness.py) and [materialization history](../../src/report_workbench/dagster_backend/history.py) one shared basis for reuse decisions. Keep [batch coordination](../../src/report_workbench/execution/batches.py) on the same submission path as manual runs.
 

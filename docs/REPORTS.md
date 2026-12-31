@@ -201,9 +201,15 @@ shared tables. Put checks that need account data on a per-account table.
 or stale producers. Check **Refresh shared assets** to reread external data
 even if settings have not changed. Remote corrections cannot be detected
 from a local snapshot alone. The Reports batch review offers this choice
-for each eligible report and a toggle for all of them. Subsequent accounts
-must use the same shared versions. **Run this asset** and **Run selected**
-always execute the chosen nodes. Shared-only selections need no account.
+for each eligible report and a toggle for all of them. In a batch, the first
+selected account handles shared work. Later accounts must use those same
+versions. If the versions change or become unavailable, review the shared
+failure before retrying the affected accounts together.
+
+**Run this asset** and **Run selected** execute exactly the chosen nodes.
+Shared-only selections need no account. To evaluate a rule against existing
+data, use [Run check](#sql-asset-checks). To look for newer mail without
+rebuilding every shared input, use [Refresh from Outlook](UI.md#run-and-refresh).
 
 **Folder change.** Workbench uses bare account keys and the reserved
 `_shared` directory. Existing `variant=A` files are left in place.
@@ -215,8 +221,9 @@ setting to correct, then refresh Reports. No migration runs automatically.
 
 `report_id` is an identifier for asset keys, asset grouping, and workspace paths.
 Step keys provide asset names. For example, `raw` becomes `monthly_sales/raw`
-and `summary` becomes `monthly_sales/summary`. All steps use the report's partition definition and
-the same DuckDB database for the chosen period and variant. A period-only
+and `summary` becomes `monthly_sales/summary`. Steps use the report's partition
+definition. Within a period, shared tables live in `_shared/data.duckdb` and
+per-variant tables live in `<key>/data.duckdb`. A period-only
 report uses `workspaces/<report_id>/<period>/data.duckdb`. Named sources add fetch
 assets such as `monthly_sales/sources/sales_pack` in the same group and partitions.
 
@@ -920,7 +927,8 @@ definitions, [remove manual comparison inputs](WORKBENCH-MIGRATION.md#sql-asset-
 **Preview** reads the saved rule against current verified inputs without
 creating a run. It shows up to 20 rows and 32 columns. **Run check** saves
 the draft and records a native Dagster evaluation without rebuilding any
-assets. Select one variant first for reports with variants. Results appear
+assets. Choose a variant for a per-variant target. A shared target can be
+checked without choosing an account. Results appear
 on the canvas and in Run Activity. A query error is distinct from a
 discrepancy. The history stores the count, not a copy of the returned rows.
 

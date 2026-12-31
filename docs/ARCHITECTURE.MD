@@ -34,7 +34,9 @@ connects the API to its report library, execution service and batch queue.
 | Built-in steps and their dependencies | [components/report.py](../src/report_workbench/components/report.py) and its sibling step modules |
 | Workplace step and source registration | [addons.py](../src/report_workbench/addons.py) |
 | Source files, incoming tables, Outlook or external HTTP requests | [ingestion/](../src/report_workbench/ingestion/) including [http/](../src/report_workbench/ingestion/http/) for outbound calls |
-| Per-period paths, asset construction or batch coordination | [execution/context.py](../src/report_workbench/execution/context.py) for `ReportWorkspace` and `component_definitions()`, [execution/batches.py](../src/report_workbench/execution/batches.py) for the queue |
+| Dependencies and sharing rules | [domain/report_graph.py](../src/report_workbench/domain/report_graph.py) and [domain/sharing.py](../src/report_workbench/domain/sharing.py) |
+| Partition keys, workspace paths and Dagster assets | [execution/partitions.py](../src/report_workbench/execution/partitions.py), [execution/context.py](../src/report_workbench/execution/context.py) and [execution/asset_factory.py](../src/report_workbench/execution/asset_factory.py) |
+| Batch scheduling and shared versions | [execution/batches.py](../src/report_workbench/execution/batches.py) and [dagster_backend/freshness.py](../src/report_workbench/dagster_backend/freshness.py) |
 | Launching and tracking a Dagster run | [dagster_backend/execution.py](../src/report_workbench/dagster_backend/execution.py), [selection.py](../src/report_workbench/dagster_backend/selection.py) and [freshness.py](../src/report_workbench/dagster_backend/freshness.py) |
 | Output paths, transactions, receipts, downloads or delivery | [outputs/](../src/report_workbench/outputs/) |
 | Session ownership, shared filesystem operations or Windows paths | [runtime/](../src/report_workbench/runtime/) |
@@ -105,10 +107,41 @@ report into a managed code location and starts a worker for each attempt.
 The worker uses `in_process_executor` for its assets. dbt invokes child
 processes. The worker exits when the attempt ends.
 
-Each sandbox runs one job at a time to protect its local DuckDB files.
-`POST /api/run-batches` queues reports and variants in sequence. Independent
-sandboxes can run separately. Closing a browser tab leaves the service and
-its batch running.
+Each sandbox currently runs one job at a time. `POST /api/run-batches`
+queues reports and variants for one period. `BatchRuns` follows one active
+item and `ExecutionService.reserve()` enforces the workspace limit. The UI
+uses the private service's direct launcher. Changing `sandbox/dagster.yaml`
+for development does not change that limit. Closing the browser leaves the
+service and its batch running.
+
+The [execution settings](UI.md#execution-settings) API exposes both limits
+in `GET /api/workspace` under `execution_settings`. `PUT /api/settings/execution`
+requires both integer fields (`max_concurrent_runs` and `max_concurrent_outlook`).
+`BatchRuns.create()` freezes the pair with the request. Older journals without
+settings retain the single-run limit. An unreadable settings file triggers a
+workspace warning and conservative limits of 1 until the user saves again.
+
+Queued and running batches reserve the workspace between launches, blocking
+manual runs, report edits and output folder changes. Preparation reserves a
+location, report, period and variant under the execution lock. The launch
+journal retains ownership through uncertain submissions and cancellation.
+The scheduler still waits for all active runs to finish before advancing.
+
+### Shared assets in a batch
+
+The first selected variant of each report handles shared work today.
+`shared_selection()` omits verified shared outputs from the full run.
+The remaining shared nodes execute in the first variant's run.
+`ReportWorkspace.for_asset()` routes shared writes to `_shared`. Later variants
+must match the shared versions recorded by the first item. They open the
+shared database [read-only](../src/report_workbench/execution/shared_tables.py)
+and write to their own databases.
+
+The [proposed concurrency design](superpowers/specs/2026-12-31-variant-concurrency-design.md)
+moves preparation into a separate run when needed. The
+[Phase 2.3 checklist](todo/02.3-variant-concurrency.md) tracks implementation.
+Current [sharing and refresh controls](REPORTS.md#share-work-across-variants)
+remain the same.
 
 ### When you save
 
@@ -156,7 +189,7 @@ writes `execution/active.json` and `execution/code_location.py` in the sandbox.
 The generated module calls `load_definitions()` with that descriptor.
 [load_report()](../src/report_workbench/dagster_backend/loader.py) loads the
 snapshot's `defs.yaml`. [ReportComponent.build_defs()](../src/report_workbench/components/report.py)
-binds steps to the [asset factory](../src/report_workbench/execution/context.py).
+binds steps to the [asset factory](../src/report_workbench/execution/asset_factory.py).
 Save-time validation uses the same loader in a separate process.
 
 ### When you run a report or one asset
@@ -172,7 +205,8 @@ Save-time validation uses the same loader in a separate process.
    the managed code location. The snapshot is pinned until the execution ends.
 4. **FastAPI's backend submits through GraphQL.** Dagster receives the named job,
    period and selected asset keys, then launches its run worker. **Run report** selects
-   the full graph. **Run this asset** selects just that node.
+   all ordinary nodes and any shared nodes requiring work.
+   **Run this asset** selects just that node.
 5. **The worker executes the asset functions.** Our code reads Excel, operates on
    DuckDB, invokes dbt and renders workbooks. Dagster controls dependency order and
    records events and materializations.
@@ -248,6 +282,7 @@ original launch to avoid duplicate work.
 | --- | --- |
 | `reports/` or a configured shared folder | Editable report definitions, SQL and templates |
 | `settings.json` | Report folders and output preferences |
+| `state/execution-settings.json` | Local run and Outlook limits for new batches |
 | `execution/snapshots/<key>/report/` | Immutable configuration, SQL and templates |
 | `execution/sessions/` and `execution/projections/` | Service ownership, recovery and per-period asset status |
 | `runs/<id>.json` | Launch journal and native run identity |
