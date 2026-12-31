@@ -78,6 +78,15 @@ class RunSlotBusy(ValueError):
     """An active batch, partition or launch owns the required capacity."""
 
 
+def _delivery_paths(plans: dict) -> set[Path]:
+    return {
+        Path(plan[key])
+        for plan in plans.values()
+        for key in ("path", "partial_path")
+        if key in plan
+    }
+
+
 @dataclass(frozen=True)
 class BatchReservation:
     batch_id: str
@@ -216,6 +225,21 @@ class ExecutionService:
                 for entry in active
             )
         )
+
+    def _check_batch_snapshot(self, snapshot_id: str, deliveries: dict) -> None:
+        destinations = _delivery_paths(deliveries)
+        for active in self.entries():
+            if active["status"] in TERMINAL:
+                continue
+            if (
+                active.get("snapshot_id") != snapshot_id
+                or self.loaded_snapshot != snapshot_id
+            ):
+                raise RunSlotBusy(
+                    "Wait for active runs before switching report snapshots"
+                )
+            if destinations & _delivery_paths(active.get("delivery_plans", {})):
+                raise ValueError("Another active variant owns this delivery path.")
 
     def preview_json(
         self,
@@ -498,7 +522,11 @@ class ExecutionService:
             self.library.addons.assert_available(config, asset_id)
         partition = RunPartition(location, report_id, month, variant)
         with self.refresh_lock:
-            if self._preparing is None:
+            # Restore missing projections on first admission. The scheduler
+            # already polls occupied slots before filling the remaining ones.
+            if self._preparing is None and (
+                batch_id is None or not self.has_active_runs()
+            ):
                 self.runs()
             with self.lock:
                 if self.closed:
@@ -583,14 +611,8 @@ class ExecutionService:
                 raise SharedInputsChanged(
                     "The prepared report snapshot changed. Review and retry the affected variants together."
                 )
-            if batch_id and any(
-                active["status"] not in TERMINAL
-                and active.get("snapshot_id") != prepared.snapshot_id
-                for active in self.entries()
-            ):
-                raise RunSlotBusy(
-                    "Wait for active runs before switching report snapshots"
-                )
+            if batch_id:
+                self._check_batch_snapshot(prepared.snapshot_id, deliveries)
             only = None
             if check_name is not None:
                 if not asset_id or check_name not in config.get("checks", {}).get(

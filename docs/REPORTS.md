@@ -143,9 +143,12 @@ variants: [A, B, C, D]
 
 Choose **All variants** to queue one run per key for the selected period,
 or choose one key to run that combination. A report with an empty or omitted
-list runs once per period. If one variant fails, the batch continues with the
-remaining variants. **Retry failed** queues only the failed combinations
-using the latest saved report.
+list runs once per period. With the default [execution settings](UI.md#execution-settings),
+the first three eligible variants start in order. As each finishes, the next
+waiting variant can start. If one fails, the remaining variants continue.
+**Retry failed** opens a review of failed and blocked combinations using
+the latest saved report. After a restart, **Resume batch** continues the
+original batch and leaves completed variants untouched.
 
 Every report, period, and variant combination has its own DuckDB file at
 `workspaces/<report_id>/<period>/<key>/data.duckdb`. The combination's

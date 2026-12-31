@@ -16,7 +16,7 @@
         [attr.aria-invalid]="!valid(draft.max_concurrent_outlook)" />
       <small>Simultaneous mailbox searches and captures. Start with 1.</small>
     </label>
-    <p class="workspace-note">Use whole numbers from 1 to 8. This version still runs variants sequentially. Saving limits prepares new batches for parallel execution.</p>
+    <p class="workspace-note">Use whole numbers from 1 to 8. Variants of one report can run together. Set runs to 1 for sequential execution. Reports with per-variant Outlook searches still run one variant at a time. The Outlook limit is saved for a future release.</p>
     @if (!validLimits) {
       <div class="notice" role="alert">Enter a whole number from 1 to 8 for each limit.</div>
     } @else if (error) {

@@ -318,8 +318,11 @@ folder settings untouched.
 
 Each new batch records both limits. **Resume batch** keeps the original
 values. **Retry failed** creates a new batch with the current settings.
-This release still runs variants sequentially. Increasing the limits does
-not yet start parallel workers or change Outlook behavior.
+Variants of one report and period can run together. Set **Maximum concurrent runs**
+to 1 to run them sequentially. A batch finishes each report before starting
+the next. Reports with per-variant Outlook searches still run one variant at
+a time. Shared mail is prepared once before parallel variants start. The
+Outlook setting is saved for a future release.
 
 ## Report variants
 
@@ -341,7 +344,8 @@ When **All variants** is selected, use **View variant** to inspect a
 particular variant's current asset statuses and files. Run history shows
 the period and variant for each run. Batch history shows shared preparation
 separately from the variant count. **Shared assets reused** means no shared
-run was needed. Use **View shared run** to inspect a completed preparation.
+run was needed. Canceling preparation blocks all variants of that report.
+Use **View shared run** to inspect a completed preparation.
 If preparation fails, the shared error appears once and affected rows show
 **Blocked by shared assets**. **Retry failed** opens a review containing
 only failed and blocked combinations.
@@ -587,9 +591,9 @@ Choose **Arrange nodes** to return to automatic placement.
 - Run saves a changed draft, then executes the entire report for that month
   through the private Dagster API. Select a node and choose Run this asset to
   materialize only that asset using existing upstream data. Cancel run remains
-  available above the lower panel tabs while execution is busy. One run is allowed
-  at a time per workspace. **Run Activity** shows progress, errors, and published
-  files.
+  available above the lower panel tabs for the active run. In batch history,
+  choose **Cancel run** on a variant's row to stop only that launch. Other
+  variants continue. **Run Activity** shows progress, errors and published files.
 - After a failure, choose **View run errors** above the canvas to open
   **Run Activity**. Each error shows what went wrong and a suggested fix when
   available. Expand **skipped steps** to see which steps did not run.

@@ -205,8 +205,10 @@ fetch per month, including data rejected by a later extraction. A full rerun
 refreshes that snapshot; extracting from it alone does not reopen the original.
 Large inspection exports need performance work.
 
-The sandbox queues one run at a time, and every database connection closes before
-the next process uses the file. Keep working databases on local disk.
+The sandbox runs up to three variants of one report and period together by
+default. Each variant writes its own database and reads shared tables after
+preparation finishes. Keep working databases on local disk. See
+[Execution settings](docs/UI.md#execution-settings) for limits and Outlook behavior.
 
 ## Verify and develop
 

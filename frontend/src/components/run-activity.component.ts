@@ -79,6 +79,7 @@ export class RunActivityComponent implements DoCheck, OnChanges {
   get canCancel() {
     return (
       this.activeRun?.backend === 'dagster-api' &&
+      (!this.activeRun.batch_id || this.activeRun.id === this.run?.id) &&
       ['QUEUED', 'RUNNING', 'CANCELING'].includes(this.activeRun.status)
     );
   }

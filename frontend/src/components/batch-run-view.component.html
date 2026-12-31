@@ -67,6 +67,14 @@
           @if (prep.launch_id && ['SUCCESS', 'FAILURE', 'CANCELED', 'INTERRUPTED'].includes(prep.status)) {
             <button class="link-button" type="button" (click)="onrun(prep.launch_id)">View shared run</button>
           }
+          @if (prep.launch_id && prep.snapshot_id && ['STARTING', 'RUNNING'].includes(prep.status)) {
+            <button
+              class="link-button"
+              type="button"
+              [disabled]="working || (prep.cancel_requested && !prep.cancel_error)"
+              (click)="oncancel(prep.launch_id)"
+            >{{ prep.cancel_error ? 'Retry cancel' : prep.cancel_requested ? 'Canceling…' : 'Cancel preparation for all variants' }}</button>
+          }
           @if (prep.error) { <div class="item-error">{{ prep.error }}</div> }
         </div>
       }
@@ -89,6 +97,15 @@
                   }
                   @if (item.error) {
                     <div class="item-error">{{ item.error }}</div>
+                  }
+                  @if (item.launch_id && item.snapshot_id && ['STARTING', 'RUNNING'].includes(item.status)) {
+                    <button
+                      class="link-button"
+                      type="button"
+                      [disabled]="working || (item.cancel_requested && !item.cancel_error)"
+                      (click)="oncancel(item.launch_id)"
+                      [attr.aria-label]="`Cancel ${title(item.report_id)} ${item.location}${item.variant ? ' variant ' + item.variant : ''} run`"
+                    >{{ item.cancel_error ? 'Retry cancel' : item.cancel_requested ? 'Canceling…' : 'Cancel run' }}</button>
                   }
                   @if (
                     item.launch_id && ['SUCCESS', 'FAILURE', 'CANCELED', 'INTERRUPTED'].includes(item.status)

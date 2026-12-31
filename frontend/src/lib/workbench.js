@@ -75,9 +75,11 @@ export function createWorkbench() {
       && (run.report_location || 'local') === model.reportLocation
       && (run.variant || null) === model.browseVariant,
   );
-  const activeRun = () => model.runs.find(
-    (run) => ['QUEUED', 'RUNNING', 'CANCELING'].includes(run.status),
-  );
+  const isActive = (run) => ['QUEUED', 'RUNNING', 'CANCELING'].includes(run?.status);
+  const activeRun = () => {
+    const viewed = model.runs.find((run) => run.id === model.selectedRun) || currentRun();
+    return isActive(viewed) ? viewed : model.runs.find(isActive);
+  };
 
   function notify(message = '', kind = 'error', issues = []) {
     model.notice = message;
