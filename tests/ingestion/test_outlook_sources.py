@@ -129,6 +129,35 @@ class OutlookSourceTest(unittest.TestCase):
             **kwargs,
         )
 
+    def test_cancel_after_search_never_starts_capture_for_shared_or_variant_mail(self):
+        journal = self.root / "runs/first.json"
+        journal.parent.mkdir()
+        for shared in (True, False):
+            with self.subTest(shared=shared):
+                workspace = replace(
+                    self.workspace, shared=shared, variant=None if shared else "A"
+                )
+                workspace.create()
+                journal.write_text('{"max_concurrent_outlook": 1}')
+
+                def cancel(**filters):
+                    journal.write_text('{"cancel_requested": true}')
+                    return [self.message(17, 10)]
+
+                self.adapter.find_messages.side_effect = cancel
+                with self.assertRaisesRegex(RuntimeError, "canceled"):
+                    self.acquire(workspace)
+                self.adapter.capture_message.assert_not_called()
+
+    def test_cached_match_does_not_request_an_outlook_slot(self):
+        self.acquire()
+        with patch.object(outlook_mailbox, "outlook_slot", side_effect=AssertionError):
+            result = self.acquire(
+                replace(self.workspace, run_id="new", launch_id="next")
+            )
+        self.assertTrue(result["cached"])
+        self.adapter.find_messages.assert_called_once()
+
     def test_preview_uses_saved_html_and_identifies_repeated_matches(self):
         from fastapi.testclient import TestClient
 
@@ -422,7 +451,10 @@ class OutlookSourceTest(unittest.TestCase):
             self.assertEqual(path, manual)
             return self.capture(self.message(23, 12), directory, requested)
 
-        with patch("email_handler.capture.capture_msg", side_effect=capture) as read:
+        with (
+            patch("email_handler.capture.capture_msg", side_effect=capture) as read,
+            patch.object(outlook_mailbox, "outlook_slot", side_effect=AssertionError),
+        ):
             first = fetch_outlook_mail(
                 self.workspace, "close_mail", settings, attachments=[self.sales]
             )

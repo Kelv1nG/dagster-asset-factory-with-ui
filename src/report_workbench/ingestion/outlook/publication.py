@@ -27,6 +27,7 @@ from report_workbench.ingestion.outlook.mailbox import (
     NoMatchingOutlookEmail,
     OutlookSearchError,
     load_outlook_adapter,
+    mailbox_operation,
 )
 from report_workbench.ingestion.sources import (
     AttachmentSettings,
@@ -289,7 +290,10 @@ def _capture(workspace, source, settings, requested, identity) -> dict:
         mailbox = _outlook_call(
             load_outlook_adapter, "Check the Outlook adapter configuration"
         )
-        messages = _search_messages(mailbox, **filters)
+        with mailbox_operation(
+            mailbox, workspace.sandbox_path, workspace.launch_id
+        ) as live:
+            messages = _search_messages(live, **filters)
         if not messages:
             _check_required_match(settings)
             return {"mail_outcome": "no_match", "revision": uuid4().hex}
@@ -318,8 +322,12 @@ def _capture(workspace, source, settings, requested, identity) -> dict:
                     "The manual MSG changed while being read. Retry the acquisition."
                 )
         else:
+            assert message is not None
             try:
-                data = mailbox.capture_message(message, directory, requested)
+                with mailbox_operation(
+                    mailbox, workspace.sandbox_path, workspace.launch_id
+                ) as live:
+                    data = live.capture_message(message, directory, requested)
             except OutlookSearchError:
                 raise
             except (TimeoutError, subprocess.TimeoutExpired):

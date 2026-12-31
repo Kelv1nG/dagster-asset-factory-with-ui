@@ -20,7 +20,6 @@ from report_workbench.dagster_backend.models import (
     LogPage,
     NativeRun,
 )
-from report_workbench.execution.batches import _variant_limit
 from report_workbench.execution.settings import ExecutionSettings
 from tests.report_helpers import SeededWorkspace as Workspace
 from tests.support.api import http
@@ -389,13 +388,38 @@ class BatchRunsTest(unittest.TestCase):
         self.assertEqual(len({r["snapshot_id"] for r in done["items"][:5]}), 1)
         self.assertEqual(len({r["launch_id"] for r in done["items"]}), 6)
 
-    def test_only_per_variant_mail_requires_serial_execution(self):
-        limits = ExecutionSettings(max_concurrent_runs=3, max_concurrent_outlook=2)
-        shared = {"scope": "shared", "outlook": {}}
-        config = {"sources": {"shared_mail": shared}}
-        self.assertEqual(_variant_limit(config, limits), 3)
-        config["sources"]["account_mail"] = {"outlook": {}}
-        self.assertEqual(_variant_limit(config, limits), 1)
+    def test_variant_mail_overlaps_and_launches_keep_the_batch_outlook_limit(self):
+        self.max_active = 2
+        draft = self.workspace.report("monthly_sales")
+        config = draft["configuration"]
+        config["variants"] = ["A", "B", "C"]
+        config["sources"]["mail"] = {
+            "outlook": {"folder": "Inbox", "subject": ["Sales"]}
+        }
+        self.workspace.save("monthly_sales", draft)
+        batches = self.workspace.batch_runs
+        batches.configure(
+            ExecutionSettings(max_concurrent_runs=2, max_concurrent_outlook=2)
+        )
+        batch = self.post_batch([("monthly_sales", "local")])
+        self.assertEqual([row["run_limit"] for row in batch["items"]], [2, 2, 2])
+        self.wait_for_launch(1)
+        batches.configure(
+            ExecutionSettings(max_concurrent_runs=1, max_concurrent_outlook=1)
+        )
+        self.finish("native-0")
+        self.wait_for_launch(2)
+        self.assertEqual(self.variants, ["A", "B", "C"])
+        self.assertEqual(
+            [
+                entry["max_concurrent_outlook"]
+                for entry in self.workspace.execution.entries()
+            ],
+            [2, 2, 2],
+        )
+        self.finish("native-1")
+        self.finish("native-2")
+        self.wait_for_batch(batch["id"], lambda b: b["status"] == "COMPLETE")
 
     def test_ambiguous_render_keeps_its_slot_while_siblings_advance(self):
         batches = self.workspace.batch_runs

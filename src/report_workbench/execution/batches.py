@@ -40,17 +40,6 @@ def _active(batch: dict) -> list[dict]:
     ]
 
 
-def _variant_limit(config: dict, settings: ExecutionSettings) -> int:
-    # Until mailbox operations have cross-process permits, never overlap two
-    # workers that could open Outlook. Shared capture finishes before consumers.
-    if any(
-        source.get("outlook") is not None and source.get("scope") != "shared"
-        for source in config.get("sources", {}).values()
-    ):
-        return 1
-    return settings.max_concurrent_runs
-
-
 class BatchConflict(ValueError):
     """A request conflicts with persisted batch state."""
 
@@ -70,6 +59,7 @@ class BatchRuns:
                 max_concurrent_runs=1, max_concurrent_outlook=1
             )
             self.settings_warning = "Could not read execution settings. Using limits of 1 until you save them again."
+        self.execution.outlook_limit = self.settings.max_concurrent_outlook
         self.wake = threading.Event()
         self.stopped = threading.Event()
         self.watch_manual = False
@@ -84,6 +74,7 @@ class BatchRuns:
         with self.lock:
             settings.save(self.settings_path)
             self.settings = settings
+            self.execution.outlook_limit = settings.max_concurrent_outlook
             self.settings_warning = None
             return settings
 
@@ -123,7 +114,11 @@ class BatchRuns:
                     row for row in batch["items"] if row["status"] not in TERMINAL
                 )
                 self.execution.active_batch = BatchReservation(
-                    batch["id"], first.get("run_limit", 1)
+                    batch["id"],
+                    first.get("run_limit", 1),
+                    batch.get("execution_settings", {}).get(
+                        "max_concurrent_outlook", 1
+                    ),
                 )
             elif owner and owner.batch_id == batch["id"]:
                 self.execution.active_batch = None
@@ -217,11 +212,10 @@ class BatchRuns:
                             "reused_shared": [],
                         }
                     )
-                limit = _variant_limit(config, self.settings)
                 items.extend(
                     {
                         **row,
-                        "run_limit": limit,
+                        "run_limit": self.settings.max_concurrent_runs,
                         **({"variant": variant} if variant is not None else {}),
                     }
                     for variant in variants

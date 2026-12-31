@@ -120,10 +120,18 @@ The [execution settings](UI.md#execution-settings) API exposes both limits
 in `GET /api/workspace` under `execution_settings`. `PUT /api/settings/execution`
 requires both integer fields (`max_concurrent_runs` and `max_concurrent_outlook`).
 `BatchRuns.create()` freezes the pair with the request. Each variant row
-records the effective `run_limit`. Older rows without that field and reports
-with per-variant Outlook searches use one slot. Shared Outlook searches
-finish in preparation and allow parallel consumers. An unreadable settings file triggers a
-workspace warning and conservative limits of 1 until the user saves again.
+records the effective `run_limit`. Older rows without that field use one slot.
+An unreadable settings file triggers a workspace warning and conservative
+limits of 1 until the user saves again.
+
+Each launch journal records the Outlook limit. Shared preparation and
+individual variants compete for the same numbered file locks under
+`state/outlook-slots`. The process performing a live search or capture
+owns the lock. Closing the handle or exiting releases it, even across a
+Workbench restart. Waiting workers check their launch for cancellation and
+keep their run slots. Local MSG parsing, cache reads and publication run
+outside the lock. The Classic Outlook helper's 120-second timeout includes
+the wait for a slot. Search and capture each have their own timeout.
 
 Queued and running batches reserve the workspace between launches, blocking
 manual runs, report edits and output folder changes. Preparation reserves a
@@ -299,6 +307,7 @@ original launch to avoid duplicate work.
 | `reports/` or a configured shared folder | Editable report definitions, SQL and templates |
 | `settings.json` | Report folders and output preferences |
 | `state/execution-settings.json` | Local run and Outlook limits for new batches |
+| `state/outlook-slots/*.lock` | Stable files for live Outlook operations. Only an open operating system lock occupies a slot. |
 | `execution/snapshots/<key>/report/` | Immutable configuration, SQL and templates |
 | `execution/sessions/` and `execution/projections/` | Service ownership, recovery and per-period asset status |
 | `runs/<id>.json` | Launch journal and native run identity |

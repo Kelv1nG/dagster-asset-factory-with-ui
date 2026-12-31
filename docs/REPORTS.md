@@ -703,6 +703,9 @@ uses `Attachment.SaveAsFile`. Manual MSG reading uses `extract-msg` without COM.
 
 A workplace adapter configured through `WORKBENCH_OUTLOOK_ADAPTER=module:factory`
 must implement `find_messages` and `capture_message(message, directory, requested)`.
+Workbench reserves a separate [Outlook slot](UI.md#execution-settings) for
+each call. Keep mailbox access inside those methods and finish it before
+returning. The adapter factory and local processing run outside the slot.
 The search receives `folder`, `subjects`, `exact_match`, `date_from`,
 `date_to` and `sender`. Capture receives the selected `MailboxMessage`,
 a new private directory and requested filenames. Follow the capture contract
