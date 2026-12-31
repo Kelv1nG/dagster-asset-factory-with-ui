@@ -230,6 +230,11 @@ class BatchRunsTest(unittest.TestCase):
             ["SUCCESS", "FAILURE", "SUCCESS", "SUCCESS"],
         )
         self.assertEqual(self.variants, ["A", "B", "C", None])
+        self.assertFalse(self.workspace.busy())
+        self.assertEqual(
+            {entry["batch_id"] for entry in self.workspace.execution.entries()},
+            {batch["id"]},
+        )
         run = self.workspace.run(done["items"][1]["launch_id"])
         assert run is not None
         self.assertEqual(run["variant"], "B")
@@ -244,9 +249,13 @@ class BatchRunsTest(unittest.TestCase):
             self.workspace.batch_runs.create(
                 uuid4(), "2026-10", [{**reports[0], "variants": [None]}]
             )
+        changed = {"max_concurrent_runs": 1, "max_concurrent_outlook": 2}
+        status, body = http(self.workspace, "/api/settings/execution", "PUT", changed)
+        self.assertEqual(status, 200, body)
         retry = self.workspace.batch_runs.create(
             uuid4(), "2026-10", [{**reports[0], "variants": ["B"]}]
         )
+        self.assertEqual(retry["execution_settings"], changed)
         self.wait_for_launch(4)
         self.finish("native-4")
         self.wait_for_batch(retry["id"], lambda entry: entry["status"] == "COMPLETE")

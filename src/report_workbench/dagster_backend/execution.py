@@ -5,7 +5,7 @@ import re
 import threading
 import time
 from _thread import RLock
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from datetime import time as midnight
 from pathlib import Path
@@ -73,7 +73,31 @@ STATUS = {
 
 
 class RunSlotBusy(ValueError):
-    """Another execution already owns the workspace slot."""
+    """An active batch, partition or launch owns the required capacity."""
+
+
+@dataclass(frozen=True)
+class BatchReservation:
+    batch_id: str
+    run_limit: int
+
+
+@dataclass(frozen=True)
+class RunPartition:
+    location: str
+    report_id: str
+    month: str
+    variant: str | None
+
+    def conflicts(self, entry: dict) -> bool:
+        # Only distinct account databases of one report and period can overlap.
+        return (
+            self.location != entry["report_location"]
+            or self.report_id != entry["report_id"]
+            or self.month != entry["month"]
+            or self.variant in (None, SHARED, entry.get("variant"))
+            or entry.get("variant") in (None, SHARED)
+        )
 
 
 def validate_run_period(key: str, period_type: PeriodType) -> None:
@@ -106,7 +130,8 @@ class ExecutionService:
         self.start_lock = threading.Lock()
         self.refresh_lock = threading.RLock()
         self.mutation_lock = mutation_lock or threading.RLock()
-        self.preparing = False
+        self._preparing: RunPartition | None = None
+        self.active_batch: BatchReservation | None = None
         self.closed = False
         self.loaded_snapshot: str | None = None
 
@@ -149,9 +174,36 @@ class ExecutionService:
 
     def busy(self) -> bool:
         with self.lock:
-            return self.preparing or any(
+            return self.active_batch is not None or self.has_active_runs()
+
+    def has_active_runs(self) -> bool:
+        with self.lock:
+            return self._preparing is not None or any(
                 entry["status"] not in TERMINAL for entry in self.entries()
             )
+
+    def _has_capacity(self, partition: RunPartition, batch_id: str | None) -> bool:
+        # Snapshot activation and submission are serialized. Once submitted,
+        # the launch journal owns the reservation until the run is terminal.
+        owner = self.active_batch
+        if self._preparing is not None or batch_id != (
+            owner.batch_id if owner else None
+        ):
+            return False
+        active = [entry for entry in self.entries() if entry["status"] not in TERMINAL]
+        if not active:
+            return True
+        return (
+            owner is not None
+            and len(active) < owner.run_limit
+            and all(
+                entry.get("batch_id") == batch_id
+                # Until preparation is independent, a variant can write shared data.
+                and not entry.get("shared_assets")
+                and not partition.conflicts(entry)
+                for entry in active
+            )
+        )
 
     def preview_json(
         self,
@@ -323,6 +375,7 @@ class ExecutionService:
         asset_ids: tuple[str, ...] | None = None,
         check_name: str | None = None,
         launch_id: str | None = None,
+        batch_id: str | None = None,
         refresh_shared: bool = False,
         pinned_shared: dict[str, str] | None = None,
         refresh_mail: bool = False,
@@ -333,19 +386,17 @@ class ExecutionService:
         ):
             raise ValueError("Choose one target asset for a check")
         with self.mutation_lock:
-            report, config, available, selection = self.reserve(
+            report, config, available, selection, partition = self.reserve(
                 report_id,
                 month,
                 location,
                 revision,
                 asset_id,
+                batch_id=batch_id,
                 asset_ids=asset_ids,
                 variant=variant,
                 refresh_mail=refresh_mail,
             )
-        requested = set(asset_ids or ([asset_id] if asset_id else ()))
-        if requested and requested <= shared_ids(config):
-            variant = SHARED
         return self.submit(
             report_id,
             month,
@@ -355,13 +406,14 @@ class ExecutionService:
             available,
             asset_id,
             launch_id,
+            batch_id=batch_id,
             asset_ids=asset_ids,
             selection=selection,
             refresh_shared=refresh_shared,
             pinned_shared=pinned_shared,
             check_name=check_name,
             refresh_mail=refresh_mail,
-            variant=variant,
+            variant=partition.variant,
         )
 
     def reserve(
@@ -372,10 +424,11 @@ class ExecutionService:
         revision: str | None,
         asset_id: str | None,
         *,
+        batch_id: str | None = None,
         variant: str | None = None,
         refresh_mail: bool = False,
         asset_ids: tuple[str, ...] | None = None,
-    ) -> tuple[dict, dict, dict, ResolvedSelection | None]:
+    ) -> tuple[dict, dict, dict, ResolvedSelection | None, RunPartition]:
         report = self.library.read(report_id, location)
         if revision is not None and report["revision"] != revision:
             raise ReportConflict(
@@ -422,15 +475,16 @@ class ExecutionService:
             self.library.addons.assert_available(config, selection.asset_ids)
         else:
             self.library.addons.assert_available(config, asset_id)
+        partition = RunPartition(location, report_id, month, variant)
         with self.refresh_lock:
-            if not self.preparing:
+            if self._preparing is None:
                 self.runs()
             with self.lock:
                 if self.closed:
                     raise ValueError(
                         "This workspace is stopping; reopen the application"
                     )
-                if self.busy():
+                if not self._has_capacity(partition, batch_id):
                     raise RunSlotBusy(
                         "A report is already running or its submission is still being confirmed"
                     )
@@ -459,8 +513,8 @@ class ExecutionService:
                             asset_id,
                             variant=variant,
                         )
-                self.preparing = True
-        return report, config, available, selection
+                self._preparing = partition
+        return report, config, available, selection, partition
 
     def submit(
         self,
@@ -473,6 +527,7 @@ class ExecutionService:
         asset_id: str | None,
         launch_id: str | None = None,
         *,
+        batch_id: str | None = None,
         variant: str | None = None,
         refresh_mail: bool = False,
         selection: ResolvedSelection | None = None,
@@ -497,6 +552,14 @@ class ExecutionService:
             prepared = self.catalog.prepare(
                 report_id, location, report["revision"], output_policy=policy
             )
+            if batch_id and any(
+                active["status"] not in TERMINAL
+                and active.get("snapshot_id") != prepared.snapshot_id
+                for active in self.entries()
+            ):
+                raise RunSlotBusy(
+                    "Wait for active runs before switching report snapshots"
+                )
             only = None
             if check_name is not None:
                 if not asset_id or check_name not in config.get("checks", {}).get(
@@ -577,6 +640,7 @@ class ExecutionService:
                 plans[asset_id] = plan
             entry = {
                 "id": launch_id or uuid4().hex,
+                **({"batch_id": batch_id} if batch_id else {}),
                 "snapshot_id": prepared.snapshot_id,
                 "node_revisions": revisions,
                 "api_authenticator_digest": auth_digest,
@@ -702,7 +766,7 @@ class ExecutionService:
             raise
         finally:
             with self.condition:
-                self.preparing = False
+                self._preparing = None
                 self.condition.notify_all()
 
     def submission_result(self, entry: dict, native_id: str | None = None) -> None:
@@ -1226,7 +1290,7 @@ class ExecutionService:
     def close(self) -> None:
         with self.condition:
             self.closed = True
-            while self.preparing:
+            while self._preparing is not None:
                 self.condition.wait(timeout=1)
         try:
             deadline = time.monotonic() + 20

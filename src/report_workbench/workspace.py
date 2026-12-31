@@ -81,6 +81,8 @@ class Workspace:
 
     def overview(self) -> dict:
         reports, warnings = self.library.catalog()
+        if self.batch_runs.settings_warning:
+            warnings = [*warnings, self.batch_runs.settings_warning]
         return {
             "path": str(self.root),
             "name": self.root.name,
@@ -88,6 +90,7 @@ class Workspace:
             "warnings": warnings + self.startup_warnings,
             "build_id": self.build_id,
             "report_settings": self.library.describe(),
+            "execution_settings": self.batch_runs.settings.model_dump(),
             "addons": self.addons.public(),
             "node_types": self.addons.node_types(),
             "addons_digest": self.addons.digest,
