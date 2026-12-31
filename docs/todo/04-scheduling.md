@@ -19,8 +19,9 @@ deliveries across analysts.
   collection start, deadline, cutoff and missed-run policy. Validate the timeline
   including overnight windows and daylight-saving transitions.
 - [ ] Resolve the period and variants once per occurrence. Record a unique
-  occurrence key per schedule, intended start and variant. Queue work under the
-  sandbox's single-run constraint. Prevent duplicate launches after restarts.
+  occurrence key per schedule, intended start and variant. Use the same
+  [workspace limits and shared preparation](02.3-variant-concurrency.md)
+  as manual batches. Prevent duplicate launches after restarts.
 - [ ] Decide how the runner stays available with the UI closed. Evaluate Windows
   Task Scheduler, a resident process and Dagster's daemon against local workspace
   ownership, Outlook sessions, access to shared folders and offline operation.

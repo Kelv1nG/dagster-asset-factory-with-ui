@@ -25,7 +25,8 @@ cycle. Allow a manual cycle before adding a scheduler.
 - [ ] Track collection start, publication deadline and cutoff independently.
   Publish early on completion when enabled. At the deadline publish the best
   eligible result even if a retry is running. Reserve time for rendering and
-  isolate validated inputs from active writes in the single-run sandbox.
+  isolate validated inputs from active writes. Respect [Phase 2.3 reservations
+  and shared versions](02.3-variant-concurrency.md) when attempts overlap.
 - [ ] After the deadline, coalesce arrivals and successes. Regenerate only when
   eligible inputs change. Stop retries on complete publication or cutoff.
   Track a failed render separately from a cycle closed incomplete.

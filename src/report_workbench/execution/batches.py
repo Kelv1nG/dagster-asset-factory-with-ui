@@ -9,11 +9,13 @@ from uuid import UUID, uuid4
 
 from report_workbench.dagster_backend.execution import (
     TERMINAL,
+    BatchReservation,
     ExecutionService,
     RunSlotBusy,
     validate_run_period,
 )
 from report_workbench.domain.variants import validate_run_variant, validate_variants
+from report_workbench.execution.settings import ExecutionSettings
 from report_workbench.runtime.filesystem import atomic_text
 
 logger = logging.getLogger(__name__)
@@ -30,6 +32,15 @@ class BatchRuns:
         self.directory.mkdir(parents=True, exist_ok=True)
         self.execution = execution
         self.lock = threading.RLock()
+        self.settings_path = root / "state" / "execution-settings.json"
+        self.settings_warning: str | None = None
+        try:
+            self.settings = ExecutionSettings.load(self.settings_path)
+        except (OSError, ValueError):
+            self.settings = ExecutionSettings(
+                max_concurrent_runs=1, max_concurrent_outlook=1
+            )
+            self.settings_warning = "Could not read execution settings. Using limits of 1 until you save them again."
         self.wake = threading.Event()
         self.stopped = threading.Event()
         self.watch_manual = False
@@ -39,6 +50,13 @@ class BatchRuns:
             if batch["status"] != "COMPLETE":
                 batch["status"] = "PAUSED"
                 self._write(batch)
+
+    def configure(self, settings: ExecutionSettings) -> ExecutionSettings:
+        with self.lock:
+            settings.save(self.settings_path)
+            self.settings = settings
+            self.settings_warning = None
+            return settings
 
     def recent(self) -> list[dict]:
         with self.lock:
@@ -63,7 +81,20 @@ class BatchRuns:
                 return None
 
     def _write(self, batch: dict) -> None:
-        atomic_text(self.directory / f"{batch['id']}.json", json.dumps(batch, indent=2))
+        # Reserve the workspace across gaps between child launches. A paused
+        # batch still has journal reservations for any outstanding workers.
+        with self.execution.lock:
+            atomic_text(
+                self.directory / f"{batch['id']}.json", json.dumps(batch, indent=2)
+            )
+            owner = self.execution.active_batch
+            if batch["status"] in {"RUNNING", "QUEUED"}:
+                self.execution.active_batch = BatchReservation(
+                    batch["id"],
+                    batch.get("execution_settings", {}).get("max_concurrent_runs", 1),
+                )
+            elif owner and owner.batch_id == batch["id"]:
+                self.execution.active_batch = None
 
     def _unfinished(self) -> dict | None:
         return next(
@@ -159,6 +190,7 @@ class BatchRuns:
                 "id": batch_id,
                 "month": month,
                 "created_at": datetime.now(UTC).isoformat(),
+                "execution_settings": self.settings.model_dump(),
                 "status": "QUEUED",
                 "items": items,
                 "requests": requests,
@@ -249,9 +281,9 @@ class BatchRuns:
             return
         if batch["status"] == "PAUSED" or self.stopped.is_set():
             return
-        if self.execution.busy():
+        if self.execution.has_active_runs():
             self.execution.runs()
-            if self.execution.busy():
+            if self.execution.has_active_runs():
                 return
 
         waiting = next(
@@ -282,6 +314,7 @@ class BatchRuns:
                 waiting["location"],
                 waiting["revision"],
                 launch_id=launch_id,
+                batch_id=batch["id"],
                 **pinned,
                 **({"refresh_shared": True} if waiting.get("refresh_shared") else {}),
                 **(

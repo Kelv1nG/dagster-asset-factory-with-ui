@@ -9,7 +9,12 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from report_workbench.dagster_backend.execution import ExecutionService
+from report_workbench.dagster_backend.execution import (
+    BatchReservation,
+    ExecutionService,
+    RunPartition,
+    RunSlotBusy,
+)
 from report_workbench.dagster_backend.graphql import DagsterApi
 from report_workbench.dagster_backend.models import (
     EngineOperationError,
@@ -72,6 +77,99 @@ class ExecutionServiceTest(unittest.TestCase):
             time.time(),
             (("monthly_sales", "summary"),),
         )
+
+    def test_capacity_is_limited_to_distinct_partitions_of_the_owning_batch(self):
+        service = self.service
+        service.active_batch = BatchReservation("batch", 2)
+        entry = {
+            "id": "a" * 32,
+            "backend": "dagster-api",
+            "status": "QUEUED",
+            "submission_state": "unknown",
+            "batch_id": "batch",
+            "report_id": "sales",
+            "report_location": "local",
+            "month": "2026-10",
+            "variant": "A",
+        }
+        service.write(entry)
+        free = RunPartition("local", "sales", "2026-10", "B")
+        self.assertTrue(service._has_capacity(free, "batch"))
+        for owner in (None, "other"):
+            self.assertFalse(service._has_capacity(free, owner))
+        for conflict in (
+            RunPartition("local", "sales", "2026-10", "A"),
+            RunPartition("shared", "sales", "2026-10", "B"),
+            RunPartition("local", "other", "2026-10", "B"),
+            RunPartition("local", "sales", "2026-11", "B"),
+            RunPartition("local", "sales", "2026-10", "_shared"),
+            RunPartition("local", "sales", "2026-10", None),
+        ):
+            self.assertFalse(service._has_capacity(conflict, "batch"), conflict)
+        second = {**entry, "id": "b" * 32, "variant": "C", "status": "CANCELING"}
+        service.write(second)
+        self.assertFalse(service._has_capacity(free, "batch"))
+        service.write({**second, "status": "CANCELED"})
+        self.assertTrue(service._has_capacity(free, "batch"))
+        service.write({**entry, "shared_assets": ["raw"]})
+        self.assertFalse(service._has_capacity(free, "batch"))
+
+    def test_batch_admission_rejects_a_changed_snapshot_before_reload(self):
+        draft = self.workspace.report("monthly_sales")
+        draft["configuration"]["variants"] = ["A", "B"]
+        self.service.active_batch = BatchReservation("batch", 2)
+        self.service.loaded_snapshot = "previous"
+        self.service.write(
+            {
+                "id": "a" * 32,
+                "backend": "dagster-api",
+                "status": "RUNNING",
+                "batch_id": "batch",
+                "report_id": "monthly_sales",
+                "report_location": "local",
+                "month": "2026-10",
+                "variant": "A",
+                "snapshot_id": "previous",
+            }
+        )
+        with (
+            patch.object(self.service, "runs"),
+            patch.object(self.service.library, "read", return_value=draft),
+            patch.object(
+                self.service.catalog,
+                "prepare",
+                return_value=Mock(snapshot_id="changed"),
+            ),
+            self.assertRaisesRegex(RunSlotBusy, "switching report snapshots"),
+        ):
+            self.service.launch(
+                "monthly_sales", "2026-10", variant="B", batch_id="batch"
+            )
+        self.assertEqual(self.service.loaded_snapshot, "previous")
+        self.api.reload_location.assert_not_called()
+        self.api.launch.assert_not_called()
+        self.assertIsNone(self.service._preparing)
+
+    def test_reservation_precedes_snapshot_loading_and_releases_on_error(self):
+        def check_reservation(*args, **kwargs):
+            self.assertTrue(self.service.busy())
+            self.assertEqual(
+                self.service._preparing,
+                RunPartition("local", "monthly_sales", "2026-10", None),
+            )
+            with self.assertRaises(RunSlotBusy):
+                self.service.launch("monthly_sales", "2026-10")
+            raise ValueError("snapshot unavailable")
+
+        with (
+            patch.object(
+                self.service.catalog, "prepare", side_effect=check_reservation
+            ),
+            self.assertRaisesRegex(ValueError, "snapshot unavailable"),
+        ):
+            self.service.launch("monthly_sales", "2026-10")
+        self.assertFalse(self.service.busy())
+        self.api.launch.assert_not_called()
 
     def test_one_native_selection(self):
         ids = ("summary", "raw", "source:sales_pack")

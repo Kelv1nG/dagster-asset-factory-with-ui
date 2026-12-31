@@ -166,9 +166,8 @@ class ExecutionApiTest(unittest.TestCase):
         self,
     ):
         request = self.batch()
-        # Keep a separate preparation in progress so the worker cannot take its slot.
-        self.workspace.execution.preparing = True
-        try:
+        # Keep the batch queued while checking replay and workspace ownership.
+        with patch.object(self.workspace.batch_runs, "start"):
             status, body = http(self.workspace, "/api/run-batches", "POST", request)
             self.assertEqual(status, 200, body)
             batch = json.loads(body)
@@ -183,10 +182,90 @@ class ExecutionApiTest(unittest.TestCase):
             status, body = http(self.workspace, "/api/run-batches")
             self.assertEqual(status, 200, body)
             self.assertEqual([entry["id"] for entry in json.loads(body)], [batch["id"]])
-        finally:
-            with self.workspace.execution.condition:
-                self.workspace.execution.preparing = False
-                self.workspace.execution.condition.notify_all()
+            self.assertTrue(self.workspace.busy())
+            self.assertFalse(self.workspace.execution.has_active_runs())
+            with self.assertRaisesRegex(ValueError, "running"):
+                self.workspace.launch("monthly_sales", "2026-10")
+            with self.assertRaisesRegex(ValueError, "folder settings"):
+                self.workspace.configure_reports({})
+            with self.assertRaisesRegex(ValueError, "saving"):
+                self.workspace.save("monthly_sales", {})
+
+    def test_execution_settings_are_strict_and_preserved_across_restart(self):
+        path = "/api/settings/execution"
+        defaults = {"max_concurrent_runs": 3, "max_concurrent_outlook": 1}
+        self.assertEqual(
+            json.loads(http(self.workspace, "/api/workspace")[1])["execution_settings"],
+            defaults,
+        )
+        settings = {"max_concurrent_runs": 1, "max_concurrent_outlook": 8}
+        status, body = http(self.workspace, path, "PUT", settings)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(json.loads(body), settings)
+        for key in settings:
+            for invalid in [0, 9, True, "3", 1.5, None]:
+                with self.subTest(key=key, value=invalid):
+                    self.assertEqual(
+                        http(self.workspace, path, "PUT", {**settings, key: invalid})[
+                            0
+                        ],
+                        422,
+                    )
+        for invalid_body in [{"max_concurrent_runs": 1}, {**settings, "extra": 1}]:
+            self.assertEqual(http(self.workspace, path, "PUT", invalid_body)[0], 422)
+        self.workspace.configure_reports({"default_location": "local"})
+        self.workspace.close()
+        reopened = Workspace(self.workspace.root)
+        self.addCleanup(reopened.close)
+        self.assertEqual(reopened.overview()["execution_settings"], settings)
+
+    def test_invalid_local_execution_settings_can_be_repaired(self):
+        self.workspace.close()
+        path = self.workspace.root / "state" / "execution-settings.json"
+        path.write_text("{invalid", encoding="utf-8")
+        workspace = Workspace(self.workspace.root)
+        self.addCleanup(workspace.close)
+        info = workspace.overview()
+        self.assertTrue(
+            any("execution settings" in warning for warning in info["warnings"])
+        )
+        self.assertEqual(
+            info["execution_settings"],
+            {"max_concurrent_runs": 1, "max_concurrent_outlook": 1},
+        )
+        self.assertEqual(path.read_text(encoding="utf-8"), "{invalid")
+        settings = {"max_concurrent_runs": 4, "max_concurrent_outlook": 1}
+        status, body = http(workspace, "/api/settings/execution", "PUT", settings)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8")), settings)
+        self.assertFalse(workspace.overview()["warnings"])
+
+    def test_batch_limits_survive_settings_edits_replay_and_resume(self):
+        request = self.batch()
+        settings = {"max_concurrent_runs": 5, "max_concurrent_outlook": 2}
+        with patch.object(self.workspace.batch_runs, "start"):
+            batch = json.loads(
+                http(self.workspace, "/api/run-batches", "POST", request)[1]
+            )
+            self.assertEqual(
+                batch["execution_settings"],
+                {"max_concurrent_runs": 3, "max_concurrent_outlook": 1},
+            )
+            self.assertEqual(
+                http(self.workspace, "/api/settings/execution", "PUT", settings)[0], 200
+            )
+            replay = json.loads(
+                http(self.workspace, "/api/run-batches", "POST", request)[1]
+            )
+            self.assertEqual(replay, batch)
+        self.workspace.close()
+        reopened = Workspace(self.workspace.root)
+        self.addCleanup(reopened.close)
+        with patch.object(reopened.batch_runs, "start"):
+            resumed = reopened.batch_runs.resume(batch["id"])
+            assert resumed
+            self.assertEqual(resumed["execution_settings"], batch["execution_settings"])
+            self.assertEqual(reopened.overview()["execution_settings"], settings)
 
     def test_run_detail_returns_a_child_run_older_than_the_recent_history(self):
         runs = self.workspace.root / "runs"

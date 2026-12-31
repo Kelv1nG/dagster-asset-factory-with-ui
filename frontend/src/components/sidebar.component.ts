@@ -38,6 +38,8 @@ export class SidebarComponent {
 
   @Input() onfolders: any;
 
+  @Input() onexecution: () => void;
+
   get reportView() {
     return ['workflow', 'assets', 'runs'].includes(this.view);
   }

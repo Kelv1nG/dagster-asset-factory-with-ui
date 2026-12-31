@@ -13,6 +13,7 @@
   [onduplicate]="forwardDuplicate"
   [ontheme]="forwardChangeTheme"
   [onfolders]="handleSidebarFolders"
+  [onexecution]="openExecutionSettings"
 ></wb-sidebar>
 
 <main>
@@ -563,6 +564,15 @@
     [onsubmit]="submitNameForView"
     [oncancel]="handleNameDialogCancel"
   ></wb-name-dialog>
+}
+@if (model.executionSettingsOpen) {
+  <wb-execution-settings
+    [settings]="model.workspace.execution_settings"
+    [busy]="model.working"
+    [error]="model.notice"
+    (save)="workbench.configureExecution($event)"
+    (dismiss)="model.executionSettingsOpen = false"
+  ></wb-execution-settings>
 }
 @if (model.foldersOpen) {
   <wb-report-folders

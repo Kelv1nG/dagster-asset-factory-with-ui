@@ -6,6 +6,7 @@ from fastapi import APIRouter
 
 from report_workbench.api.dependencies import WorkspaceDependency
 from report_workbench.api.schemas import FolderSettings, OutputPreview
+from report_workbench.execution.settings import ExecutionSettings
 from report_workbench.outputs.delivery import resolve_delivery_path
 from report_workbench.outputs.settings import preview
 
@@ -27,6 +28,13 @@ def configure(
     settings: FolderSettings, workspace: WorkspaceDependency
 ) -> dict[str, Any]:
     return workspace.configure_reports(settings.model_dump(exclude_unset=True))
+
+
+@router.put("/settings/execution", summary="Set workspace limits for new batches")
+def configure_execution(
+    settings: ExecutionSettings, workspace: WorkspaceDependency
+) -> ExecutionSettings:
+    return workspace.batch_runs.configure(settings)
 
 
 @router.post("/output-preview", summary="Preview output paths without saving settings")

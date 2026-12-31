@@ -139,6 +139,7 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
   const buildId = options.buildId || 'development';
   const outputFiles = options.outputFiles || [];
   const historyFiles = options.historyFiles || [];
+  let executionSettings = { max_concurrent_runs: 3, max_concurrent_outlook: 1 };
   let settings = {
     shared_reports_path: options.shared ? '/team/reports' : null,
     local_reports_path: '/sandbox/reports',
@@ -175,7 +176,7 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
         .map(([key, value]) => ({ id: value.configuration.report_id, location: key.split('/')[0], steps: Object.keys(value.configuration.steps).length, period_type: value.configuration.period_type, variants: value.configuration.variants }));
       entries.sort((a, b) => Number(b.location === settings.default_location) - Number(a.location === settings.default_location));
       entries.unshift(...blocked);
-      result = { name: 'analyst-sandbox', path: '/sandbox', reports: entries, report_settings: settings, warnings: [], build_id: buildId, node_types: nodeTypes(addons), addons, addons_digest: addonsDigest };
+      result = { name: 'analyst-sandbox', path: '/sandbox', reports: entries, report_settings: settings, execution_settings: executionSettings, warnings: [], build_id: buildId, node_types: nodeTypes(addons), addons, addons_digest: addonsDigest };
     } else if (url.startsWith('/api/report/definition?')) {
       result = {
         path: `/sandbox/reports/`+reportId+'/defs.yaml', text: 'attributes: [', truncated: false,
@@ -210,6 +211,9 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
           [stage, `${root}/${relative.replace('reports', stage)}`])),
       };
       if (proposal.delivery_folder) result.delivery_path = `${proposal.delivery_folder.replace('{period}', proposal.month)}/${filename}`;
+    } else if (url === '/api/settings/execution') {
+      executionSettings = JSON.parse(options.body);
+      result = executionSettings;
     } else if (url === '/api/settings') {
       settings = { ...settings, ...JSON.parse(options.body) };
       result = settings;
@@ -3537,6 +3541,45 @@ test('running an unchanged shared report does not require a shared save', async 
     assert.equal(app.calls.filter((call) => call.options.method === 'PUT').length, 0);
     const launch = app.calls.find((call) => call.url === '/api/runs' && call.options.method === 'POST');
     assert.equal(JSON.parse(launch.options.body).revision, 'shared-1');
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('execution limits validate both fields, preserve canceled values and save independently of reports', async () => {
+  const app = await openApp();
+  const edit = async (id, value) => {
+    const input = app.byId(id);
+    input.value = value;
+    input.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    await tick();
+  };
+  try {
+    const runs = 'max-concurrent-runs', outlook = 'max-concurrent-outlook';
+    await app.click('#execution-settings');
+    assert.equal(app.byId(runs).value, '3');
+    assert.equal(app.byId(outlook).value, '1');
+    for (const invalid of ['0', '1.5', '9', '']) {
+      await edit(runs, invalid);
+      assert.ok(app.byId('save-execution-settings').disabled);
+    }
+    await edit(runs, '8');
+    await edit(outlook, '0');
+    assert.ok(app.byId('save-execution-settings').disabled);
+    await app.click('#execution-settings-form .secondary');
+    assert.ok(!app.calls.some(call => call.url === '/api/settings/execution'));
+    await app.click('#execution-settings');
+    assert.equal(app.byId(runs).value, '3');
+    await edit(runs, '8');
+    await edit(outlook, '2');
+    await app.click('#save-execution-settings');
+    await waitFor(() => !app.byId('execution-settings-dialog'));
+    const saved = app.calls.find(call => call.url === '/api/settings/execution');
+    assert.equal(saved.options.method, 'PUT');
+    assert.deepEqual(JSON.parse(saved.options.body), { max_concurrent_runs: 8, max_concurrent_outlook: 2 });
+    assert.ok(!app.calls.some(call => call.options.method === 'PUT' && call.url !== '/api/settings/execution'));
+    await app.click('#execution-settings');
+    assert.equal(app.byId(runs).value, '8');
+    assert.equal(app.byId(outlook).value, '2');
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });

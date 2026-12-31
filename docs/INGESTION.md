@@ -133,8 +133,9 @@ For variant reports, use `{{ run.variant }}` in a named or direct workbook
 path, Excel sheet name, Excel Table name, or configured header. For example,
 `source-{{ run.variant }}.xlsx` loads `source-B.xlsx` when the variant is B.
 Outlook subjects, attachment filenames, and attachment fallback paths also
-accept the token. Each variant keeps its own original workbook copies,
-Outlook message archive, and attachment receipts.
+accept the token. Per-variant sources keep separate workbook copies,
+Outlook archives and attachment receipts. A [shared source](REPORTS.md#share-work-across-variants)
+uses `_shared` for the period and cannot reference `{{ run.variant }}`.
 
 `columns` declares the required header names, not their cell positions. The reader
 finds matching headers on one row, requires a unique match by default, then
