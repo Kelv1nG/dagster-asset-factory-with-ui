@@ -91,6 +91,7 @@ def _delivery_paths(plans: dict) -> set[Path]:
 class BatchReservation:
     batch_id: str
     run_limit: int
+    outlook_limit: int = 1
 
 
 @dataclass(frozen=True)
@@ -143,6 +144,7 @@ class ExecutionService:
         self.mutation_lock = mutation_lock or threading.RLock()
         self._preparing: RunPartition | None = None
         self.active_batch: BatchReservation | None = None
+        self.outlook_limit = 1
         self.closed = False
         self.loaded_snapshot: str | None = None
 
@@ -706,6 +708,11 @@ class ExecutionService:
             entry = {
                 "id": launch_id or uuid4().hex,
                 **({"batch_id": batch_id} if batch_id else {}),
+                "max_concurrent_outlook": (
+                    self.active_batch.outlook_limit
+                    if batch_id and self.active_batch
+                    else self.outlook_limit
+                ),
                 "snapshot_id": prepared.snapshot_id,
                 "node_revisions": revisions,
                 "api_authenticator_digest": auth_digest,

@@ -3626,6 +3626,7 @@ test('execution limits validate both fields, preserve canceled values and save i
     const runs = 'max-concurrent-runs', outlook = 'max-concurrent-outlook';
     await app.click('#execution-settings');
     assert.match(app.byId('execution-settings-dialog').textContent, /Variants of one report can run together/);
+    assert.match(app.byId('execution-settings-dialog').textContent, /Cached mail and manual MSG files/);
     assert.equal(app.byId(runs).value, '3');
     assert.equal(app.byId(outlook).value, '1');
     for (const invalid of ['0', '1.5', '9', '']) {

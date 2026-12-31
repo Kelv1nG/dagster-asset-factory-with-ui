@@ -1,8 +1,7 @@
 # Concurrent variants and shared asset preparation
 
-**Phase 2.3 design.** Workspace settings, reservations, shared preparation
-and concurrent variant scheduling are implemented. Until Outlook throttling
-is available, reports with per-variant Outlook searches run one variant at a time.
+**Phase 2.3 design.** Workspace settings, reservations, shared preparation,
+concurrent variant scheduling and cross-process Outlook limits are implemented.
 [Current execution](../../ARCHITECTURE.MD#shared-assets-in-a-batch)
 · [Implementation checklist](../../todo/02.3-variant-concurrency.md)
 

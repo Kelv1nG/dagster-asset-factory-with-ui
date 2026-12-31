@@ -320,9 +320,12 @@ Each new batch records both limits. **Resume batch** keeps the original
 values. **Retry failed** creates a new batch with the current settings.
 Variants of one report and period can run together. Set **Maximum concurrent runs**
 to 1 to run them sequentially. A batch finishes each report before starting
-the next. Reports with per-variant Outlook searches still run one variant at
-a time. Shared mail is prepared once before parallel variants start. The
-Outlook setting is saved for a future release.
+the next. Shared mail is prepared once before parallel variants start.
+**Maximum concurrent Outlook operations** limits live searches and captures
+across workers in this workspace. With the default of 1, a variant can
+process data while another uses Outlook. Waiting variants keep their run
+slots and can be canceled from batch history. Cached mail and manual MSG
+files do not use Outlook slots.
 
 ## Report variants
 
