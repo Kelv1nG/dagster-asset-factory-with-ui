@@ -862,6 +862,26 @@ class OutlookSourceTest(unittest.TestCase):
         self.assertFalse(self.acquire(later)["cached"])
         self.assertEqual(self.adapter.find_messages.call_count, 2)
 
+    def test_shared_preparation_refresh_bypasses_only_the_shared_mail_cache(self):
+        shared = replace(self.workspace, shared=True)
+        shared.create()
+        self.acquire(shared)
+        later = replace(shared, run_id="later", launch_id="second")
+        (self.root / "runs").mkdir()
+        (self.root / "runs/second.json").write_text(
+            json.dumps(
+                {
+                    "variant": "_shared",
+                    "shared_preparation": True,
+                    "refresh_shared": True,
+                }
+            )
+        )
+        self.assertFalse(self.acquire(later)["cached"])
+        consumer = replace(later, run_id="consumer", launch_id="third")
+        self.assertTrue(self.acquire(consumer)["cached"])
+        self.assertEqual(self.adapter.find_messages.call_count, 2)
+
     def test_logical_mail_resolves_metadata_without_exposing_body_as_an_input(self):
         result = self.acquire()
         store = ArtifactStore(self.root)

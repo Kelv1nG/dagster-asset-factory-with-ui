@@ -540,6 +540,33 @@ test('retrying a blocked report from history opens its definition instead of bat
   } finally { app.close(); }
 });
 
+test('batch history shows a shared failure once and retries only the blocked accounts', async () => {
+  const app = await openApp(undefined, undefined, undefined, { variants: ['A', 'B'] });
+  try {
+    await app.click('#run');
+    const [batch] = app.batches;
+    const prep = { report_id: 'monthly_sales', location: 'local', status: 'RUNNING', launch_id: 'shared' };
+    batch.preparations = [prep];
+    await app.poll();
+    const details = app.byId('batch-details');
+    assert.match(details.textContent, /Preparing shared assets/);
+    assert.match(details.textContent, /2 total/);
+    prep.status = 'FAILURE';
+    prep.error = 'Shared workbook is missing';
+    batch.status = 'COMPLETE';
+    for (const item of batch.items) Object.assign(item, { status: 'FAILURE', blocked_by_shared: true });
+    await app.poll();
+    assert.equal(details.textContent.match(/Shared workbook is missing/g)?.length, 1);
+    assert.equal(details.textContent.match(/Blocked by shared assets/g)?.length, 2);
+    assert.match(details.textContent, /View shared run/);
+    await app.click('#retry-batch');
+    await app.click('#submit-batch');
+    const retry = app.calls.filter(call => call.url === '/api/run-batches' && call.options.method === 'POST').at(-1);
+    assert.deepEqual(JSON.parse(retry.options.body).reports[0].variants, ['A', 'B']);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
 test('queues all variants by default and retries only the failed variant', async () => {
   const app = await openApp(undefined, undefined, undefined, { variants: ['A', 'B', 'C'] });
   try {

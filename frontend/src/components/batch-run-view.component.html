@@ -53,6 +53,23 @@
       @if (batch.error) {
         <p class="batch-error" role="status">{{ batch.error }}</p>
       }
+      @for (prep of batch.preparations || []; track prep.location + '/' + prep.report_id) {
+        <div class="shared-preparation" role="status">
+          <strong>{{ title(prep.report_id) }} · {{ title(prep.location) }}</strong>
+          @switch (prep.status) {
+            @case ('WAITING') { <span>Waiting to prepare shared assets</span> }
+            @case ('SUCCESS') { <span>{{ prep.launch_id ? 'Shared assets ready' : 'Shared assets reused' }}</span> }
+            @case ('CANCELED') { <span>Shared preparation canceled</span> }
+            @case ('FAILURE') { <span>Shared assets unavailable</span> }
+            @case ('INTERRUPTED') { <span>Shared preparation interrupted</span> }
+            @default { <span>{{ prep.refresh_shared ? 'Refreshing shared assets' : 'Preparing shared assets' }}</span> }
+          }
+          @if (prep.launch_id && ['SUCCESS', 'FAILURE', 'CANCELED', 'INTERRUPTED'].includes(prep.status)) {
+            <button class="link-button" type="button" (click)="onrun(prep.launch_id)">View shared run</button>
+          }
+          @if (prep.error) { <div class="item-error">{{ prep.error }}</div> }
+        </div>
+      }
       <div class="table-scroll">
         <table>
           <thead
@@ -65,7 +82,7 @@
                   @if (item.variant) { <div>Variant {{ item.variant }}</div> }
                 </td>
                 <td>{{ title(item.location) }}</td>
-                <td>{{ statusLabels[item.status] || item.status }}</td>
+                <td>{{ item.blocked_by_shared ? 'Blocked by shared assets' : (statusLabels[item.status] || item.status) }}</td>
                 <td>
                   @if (item.reused_shared?.length) {
                     <div [title]="item.reused_shared.join(', ')">{{ item.reused_shared.length }} shared assets reused</div>

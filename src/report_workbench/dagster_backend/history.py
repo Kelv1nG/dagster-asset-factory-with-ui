@@ -199,6 +199,8 @@ class RunProjection:
                             )
             shared = shared_ids(entry.get("configuration", {}))
             for common in [True, False] if shared else [False]:
+                if common and entry.get("shared_consumer"):
+                    continue
                 if shared and not common and entry.get("variant") == SHARED:
                     continue
                 path = self.path({**entry, "variant": SHARED} if common else entry)

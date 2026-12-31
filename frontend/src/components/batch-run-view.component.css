@@ -36,3 +36,17 @@ select {
   overflow-wrap: anywhere;
   max-width: 42ch;
 }
+.shared-preparation {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+}
+.shared-preparation .item-error {
+  color: var(--danger);
+  flex-basis: 100%;
+  max-width: none;
+}

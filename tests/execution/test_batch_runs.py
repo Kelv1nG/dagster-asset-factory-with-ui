@@ -7,7 +7,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 import yaml
@@ -205,6 +205,92 @@ class BatchRunsTest(unittest.TestCase):
             [call[2] for call in self.calls[1:]],
         )
         self.assertTrue(batch["items"][1]["error"])
+
+    def shared_batch(self, *, mixed=False):
+        draft = self.workspace.report("monthly_sales")
+        config = draft["configuration"]
+        config["variants"] = ["A", "B"]
+        config["sources"]["sales_pack"]["scope"] = "shared"
+        config["steps"] = {"raw": config["steps"]["raw"]}
+        draft["sql"] = {}
+        self.workspace.save("monthly_sales", draft)
+        reports = [
+            {"report_id": "monthly_sales", "location": "local", "refresh_shared": True}
+        ]
+        if mixed:
+            reports.append({"report_id": "single_row_report", "location": "local"})
+        return self.workspace.batch_runs.create(uuid4(), "2026-10", reports)
+
+    def test_failed_preparation_blocks_its_variants_and_continues_next_report(self):
+        batch = self.shared_batch(mixed=True)
+        _, _, launch_id, _, keys = self.wait_for_launch(0)
+        self.assertEqual(keys, (("monthly_sales", "sources", "sales_pack"),))
+        self.assertEqual(self.variants, ["_shared"])
+        self.finish("native-0", "FAILURE")
+        self.assertEqual(self.wait_for_launch(1)[0], "single_row_report")
+        self.finish("native-1")
+        done = self.wait_for_batch(batch["id"], lambda b: b["status"] == "COMPLETE")
+        (prep,) = done["preparations"]
+        self.assertEqual(prep["launch_id"], launch_id)
+        self.assertEqual(prep["status"], "FAILURE")
+        self.assertTrue(prep["error"])
+        self.assertEqual(prep["shared_versions"], {})
+        for item in done["items"][:2]:
+            self.assertTrue(item["blocked_by_shared"])
+            self.assertIsNone(item["launch_id"])
+            self.assertEqual(item["status"], "FAILURE")
+            self.assertNotIn("refresh_shared", item)
+        self.assertEqual(done["items"][2]["status"], "SUCCESS")
+        self.assertEqual(self.variants, ["_shared", None])
+        self.assertFalse(self.workspace.busy())
+
+    def test_preparation_waits_for_final_events_before_verifying_outputs(self):
+        batches = self.workspace.batch_runs
+        with patch.object(batches, "start"):
+            batch = self.shared_batch()
+        batches._advance(batch)
+        self.finish("native-0")
+        self.api.events.return_value = EventPage([], "more", True)
+        with patch.object(self.workspace.execution, "verify_preparation") as verify:
+            batches._advance(self.get_batch(batch["id"]))
+            pending = self.get_batch(batch["id"])
+            verify.assert_not_called()
+            self.assertEqual(pending["preparations"][0]["status"], "RUNNING")
+            self.assertTrue(all(row["status"] == "WAITING" for row in pending["items"]))
+            self.api.events.return_value = EventPage([], "last", False)
+            batches._advance(pending)
+            verify.assert_called_once()
+            self.assertTrue(verify.call_args.args[0]["events_complete"])
+        self.assertEqual(self.variants, ["_shared"])
+
+    def test_preparation_requires_verified_outputs_even_after_native_success(self):
+        batch = self.shared_batch()
+        self.wait_for_launch(0)
+        self.finish("native-0")
+        done = self.wait_for_batch(batch["id"], lambda b: b["status"] == "COMPLETE")
+        self.assertIn("Shared inputs", done["preparations"][0]["error"])
+        self.assertEqual(self.variants, ["_shared"])
+        self.assertTrue(all(row["blocked_by_shared"] for row in done["items"]))
+
+    def test_restart_reconciles_ambiguous_shared_refresh_without_repeating_it(self):
+        self.lose_launch = True
+        self.api.find_launch.side_effect = None
+        self.api.find_launch.return_value = []
+        batch = self.shared_batch()
+        launch_id = self.wait_for_launch(0)[2]
+        self.workspace.close()
+        self.api.find_launch.side_effect = self.find_launch
+        self.workspace = Workspace(self.workspace.root)
+        self.addCleanup(self.workspace.close)
+        self.workspace.execution.api = self.api
+        resumed = self.workspace.batch_runs.resume(batch["id"])
+        assert resumed
+        self.assertEqual(resumed["preparations"][0]["launch_id"], launch_id)
+        self.finish("native-0", "CANCELED")
+        done = self.wait_for_batch(batch["id"], lambda b: b["status"] == "COMPLETE")
+        self.assertEqual(done["preparations"][0]["status"], "CANCELED")
+        self.assertTrue(all(row["blocked_by_shared"] for row in done["items"]))
+        self.assertEqual(self.variants, ["_shared"])
 
     def test_expands_all_variants_and_retries_only_the_failed_variant(self):
         draft = self.workspace.report("monthly_sales")

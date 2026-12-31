@@ -25,6 +25,66 @@ def example():
 
 
 class SharingTest(unittest.TestCase):
+    def test_preparation_rebuilds_only_stale_shared_branches(self):
+        import tempfile
+        from pathlib import Path
+
+        import duckdb
+
+        from report_workbench.dagster_backend.freshness import shared_selection
+        from report_workbench.execution.sql_checks import table_signature
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            directory = root / "workspaces/sales/2026-10/_shared"
+            directory.mkdir(parents=True)
+            shared = {"scope": "shared", "type": "dbt_table"}
+            config = {
+                "steps": {
+                    "raw": shared,
+                    "clean": {**shared, "depends_on": ["raw"]},
+                    "separate": shared,
+                    "account": {"type": "dbt_table", "depends_on": ["clean"]},
+                }
+            }
+            scope = {
+                "report_location": "local",
+                "report_id": "sales",
+                "month": "2026-10",
+            }
+            versions = {"raw": "r1", "clean": "c1", "separate": "s1"}
+            state = {"nodes": dict.fromkeys(versions, "SUCCESS"), "validated": {}}
+            context = {
+                "configuration": config,
+                "node_revisions": dict.fromkeys(versions, "original"),
+            }
+            with duckdb.connect(str(directory / "data.duckdb")) as db:
+                for name, version in versions.items():
+                    table = "main." + name
+                    db.execute(f"CREATE TABLE {table} AS SELECT 1 AS n")
+                    state["validated"][name] = {
+                        "revision": "original",
+                        "version": version,
+                        "table": table,
+                        "inputs": {"raw": "r1"} if name == "clean" else {},
+                        "fingerprint": table_signature(db, table)[1],
+                    }
+
+            def plan(refresh=False):
+                selection, reused = shared_selection(
+                    root, scope, state, context, refresh=refresh, prepare_only=True
+                )
+                return selection.asset_ids, reused
+
+            self.assertEqual(plan(), ((), versions))
+            self.assertEqual(plan(True), (("raw", "clean", "separate"), {}))
+            context["node_revisions"]["clean"] = "changed"
+            self.assertEqual(plan(), (("clean",), {"raw": "r1", "separate": "s1"}))
+            context["node_revisions"]["clean"] = "original"
+            with duckdb.connect(str(directory / "data.duckdb")) as db:
+                db.execute("UPDATE main.raw SET n = 2")
+            self.assertEqual(plan(), (("raw", "clean"), {"separate": "s1"}))
+
     def test_scope(self):
         config = example()
         validate_sharing(config)
@@ -209,11 +269,15 @@ class SharingTest(unittest.TestCase):
                 workspace.close()
 
     def test_batch_refresh_once_and_shared_files_visible(self):
+        import json
         import tempfile
         import time
         import uuid
         from pathlib import Path
+        from unittest.mock import patch
 
+        from report_workbench.dagster_backend.freshness import SharedInputsChanged
+        from report_workbench.execution.asset_factory import _verify_consumer
         from tests.report_helpers import SeededWorkspace
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -249,11 +313,68 @@ class SharingTest(unittest.TestCase):
                 self.assertEqual(
                     [first["status"], second["status"]], ["SUCCESS", "SUCCESS"], batch
                 )
-                self.assertEqual(first["reused_shared"], [])
+                (preparation,) = batch["preparations"]
+                self.assertEqual(preparation["status"], "SUCCESS")
+                self.assertEqual(
+                    preparation["shared_versions"], first["shared_versions"]
+                )
+                self.assertEqual(first["reused_shared"], ["source:sales_pack"])
+                journals = workspace.execution.entries()
+                self.assertEqual(len(journals), 3)
+                (refresh,) = [
+                    entry for entry in journals if entry.get("refresh_shared")
+                ]
+                self.assertEqual(refresh["variant"], "_shared")
+                self.assertEqual(refresh["id"], preparation["launch_id"])
+                self.assertEqual(refresh["resolved_asset_ids"], ["source:sales_pack"])
+                for entry in journals:
+                    self.assertEqual(entry["snapshot_id"], preparation["snapshot_id"])
+                    if entry["variant"] != "_shared":
+                        self.assertEqual(entry["resolved_asset_ids"], ["raw"])
                 self.assertEqual(second["reused_shared"], ["source:sales_pack"])
                 self.assertEqual(first["shared_versions"], second["shared_versions"])
                 files = workspace.outputs(report, "2026-10", variant="B")
                 self.assertEqual({item["variant"] for item in files}, {"_shared", "B"})
+
+                # Reopen without a running watcher so the next batch can be
+                # advanced one step at a time, including the gap before A.
+                workspace.close()
+                workspace = SeededWorkspace(root)
+                batches = workspace.batch_runs
+                with patch.object(batches, "start"):
+                    cached = batches.create(
+                        uuid.uuid4(),
+                        "2026-10",
+                        [{"report_id": report, "location": "local"}],
+                    )
+                batches._advance(cached)
+                cached = batches.get(cached["id"])
+                assert cached
+                (ready,) = cached["preparations"]
+                self.assertEqual(ready["status"], "SUCCESS")
+                self.assertIsNone(ready["launch_id"])
+                self.assertEqual(
+                    ready["shared_versions"], preparation["shared_versions"]
+                )
+                self.assertEqual(len(workspace.execution.entries()), 3)
+                # A different generation must fail both the worker-side
+                # verification and admission without rebuilding the source.
+                consumer = next(row for row in journals if row["variant"] == "A")
+                projection = workspace.execution.projection
+                path = projection.path(refresh)
+                state = projection.read(refresh)
+                state["validated"]["source:sales_pack"]["version"] = "changed"
+                path.write_text(json.dumps(state), encoding="utf-8")
+                with self.assertRaises(SharedInputsChanged):
+                    _verify_consumer(root, consumer)
+                batches._advance(cached)
+                blocked = batches.get(cached["id"])
+                assert blocked
+                self.assertEqual(blocked["status"], "COMPLETE")
+                self.assertTrue(
+                    all(row["blocked_by_shared"] for row in blocked["items"])
+                )
+                self.assertEqual(len(workspace.execution.entries()), 3)
             finally:
                 workspace.close()
 

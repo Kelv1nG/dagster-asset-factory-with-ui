@@ -339,8 +339,12 @@ an upstream file, mailbox or API has changed outside Workbench. See
 
 When **All variants** is selected, use **View variant** to inspect a
 particular variant's current asset statuses and files. Run history shows
-the period and variant for each run. If a batch completes with failures,
-**Retry failed** opens a review containing only those failed combinations.
+the period and variant for each run. Batch history shows shared preparation
+separately from the variant count. **Shared assets reused** means no shared
+run was needed. Use **View shared run** to inspect a completed preparation.
+If preparation fails, the shared error appears once and affected rows show
+**Blocked by shared assets**. **Retry failed** opens a review containing
+only failed and blocked combinations.
 
 ## Output folders and report periods
 
