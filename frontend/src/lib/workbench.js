@@ -33,6 +33,7 @@ export function createWorkbench() {
     revision: null,
     conflict: false,
     foldersOpen: false,
+    executionSettingsOpen: false,
     config: null,
     inferredCheckInputs: {},
     checkErrors: {},
@@ -918,6 +919,13 @@ export function createWorkbench() {
     reload() {
       if (model.dirty && !confirm('Discard your unsaved changes and reload this report?')) return;
       return perform(() => loadReport(model.reportId, model.reportLocation));
+    },
+    configureExecution(settings) {
+      return perform(async () => {
+        model.workspace.execution_settings = await api('/api/settings/execution', 'PUT', settings);
+        model.executionSettingsOpen = false;
+        toast('Execution settings saved for new batches.');
+      });
     },
     configureFolders(settings) {
       if (model.dirty && !confirm('Discard unsaved changes and switch report folders?')) return;

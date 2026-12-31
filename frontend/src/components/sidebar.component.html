@@ -58,6 +58,16 @@
   <div class="sidebar-footer">
     <button
       class="theme-toggle"
+      id="execution-settings"
+      [disabled]="!workspace?.execution_settings || working"
+      (click)="onexecution()"
+      title="Execution settings"
+      aria-label="Execution settings"
+    >
+      <wb-icon name="sliders"></wb-icon><span>Execution settings</span>
+    </button>
+    <button
+      class="theme-toggle"
       id="report-folders"
       [disabled]="createBusy"
       (click)="onfolders($event)"

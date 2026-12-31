@@ -1,0 +1,32 @@
+<dialog #dialog id="execution-settings-dialog" aria-labelledby="execution-title" (cancel)="cancel($event)">
+  <form id="execution-settings-form" (ngSubmit)="submit()">
+    <h2 id="execution-title">Execution settings</h2>
+    <p>New batches in this workspace save these limits. Running and paused batches keep their original settings.</p>
+    <label class="field">
+      Maximum concurrent runs
+      <input id="max-concurrent-runs" name="runs" type="number" required min="1" max="8" step="1"
+        [(ngModel)]="draft.max_concurrent_runs" [disabled]="busy"
+        [attr.aria-invalid]="!valid(draft.max_concurrent_runs)" />
+      <small>Report variants that can run at the same time.</small>
+    </label>
+    <label class="field">
+      Maximum concurrent Outlook operations
+      <input id="max-concurrent-outlook" name="outlook" type="number" required min="1" max="8" step="1"
+        [(ngModel)]="draft.max_concurrent_outlook" [disabled]="busy"
+        [attr.aria-invalid]="!valid(draft.max_concurrent_outlook)" />
+      <small>Simultaneous mailbox searches and captures. Start with 1.</small>
+    </label>
+    <p class="workspace-note">Use whole numbers from 1 to 8. This version still runs variants sequentially. Saving limits prepares new batches for parallel execution.</p>
+    @if (!validLimits) {
+      <div class="notice" role="alert">Enter a whole number from 1 to 8 for each limit.</div>
+    } @else if (error) {
+      <div class="notice" role="alert">{{ error }}</div>
+    }
+    <div class="actions">
+      <button type="button" class="button secondary" [disabled]="busy" (click)="cancel($event)">Cancel</button>
+      <button id="save-execution-settings" class="button primary" type="submit" [disabled]="busy || !validLimits">
+        {{ busy ? 'Saving…' : 'Save settings' }}
+      </button>
+    </div>
+  </form>
+</dialog>

@@ -20,6 +20,7 @@ import { AssetsViewComponent } from './components/assets-view.component';
 import { NodeSettingsComponent } from './components/node-settings.component';
 import { NameDialogComponent } from './components/name-dialog.component';
 import { ReportFoldersComponent } from './components/report-folders.component';
+import { ExecutionSettingsComponent } from './components/execution-settings.component';
 import { ReportOutputSettingsComponent } from './components/report-output-settings.component';
 import { PeriodPickerComponent } from './components/period-picker.component';
 import { FocusHeadingDirective } from './editor-directives';
@@ -43,6 +44,7 @@ import { FocusHeadingDirective } from './editor-directives';
     NodeSettingsComponent,
     NameDialogComponent,
     ReportFoldersComponent,
+    ExecutionSettingsComponent,
     ReportOutputSettingsComponent,
     PeriodPickerComponent,
     FocusHeadingDirective,
@@ -245,6 +247,11 @@ export class AppComponent implements AfterViewInit, DoCheck, OnDestroy {
   handleSidebarFolders = () => {
     this.workbench.notify();
     this.model.foldersOpen = true;
+  };
+
+  openExecutionSettings = () => {
+    this.workbench.notify();
+    this.model.executionSettingsOpen = true;
   };
 
   handleReportsViewSelect = (reports: any) => {
