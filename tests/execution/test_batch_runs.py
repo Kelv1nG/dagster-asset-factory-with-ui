@@ -12,6 +12,7 @@ from uuid import uuid4
 
 import yaml
 
+from report_workbench.dagster_backend.freshness import SharedInputsChanged
 from report_workbench.dagster_backend.graphql import DagsterApi
 from report_workbench.dagster_backend.models import (
     EngineUnavailable,
@@ -19,6 +20,8 @@ from report_workbench.dagster_backend.models import (
     LogPage,
     NativeRun,
 )
+from report_workbench.execution.batches import _variant_limit
+from report_workbench.execution.settings import ExecutionSettings
 from tests.report_helpers import SeededWorkspace as Workspace
 from tests.support.api import http
 
@@ -32,6 +35,7 @@ class BatchRunsTest(unittest.TestCase):
         self.api = Mock(spec=DagsterApi)
         self.calls = []
         self.variants = []
+        self.max_active = 1
         self.statuses = {}
         self.changed = threading.Condition()
         self.lose_launch = False
@@ -47,8 +51,8 @@ class BatchRunsTest(unittest.TestCase):
         self, prepared, launch_id, month, keys, *, variant=None, parent_launch=None
     ):
         with self.changed:
-            if any(status == "STARTED" for status in self.statuses.values()):
-                raise AssertionError("Dagster was asked to run two jobs concurrently")
+            if list(self.statuses.values()).count("STARTED") >= self.max_active:
+                raise AssertionError("Dagster was asked to exceed the run limit")
             native_id = f"native-{len(self.calls)}"
             self.statuses[native_id] = "STARTED"
             self.calls.append(
@@ -272,6 +276,52 @@ class BatchRunsTest(unittest.TestCase):
         self.assertEqual(self.variants, ["_shared"])
         self.assertTrue(all(row["blocked_by_shared"] for row in done["items"]))
 
+    def test_changed_pin_never_discards_an_already_submitted_sibling(self):
+        batches = self.workspace.batch_runs
+        service = self.workspace.execution
+        with patch.object(batches, "start"):
+            batch = self.shared_batch()
+        service.loaded_snapshot = "prepared"
+        pins = {
+            "snapshot_id": "prepared",
+            "shared_assets": ["source:sales_pack"],
+            "shared_versions": {"source:sales_pack": "v1"},
+        }
+        with patch.object(
+            service,
+            "launch",
+            side_effect=[
+                {**pins, "status": "SUCCESS", "events_complete": True},
+                {**pins, "status": "QUEUED", "submission_state": "unknown"},
+                SharedInputsChanged("Shared inputs changed"),
+            ],
+        ) as launch:
+            batches._advance(batch)
+            batches._advance(self.get_batch(batch["id"]))
+        pending = self.get_batch(batch["id"])
+        submitted, blocked = pending["items"]
+        self.assertEqual(submitted["status"], "STARTING")
+        self.assertEqual(
+            submitted["launch_id"], launch.call_args_list[1].kwargs["launch_id"]
+        )
+        self.assertTrue(blocked["blocked_by_shared"])
+        self.assertIsNone(blocked["launch_id"])
+        self.assertTrue(self.workspace.busy())
+        with patch.object(
+            service,
+            "run",
+            return_value={
+                **pins,
+                "status": "SUCCESS",
+                "events_complete": True,
+            },
+        ) as reconcile:
+            batches._advance(pending)
+        reconcile.assert_called_once_with(submitted["launch_id"])
+        done = self.get_batch(batch["id"])
+        self.assertEqual(done["status"], "COMPLETE")
+        self.assertEqual(done["items"][0]["shared_versions"], pins["shared_versions"])
+
     def test_restart_reconciles_ambiguous_shared_refresh_without_repeating_it(self):
         self.lose_launch = True
         self.api.find_launch.side_effect = None
@@ -292,7 +342,211 @@ class BatchRunsTest(unittest.TestCase):
         self.assertTrue(all(row["blocked_by_shared"] for row in done["items"]))
         self.assertEqual(self.variants, ["_shared"])
 
+    def variant_batch(self, limit=3, *, mixed=False):
+        self.max_active = limit
+        draft = self.workspace.report("monthly_sales")
+        draft["configuration"]["variants"] = list("ABCDE")
+        self.workspace.save("monthly_sales", draft)
+        batches = self.workspace.batch_runs
+        batches.configure(
+            ExecutionSettings(max_concurrent_runs=limit, max_concurrent_outlook=1)
+        )
+        reports = [{"report_id": "monthly_sales", "location": "local"}]
+        if mixed:
+            reports.append({"report_id": "single_row_report", "location": "local"})
+        return batches.create(uuid4(), "2026-10", reports)
+
+    def test_refills_free_slots_out_of_order_and_waits_before_switching_reports(self):
+        batch = self.variant_batch(mixed=True)
+        self.wait_for_launch(2)
+        self.assertEqual(self.variants, list("ABC"))
+        self.assertEqual(self.api.reload_location.call_count, 1)
+        self.finish("native-1", "FAILURE")
+        self.wait_for_launch(3)
+        self.assertEqual(self.variants, list("ABCD"))
+        self.assertEqual(self.statuses["native-0"], "STARTED")
+        self.assertEqual(self.statuses["native-2"], "STARTED")
+        self.workspace.execution.cancel(self.calls[2][2])
+        self.wait_for_launch(4)
+        self.api.terminate.assert_called_once_with("native-2")
+        self.assertEqual(self.variants, list("ABCDE"))
+        self.finish("native-3")
+        self.finish("native-4")
+        pending = self.wait_for_batch(
+            batch["id"], lambda b: b["items"][4]["status"] == "SUCCESS"
+        )
+        self.assertEqual(pending["items"][5]["status"], "WAITING")
+        self.assertEqual(self.api.reload_location.call_count, 1)
+        self.finish("native-0")
+        self.assertEqual(self.wait_for_launch(5)[0], "single_row_report")
+        self.assertEqual(self.api.reload_location.call_count, 2)
+        self.finish("native-5")
+        done = self.wait_for_batch(batch["id"], lambda b: b["status"] == "COMPLETE")
+        self.assertEqual(
+            [r["status"] for r in done["items"]],
+            ["SUCCESS", "FAILURE", "CANCELED", "SUCCESS", "SUCCESS", "SUCCESS"],
+        )
+        self.assertEqual(len({r["snapshot_id"] for r in done["items"][:5]}), 1)
+        self.assertEqual(len({r["launch_id"] for r in done["items"]}), 6)
+
+    def test_only_per_variant_mail_requires_serial_execution(self):
+        limits = ExecutionSettings(max_concurrent_runs=3, max_concurrent_outlook=2)
+        shared = {"scope": "shared", "outlook": {}}
+        config = {"sources": {"shared_mail": shared}}
+        self.assertEqual(_variant_limit(config, limits), 3)
+        config["sources"]["account_mail"] = {"outlook": {}}
+        self.assertEqual(_variant_limit(config, limits), 1)
+
+    def test_ambiguous_render_keeps_its_slot_while_siblings_advance(self):
+        batches = self.workspace.batch_runs
+        with patch.object(batches, "start"):
+            batch = self.variant_batch(2)
+
+        def advance():
+            batches._advance(self.get_batch(batch["id"]))
+            return self.get_batch(batch["id"])
+
+        advance()
+        self.api.events.side_effect = lambda run_id, cursor: EventPage(
+            [
+                {
+                    "step_key": "monthly_sales__summary",
+                    "event_type": "STEP_FAILURE",
+                    "time": 1,
+                }
+            ]
+            if run_id == "native-0" and not cursor
+            else [],
+            "end",
+            False,
+        )
+        self.lose_launch = True
+        self.api.find_launch.side_effect = None
+        self.api.find_launch.return_value = []
+        self.finish("native-0", "FAILURE")
+        rendering = advance()
+        self.assertEqual(self.variants, ["A", "B", "A"])
+        self.assertEqual(
+            self.api.launch.call_args.kwargs["parent_launch"], self.calls[0][2]
+        )
+        self.assertEqual(rendering["items"][0]["status"], "RUNNING")
+        self.lose_launch = False
+        self.finish("native-1")
+        advance()
+        self.assertEqual(self.variants, ["A", "B", "A", "C"])
+        self.api.find_launch.side_effect = self.find_launch
+        self.finish("native-2")
+        after_render = advance()
+        self.assertEqual(after_render["items"][0]["status"], "FAILURE")
+        self.assertEqual(self.variants, ["A", "B", "A", "C", "D"])
+        self.finish("native-3")
+        self.finish("native-4")
+        advance()
+        self.finish("native-5")
+        self.assertEqual(advance()["status"], "COMPLETE")
+        self.assertEqual(self.variants, ["A", "B", "A", "C", "D", "E"])
+        self.assertEqual(self.api.reload_location.call_count, 1)
+
+    def test_nonshared_batch_keeps_snapshot_after_all_active_slots_drain(self):
+        batches = self.workspace.batch_runs
+        with patch.object(batches, "start"):
+            batch = self.variant_batch(1)
+        batches._advance(batch)
+        self.finish("native-0")
+        with patch.object(
+            self.workspace.execution.catalog,
+            "prepare",
+            return_value=Mock(snapshot_id="changed"),
+        ):
+            batches._advance(self.get_batch(batch["id"]))
+        done = self.get_batch(batch["id"])
+        self.assertEqual(done["status"], "COMPLETE")
+        self.assertEqual(done["items"][0]["status"], "SUCCESS")
+        for row in done["items"][1:]:
+            self.assertEqual(row["status"], "FAILURE")
+            self.assertIn("snapshot changed", row["error"])
+        self.assertEqual(self.variants, ["A"])
+
+    def test_active_delivery_reserves_final_and_partial_paths(self):
+        batches = self.workspace.batch_runs
+        with patch.object(batches, "start"):
+            batch = self.variant_batch(2)
+        with patch(
+            "report_workbench.dagster_backend.execution.delivery_destinations",
+            side_effect=[
+                {"report": {"path": "first.xlsx", "partial_path": "shared.xlsx"}},
+                {"report": {"path": "shared.xlsx"}},
+                {},
+                {},
+                {},
+            ],
+        ):
+            batches._advance(batch)
+        result = self.get_batch(batch["id"])
+        self.assertEqual(self.variants, ["A", "C"])
+        self.assertEqual(result["items"][1]["status"], "FAILURE")
+        self.assertIn("delivery path", result["items"][1]["error"])
+
+    def test_legacy_batch_with_saved_limits_stays_sequential(self):
+        batches = self.workspace.batch_runs
+        with patch.object(batches, "start"):
+            batch = self.variant_batch()
+        self.max_active = 1
+        for row in batch["items"]:
+            del row["run_limit"]
+        batches._write(batch)
+        for i, variant in enumerate("ABCDE"):
+            batches._advance(self.get_batch(batch["id"]))
+            self.assertEqual(self.variants, list("ABCDE")[: i + 1])
+            self.assertEqual(self.variants[-1], variant)
+            self.finish(f"native-{i}")
+        batches._advance(self.get_batch(batch["id"]))
+        self.assertEqual(self.get_batch(batch["id"])["status"], "COMPLETE")
+
+    def test_restart_reconciles_every_unknown_launch_and_keeps_original_limit(self):
+        self.lose_launch = True
+        self.api.find_launch.side_effect = None
+        self.api.find_launch.return_value = []
+        batch = self.variant_batch(2)
+        self.wait_for_launch(1)
+        self.workspace.close()
+        self.lose_launch = False
+        self.api.find_launch.side_effect = self.find_launch
+        self.workspace = Workspace(self.workspace.root)
+        self.addCleanup(self.workspace.close)
+        self.workspace.execution.api = self.api
+        self.workspace.start_engine()
+        paused = self.wait_for_batch(
+            batch["id"],
+            lambda b: all(row["status"] == "RUNNING" for row in b["items"][:2]),
+        )
+        self.assertEqual(paused["status"], "PAUSED")
+        self.assertEqual(
+            [row["launch_id"] for row in paused["items"][:2]],
+            [call[2] for call in self.calls],
+        )
+        self.finish("native-1")
+        self.finish("native-0")
+        self.wait_for_batch(
+            batch["id"],
+            lambda b: all(row["status"] == "SUCCESS" for row in b["items"][:2]),
+        )
+        self.assertEqual(self.variants, ["A", "B"])
+        self.workspace.batch_runs.configure(
+            ExecutionSettings(max_concurrent_runs=1, max_concurrent_outlook=1)
+        )
+        self.workspace.batch_runs.resume(batch["id"])
+        self.wait_for_launch(3)
+        self.assertEqual(self.variants, list("ABCD"))
+        self.finish("native-3")
+        self.wait_for_launch(4)
+        self.finish("native-2")
+        self.finish("native-4")
+        self.wait_for_batch(batch["id"], lambda b: b["status"] == "COMPLETE")
+        self.assertEqual(self.variants, list("ABCDE"))
+
     def test_expands_all_variants_and_retries_only_the_failed_variant(self):
+        self.max_active = 3
         draft = self.workspace.report("monthly_sales")
         draft["configuration"]["variants"] = ["A", "B", "C"]
         self.workspace.save("monthly_sales", draft)
@@ -380,6 +634,9 @@ class BatchRunsTest(unittest.TestCase):
         self.assertIsNone(batch["items"][1]["launch_id"])
 
     def test_restart_reconciles_the_same_native_run_and_pauses_waiting_items(self):
+        self.workspace.batch_runs.configure(
+            ExecutionSettings(max_concurrent_runs=1, max_concurrent_outlook=1)
+        )
         draft = self.workspace.report("monthly_sales")
         draft["configuration"]["variants"] = ["A", "B"]
         self.workspace.save("monthly_sales", draft)

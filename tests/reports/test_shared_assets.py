@@ -268,6 +268,81 @@ class SharingTest(unittest.TestCase):
             finally:
                 workspace.close()
 
+    def test_batch_dbt_consumers_publish_isolated_variant_workbooks(self):
+        import tempfile
+        import time
+        from pathlib import Path
+        from uuid import uuid4
+
+        from openpyxl import Workbook, load_workbook
+
+        from tests.report_helpers import SeededWorkspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            workspace = SeededWorkspace(root)
+            try:
+                report = "monthly_sales"
+                template = Workbook()
+                template.active.append(
+                    [
+                        "{{ processed.regional_sales[0].account }}",
+                        "{{ processed.regional_sales[0].rows_read }}",
+                    ]
+                )
+                template.save(workspace.report_path(report) / "template.xlsx")
+                template.close()
+                draft = workspace.report(report)
+                config = draft["configuration"]
+                config["variants"] = ["A", "B"]
+                config["sources"]["sales_pack"]["scope"] = "shared"
+                config["steps"] = {
+                    key: config["steps"][key] for key in ("raw", "summary", "report")
+                }
+                config["steps"]["raw"]["scope"] = "shared"
+                config["steps"]["report"]["depends_on"] = ["summary"]
+                draft["sql"] = {
+                    "summary": """select '{{ var("variant") }}' as account,
+                    count(*) as rows_read from inputs.sales"""
+                }
+                workspace.save(report, draft)
+                batches = workspace.batch_runs
+                batch = batches.create(
+                    uuid4(), "2026-10", [{"report_id": report, "location": "local"}]
+                )
+                deadline = time.monotonic() + 240
+                while batch["status"] != "COMPLETE" and time.monotonic() < deadline:
+                    time.sleep(0.3)
+                    batch = batches.get(batch["id"])
+                    assert batch is not None
+                counts = []
+                for item in batch["items"]:
+                    self.assertEqual(item["status"], "SUCCESS", batch)
+                    self.assertEqual(
+                        item["shared_versions"],
+                        batch["preparations"][0]["shared_versions"],
+                    )
+                    variant = item["variant"]
+                    path = (
+                        root
+                        / "output"
+                        / report
+                        / "2026-10"
+                        / variant
+                        / "reports"
+                        / "monthly_sales.xlsx"
+                    )
+                    book = load_workbook(path, read_only=True)
+                    try:
+                        self.assertEqual(book.active["A1"].value, variant)
+                        counts.append(int(book.active["B1"].value))
+                    finally:
+                        book.close()
+                self.assertGreater(counts[0], 0)
+                self.assertEqual(counts[0], counts[1])
+            finally:
+                workspace.close()
+
     def test_batch_refresh_once_and_shared_files_visible(self):
         import json
         import tempfile

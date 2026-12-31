@@ -21,6 +21,8 @@ export class BatchRunViewComponent {
 
   @Input() onresume: any;
 
+  @Input() oncancel: any;
+
   @Input() onretry: any;
 
   @Input() onrun: any;

@@ -107,9 +107,11 @@ report into a managed code location and starts a worker for each attempt.
 The worker uses `in_process_executor` for its assets. dbt invokes child
 processes. The worker exits when the attempt ends.
 
-Each sandbox currently runs one job at a time. `POST /api/run-batches`
-queues reports and variants for one period. `BatchRuns` follows one active
-item and `ExecutionService.reserve()` enforces the workspace limit. The UI
+`POST /api/run-batches` queues reports and variants for one period.
+`BatchRuns` polls each occupied slot by launch ID and admits waiting variants
+in request order. Only distinct variants of the same report, location,
+snapshot and period can overlap. `ExecutionService.reserve()` enforces the
+limit while serializing submissions. The UI
 uses the private service's direct launcher. Changing `sandbox/dagster.yaml`
 for development does not change that limit. Closing the browser leaves the
 service and its batch running.
@@ -117,15 +119,21 @@ service and its batch running.
 The [execution settings](UI.md#execution-settings) API exposes both limits
 in `GET /api/workspace` under `execution_settings`. `PUT /api/settings/execution`
 requires both integer fields (`max_concurrent_runs` and `max_concurrent_outlook`).
-`BatchRuns.create()` freezes the pair with the request. Older journals without
-settings retain the single-run limit. An unreadable settings file triggers a
+`BatchRuns.create()` freezes the pair with the request. Each variant row
+records the effective `run_limit`. Older rows without that field and reports
+with per-variant Outlook searches use one slot. Shared Outlook searches
+finish in preparation and allow parallel consumers. An unreadable settings file triggers a
 workspace warning and conservative limits of 1 until the user saves again.
 
 Queued and running batches reserve the workspace between launches, blocking
 manual runs, report edits and output folder changes. Preparation reserves a
 location, report, period and variant under the execution lock. The launch
 journal retains ownership through uncertain submissions and cancellation.
-The scheduler still waits for all active runs to finish before advancing.
+The scheduler waits for final events and any render-only follow-up before
+releasing a slot. An independent failure frees that slot for the next variant.
+The next report waits until all active work for the current report finishes.
+Restart pauses new admissions while the service reconciles all outstanding
+launches. **Resume batch** continues waiting work with the original limits.
 
 ### Shared assets in a batch
 
@@ -148,8 +156,8 @@ their own databases. If preparation fails, the batch records the error once,
 marks waiting variants of that report `blocked_by_shared` and can continue
 with other reports. **Retry failed** includes blocked variants.
 
-Variants still run sequentially. See the [concurrency design](superpowers/specs/2026-12-31-variant-concurrency-design.md)
-and [Phase 2.3 checklist](todo/02.3-variant-concurrency.md) for scheduling work.
+See the [concurrency design](superpowers/specs/2026-12-31-variant-concurrency-design.md)
+and [Phase 2.3 checklist](todo/02.3-variant-concurrency.md) for Outlook and monitoring work.
 
 ### When you save
 

@@ -288,9 +288,9 @@ async function openApp(savedTheme, panelPreferences, viewport = { width: 1000, h
       if (url === '/api/runs/selection') result.resolved_asset_ids = result.asset_ids;
       result.report_location = result.location || 'local';
       runs.unshift({ ...result, nodes: {}, logs: [] });
-    } else if (url === '/api/runs/launch-one/cancel' && options.method === 'POST') {
-      runs[0].status = 'CANCELING';
-      result = runs[0];
+    } else if (url.startsWith('/api/runs/') && url.endsWith('/cancel') && options.method === 'POST') {
+      result = runs.find(({ id }) => id === url.split('/')[3]);
+      result.status = 'CANCELING';
     } else if (url === '/api/runs/launch-one/deliveries/report/retry' && options.method === 'POST') {
       result = runs[0].deliveries[0];
       Object.assign(result, { status: 'delivered', error: null });
@@ -536,6 +536,48 @@ test('retrying a blocked report from history opens its definition instead of bat
     await app.click('#retry-batch');
     await waitFor(() => app.byId('definition-preview'));
     assert.equal(app.byId('submit-batch'), null);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('canceling a batch variant targets its launch and leaves the other variant running', async () => {
+  const app = await openApp(undefined, undefined, undefined, { variants: ['A', 'B'] });
+  try {
+    await app.click('#run');
+    const [batch] = app.batches;
+    batch.status = 'RUNNING';
+    for (const item of batch.items) {
+      Object.assign(item, { launch_id: `launch-${item.variant}`, status: 'RUNNING', snapshot_id: 'saved' });
+      app.runs.push({ ...item, id: item.launch_id, batch_id: batch.id, backend: 'dagster-api',
+        month: batch.month, created_at: batch.created_at, nodes: {}, logs: [] });
+    }
+    await app.poll();
+    await app.click('#batch-details button[aria-label*="variant B"]');
+    assert.deepEqual(app.runs.map(run => run.status), ['RUNNING', 'CANCELING']);
+    assert.equal(app.calls.filter(({ url }) => url.endsWith('/cancel')).length, 1);
+    assert.equal(app.document.querySelector('#batch-details button[aria-label*="variant B"]').disabled, true);
+    assert.equal(app.document.querySelector('#batch-details button[aria-label*="variant A"]').disabled, false);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('shared preparation cancellation targets only the shared launch', async () => {
+  const app = await openApp(undefined, undefined, undefined, { variants: ['A', 'B'] });
+  try {
+    await app.click('#run');
+    const [batch] = app.batches;
+    const prep = { report_id: 'monthly_sales', location: 'local', status: 'RUNNING',
+      launch_id: 'shared', snapshot_id: 'saved', variant: '_shared' };
+    batch.preparations = [prep];
+    app.runs.push({ ...prep, id: 'shared', batch_id: batch.id, backend: 'dagster-api',
+      month: batch.month, created_at: batch.created_at, nodes: {}, logs: [] });
+    await app.poll();
+    const button = '#batch-details .shared-preparation button';
+    assert.match(app.document.querySelector(button).textContent, /all variants/);
+    await app.click(button);
+    assert.equal(app.document.querySelector(button).disabled, true);
+    assert.equal(app.runs[0].status, 'CANCELING');
+    assert.deepEqual(batch.items.map(row => row.status), ['WAITING', 'WAITING']);
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });
@@ -3583,6 +3625,7 @@ test('execution limits validate both fields, preserve canceled values and save i
   try {
     const runs = 'max-concurrent-runs', outlook = 'max-concurrent-outlook';
     await app.click('#execution-settings');
+    assert.match(app.byId('execution-settings-dialog').textContent, /Variants of one report can run together/);
     assert.equal(app.byId(runs).value, '3');
     assert.equal(app.byId(outlook).value, '1');
     for (const invalid of ['0', '1.5', '9', '']) {

@@ -97,6 +97,26 @@ export function createBatchRuns() {
       return accepted;
     },
     resume(record) { return update(() => api(`${batchPath(record.id)}/resume`, 'POST')); },
+    async cancel(launchId) {
+      if (state.working) return;
+      version += 1;
+      state.working = true;
+      state.error = '';
+      try {
+        const run = await api(`/api/runs/${encodeURIComponent(launchId)}/cancel`, 'POST');
+        const batch = this.selected;
+        const row = batch?.items.find((item) => item.launch_id === launchId)
+          || batch?.preparations?.find((prep) => prep.launch_id === launchId);
+        if (row) {
+          row.cancel_requested = true;
+          row.cancel_error = run.cancel_error;
+        }
+      } catch (error) {
+        state.error = error.message;
+      } finally {
+        state.working = false;
+      }
+    },
     select(id) {
       state.selectedId = id;
       state.error = '';

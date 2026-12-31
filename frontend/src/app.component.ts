@@ -319,6 +319,8 @@ export class AppComponent implements AfterViewInit, DoCheck, OnDestroy {
 
   resumeForView = this.batches.resume.bind(this.batches);
 
+  cancelBatchRunForView = this.batches.cancel.bind(this.batches);
+
   forwardRetryBatch = this.retryBatch.bind(this);
 
   openRunForView = this.batches.openRun.bind(this.batches);
