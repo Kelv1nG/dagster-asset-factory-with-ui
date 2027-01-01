@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from importlib import import_module
@@ -94,6 +94,41 @@ def _lock_slot(fd: int) -> bool:
     return True
 
 
+def _wait_path(root: Path, launch_id: str) -> Path:
+    return root / "state" / "outlook-slots" / f"waiting-{launch_id}.lock"
+
+
+def outlook_waiting(root: Path, launch_id: str) -> bool:
+    """A dead worker can leave a file behind, but cannot keep its lock."""
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", launch_id):
+        return False
+    try:
+        with _wait_path(root, launch_id).open("r+b") as marker:
+            return not _lock_slot(marker.fileno())
+    except (OSError, OutlookSearchError):
+        return False
+
+
+def _register_wait(notice: ExitStack, root: Path, launch_id: str) -> bool:
+    # Monitoring is best effort. Never prevent a search if a notice cannot be written.
+    path = _wait_path(root, launch_id)
+
+    def cleanup():
+        with suppress(OSError):
+            path.unlink()
+
+    with suppress(OSError, OutlookSearchError):
+        marker = path.open("a+b")
+        notice.callback(cleanup)
+        notice.enter_context(marker)
+        marker.seek(0)
+        if _lock_slot(marker.fileno()):
+            return True
+    # A history poll can briefly hold the marker. Retry on the next wait cycle.
+    notice.close()
+    return False
+
+
 @contextmanager
 def outlook_slot(
     root: Path,
@@ -140,25 +175,30 @@ def outlook_slot(
     except OSError:
         raise OutlookSearchError("capacity") from None
     deadline = time.monotonic() + timeout
-    while True:
-        for index in range(limit):
-            try:
-                handle = (directory / f"{index}.lock").open("a+b")
-            except OSError:
-                raise OutlookSearchError("capacity") from None
-            with handle:
-                handle.seek(0)
-                if _lock_slot(handle.fileno()):
-                    check_launch()
-                    yield
-                    return
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise OutlookSearchError("timeout")
-        time.sleep(min(remaining, 0.1))
-        check_launch()
-        if time.monotonic() >= deadline:
-            raise OutlookSearchError("timeout")
+    waiting = False
+    with ExitStack() as notice:
+        while True:
+            for index in range(limit):
+                try:
+                    handle = (directory / f"{index}.lock").open("a+b")
+                except OSError:
+                    raise OutlookSearchError("capacity") from None
+                with handle:
+                    handle.seek(0)
+                    if _lock_slot(handle.fileno()):
+                        notice.close()
+                        check_launch()
+                        yield
+                        return
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise OutlookSearchError("timeout")
+            if launch_id and not waiting:
+                waiting = _register_wait(notice, root, launch_id)
+            time.sleep(min(remaining, 0.1))
+            check_launch()
+            if time.monotonic() >= deadline:
+                raise OutlookSearchError("timeout")
 
 
 def run_operation(request: dict[str, Any]) -> Any:

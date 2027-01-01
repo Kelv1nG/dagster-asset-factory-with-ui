@@ -133,6 +133,16 @@ keep their run slots. Local MSG parsing, cache reads and publication run
 outside the lock. The Classic Outlook helper's 120-second timeout includes
 the wait for a slot. Search and capture each have their own timeout.
 
+Batch history counts starting and running launches, including shared
+preparation. Live Outlook waits are observed by launch ID and included only
+in API responses. They never change the batch journal or grant capacity.
+The batch endpoints return `run_slots` with `occupied` and `limit`. Rows
+in `items` and `preparations` include a nullable `wait_reason` with values
+`outlook`, `capacity`, `preparation`, `earlier_report` or `paused`.
+An Outlook waiter holds a separate lock on `waiting-<launch_id>.lock` only
+while queued. A leftover file from an exited worker has no active lock.
+If the wait cannot be observed, the row keeps its ordinary run status.
+
 Queued and running batches reserve the workspace between launches, blocking
 manual runs, report edits and output folder changes. Preparation reserves a
 location, report, period and variant under the execution lock. The launch

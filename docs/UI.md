@@ -327,6 +327,13 @@ process data while another uses Outlook. Waiting variants keep their run
 slots and can be canceled from batch history. Cached mail and manual MSG
 files do not use Outlook slots.
 
+In **Report batches**, the run slot count includes shared preparation and
+variants waiting for Outlook. Preparation appears separately from the total
+number of requested runs. **Waiting for Outlook** means the worker already
+has a run slot. **Waiting for a run slot** means the variant has not started.
+When a batch pauses, active launches keep their reservations until reconciled.
+The counts use the limits saved with that batch.
+
 ## Report variants
 
 On the **Workflow** tab, open **Configure variants**. Enter a key and click
@@ -642,12 +649,13 @@ Choose **Arrange nodes** to return to automatic placement.
   reports you need or choose **Select visible**. Selected reports stay checked
   when hidden by a filter. Choose the period, review the names and locations,
   and start the batch. Save a selected report's draft before submitting.
-- **Run history** shows progress for each report in the batch. Reports run one
-  at a time, and a report failure leaves the remaining reports eligible to run.
-  Choose **View run** for details and published workbooks, or **Retry failed**
-  to review a new batch containing just the failed reports. The app keeps
-  running the batch after you close the browser. When you reopen the workspace
-  app after a restart, choose **Resume batch** to continue waiting reports.
+- **Run history** shows [occupied slots and waits](#execution-settings).
+  Reports run one at a time. Variants of the same report can overlap. A
+  failed variant leaves the others eligible to run. **View run** opens
+  details and published workbooks. **Retry failed** opens a review with
+  failed, interrupted and blocked rows. Successful and canceled variants
+  stay out of the retry. Closing the browser leaves the batch running.
+  After an application restart, choose **Resume batch** to continue waiting work.
 - Assets shows the same nodes as produced files, with materialization status for
   the selected month. Runs shows persistent launch history and downloadable
   generated workbooks. A dependency link does not automatically select data or

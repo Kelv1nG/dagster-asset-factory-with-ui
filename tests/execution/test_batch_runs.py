@@ -156,6 +156,39 @@ class BatchRunsTest(unittest.TestCase):
         self.assertEqual(self.wait_for_launch(0)[3], "2026-07")
         self.finish("native-0")
 
+    def test_history_counts_preparation_once_and_never_persists_live_waits(self):
+        batch = self.shared_batch(mixed=True)
+        launch = self.wait_for_launch(0)[2]
+        with patch(
+            "report_workbench.execution.batches.outlook_waiting",
+            side_effect=lambda root, key: key == launch,
+        ):
+            detail = self.get_batch(batch["id"])
+            status, body = http(self.workspace, "/api/run-batches")
+            self.assertEqual(status, 200)
+            for view in (detail, json.loads(body)[0]):
+                self.assertEqual(view["run_slots"], {"occupied": 1, "limit": 3})
+                self.assertEqual(view["preparations"][0]["wait_reason"], "outlook")
+                self.assertEqual(
+                    [item["wait_reason"] for item in view["items"]],
+                    ["preparation", "preparation", "earlier_report"],
+                )
+        saved = self.workspace.batch_runs.get(batch["id"])
+        assert saved
+        self.assertNotIn("run_slots", saved)
+        self.assertNotIn("wait_reason", saved["preparations"][0])
+        self.assertIsNone(
+            self.get_batch(batch["id"])["preparations"][0].get("wait_reason")
+        )
+        self.finish("native-0", "FAILURE")
+        self.wait_for_launch(1)
+        self.finish("native-1")
+        done = self.wait_for_batch(
+            batch["id"], lambda record: record["status"] == "COMPLETE"
+        )
+        self.assertEqual(done["run_slots"]["occupied"], 0)
+        self.assertTrue(all(not item.get("wait_reason") for item in done["items"]))
+
     def copy_report(self, report_id, location="local"):
         source = self.workspace.report_path("monthly_sales")
         folder = self.workspace.library.root(location) / report_id
@@ -359,6 +392,16 @@ class BatchRunsTest(unittest.TestCase):
         batch = self.variant_batch(mixed=True)
         self.wait_for_launch(2)
         self.assertEqual(self.variants, list("ABC"))
+        with patch(
+            "report_workbench.execution.batches.outlook_waiting",
+            side_effect=lambda root, key: key == self.calls[1][2],
+        ):
+            view = self.get_batch(batch["id"])
+        self.assertEqual(view["run_slots"], {"occupied": 3, "limit": 3})
+        self.assertEqual(
+            [r.get("wait_reason") for r in view["items"]],
+            [None, "outlook", None, "capacity", "capacity", "earlier_report"],
+        )
         self.assertEqual(self.api.reload_location.call_count, 1)
         self.finish("native-1", "FAILURE")
         self.wait_for_launch(3)
@@ -521,6 +564,9 @@ class BatchRunsTest(unittest.TestCase):
         batches._write(batch)
         for i, variant in enumerate("ABCDE"):
             batches._advance(self.get_batch(batch["id"]))
+            self.assertEqual(
+                self.get_batch(batch["id"])["run_slots"], {"occupied": 1, "limit": 1}
+            )
             self.assertEqual(self.variants, list("ABCDE")[: i + 1])
             self.assertEqual(self.variants[-1], variant)
             self.finish(f"native-{i}")
@@ -545,6 +591,8 @@ class BatchRunsTest(unittest.TestCase):
             lambda b: all(row["status"] == "RUNNING" for row in b["items"][:2]),
         )
         self.assertEqual(paused["status"], "PAUSED")
+        self.assertEqual(paused["run_slots"], {"occupied": 2, "limit": 2})
+        self.assertEqual(paused["items"][2]["wait_reason"], "paused")
         self.assertEqual(
             [row["launch_id"] for row in paused["items"][:2]],
             [call[2] for call in self.calls],
@@ -606,8 +654,15 @@ class BatchRunsTest(unittest.TestCase):
         draft = self.workspace.report("monthly_sales")
         draft["configuration"]["variants"] = ["D", "B"]
         self.workspace.save("monthly_sales", draft)
+        # Compare replay at the same boundary. Live slot counts and wait
+        # reasons belong to the HTTP response and never to the saved journal.
+        replay = self.post_batch(
+            [(row["report_id"], row["location"]) for row in reports], str(request_id)
+        )
+        self.assertEqual(replay, done)
         self.assertEqual(
-            self.workspace.batch_runs.create(request_id, "2026-10", reports), done
+            self.workspace.batch_runs.create(request_id, "2026-10", reports),
+            self.workspace.batch_runs.get(batch["id"]),
         )
         with self.assertRaisesRegex(ValueError, "Choose a configured variant"):
             self.workspace.batch_runs.create(

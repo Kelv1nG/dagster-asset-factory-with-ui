@@ -40,6 +40,22 @@ export class BatchRunViewComponent {
     INTERRUPTED: 'Interrupted',
   };
 
+  readonly waitLabels = {
+    outlook: 'Waiting for Outlook',
+    capacity: 'Waiting for a run slot',
+    preparation: 'Waiting for shared assets',
+    earlier_report: 'Waiting for the previous report',
+    paused: 'Waiting to resume',
+  };
+
+  status(item: any) {
+    if (item.blocked_by_shared) return 'Blocked by shared assets';
+    if (item.cancel_requested && !item.cancel_error && ['RUNNING', 'STARTING'].includes(item.status)) {
+      return 'Canceling';
+    }
+    return this.waitLabels[item.wait_reason] || this.statusLabels[item.status] || item.status;
+  }
+
   get items() {
     return this.batch?.items || [];
   }
@@ -50,6 +66,10 @@ export class BatchRunViewComponent {
 
   get succeeded() {
     return this.items.filter(({ status }) => status === 'SUCCESS').length;
+  }
+
+  get canceled() {
+    return this.items.filter(({ status }) => status === 'CANCELED').length;
   }
 
   dateLabel(timestamp: any) {
