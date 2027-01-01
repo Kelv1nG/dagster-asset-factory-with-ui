@@ -9,6 +9,7 @@ import duckdb
 from report_workbench.components.report import table_signature
 from report_workbench.dagster_backend.freshness import input_plan, node_revisions
 from report_workbench.dagster_backend.history import RunProjection
+from report_workbench.dagster_backend.models import UpstreamRebuildRequired
 from report_workbench.reports.publication import publication_settings
 
 
@@ -105,9 +106,30 @@ class ReportFreshnessTest(unittest.TestCase):
             self.projection.read(self.scope)["validated"]["raw"]["run_id"], "3"
         )
 
+    def test_skipped_input_blocks_single_and_selected_reuse_after_rebuild(self):
+        self.record("raw", status="SKIPPED")
+        self.history[-1]["status"] = "FAILURE"
+        for rebuilt in (False, True):
+            with self.subTest(rebuilt=rebuilt):
+                if rebuilt:
+                    self.projection.path(self.scope).unlink()
+                    self.projection.restore_missing(self.history)
+                self.assertEqual(self.statuses(), ["skipped", "stale", "reused"])
+                with self.assertRaises(UpstreamRebuildRequired) as blocked:
+                    self.projection.assert_reusable(
+                        "sales",
+                        "local",
+                        "2026-10",
+                        self.config,
+                        "summary",
+                        variant="north",
+                    )
+                self.assertEqual(blocked.exception.asset_ids, ["raw"])
+        self.record("raw")
+        self.assertEqual(self.statuses(), ["reused"] * 3)
+
     def test_mixed_input_plan(self):
         from report_workbench.dagster_backend.freshness import selection_plans
-        from report_workbench.dagster_backend.models import UpstreamRebuildRequired
         from report_workbench.dagster_backend.selection import resolve_selection
 
         selection = resolve_selection(self.config, ("report", "summary"))
@@ -133,7 +155,6 @@ class ReportFreshnessTest(unittest.TestCase):
 
     def test_selected_import_requires_the_validated_workbook(self):
         from report_workbench.dagster_backend.freshness import selection_plans
-        from report_workbench.dagster_backend.models import UpstreamRebuildRequired
         from report_workbench.dagster_backend.selection import resolve_selection
 
         self.config["sources"] = {"book": {"path": "in.xlsx"}}

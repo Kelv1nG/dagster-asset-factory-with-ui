@@ -5,8 +5,12 @@ import threading
 from datetime import datetime
 from pathlib import Path
 
-from report_workbench.dagster_backend.freshness import digest, invalid_reason
 from report_workbench.dagster_backend.models import UpstreamRebuildRequired
+from report_workbench.dagster_backend.provenance import (
+    attempt_failure,
+    invalid_reason,
+    materialization,
+)
 from report_workbench.domain.identifiers import identifier
 from report_workbench.domain.report_graph import ReportGraph
 from report_workbench.domain.sharing import SHARED, shared_ids
@@ -157,32 +161,14 @@ class RunProjection:
                     state["invalid"].pop(name, None)
                     if name in entry.get("node_revisions", {}):
                         validated = state.setdefault("validated", {})
-                        saved = entry.setdefault("validated", {})
-                        if name not in saved:
-                            if graph is None:
-                                graph = ReportGraph.from_config(entry["configuration"])
-                            inputs = {
-                                parent: validated.get(parent, {}).get("version")
-                                for parent in graph.parents[name]
-                            }
-                            revision = entry["node_revisions"][name]
-                            fingerprint = entry.get("fingerprints", {}).get(name)
-                            saved[name] = {
-                                "run_id": entry["id"],
-                                "revision": revision,
-                                "inputs": inputs,
-                                "fingerprint": fingerprint,
-                                "table": entry.get("table_schemas", {})
-                                .get(name, {})
-                                .get("table"),
-                                "version": digest(
-                                    [revision, inputs, fingerprint or entry["id"]]
-                                ),
-                            }
-                        validated[name] = saved[name]
+                        if graph is None:
+                            graph = ReportGraph.from_config(entry["configuration"])
+                        validated[name] = materialization(
+                            entry, name, graph.parents[name], validated
+                        )
                     else:
                         state.get("validated", {}).pop(name, None)
-                elif status in {"RUNNING", "FAILURE"}:
+                elif attempt_failure(state, name):
                     state["invalid"][name] = status
             if entry["status"] in {"CANCELED", "INTERRUPTED"}:
                 for name, status in entry["nodes"].items():
@@ -230,7 +216,9 @@ class RunProjection:
         }
         ancestors = ReportGraph.from_config(config).ancestors({asset_id})
         with self.lock:
-            invalid = self.read(entry)["invalid"]
-            affected = sorted(name for name in ancestors if name in invalid)
+            state = self.read(entry)
+            affected = sorted(
+                name for name in ancestors if attempt_failure(state, name)
+            )
         if affected:
             raise UpstreamRebuildRequired(affected)

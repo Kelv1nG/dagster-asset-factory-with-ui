@@ -1,9 +1,7 @@
 # Python refactoring plan
 
-**Next up is R5.** R4 separated source acquisition and file publication.
-R5 follows execution through submission and recovery.
-Aim for one independently verifiable pull request per milestone. Keep each
-extraction in a focused commit so reviewers can follow the moves.
+**R1 through R5 are implemented.** The next execution work is on the
+[Phase 2.2 feature track](02.2-selective-asset-execution.md).
 
 | Milestone | Question a developer should be able to answer | Suggested branch |
 | --- | --- | --- |
@@ -67,7 +65,7 @@ uv run python -m unittest -v tests.domain.test_package_structure tests.domain.te
 
 ## R4 — Data ingestion and publication
 
-**Implemented.** Follow the [publication flow](../ARCHITECTURE.MD#publication-and-recovery)
+**[Implemented in PR #50](https://github.com/Kelv1nG/dagster-asset-factory-with-ui/pull/50).** Follow the [publication flow](../ARCHITECTURE.MD#publication-and-recovery)
 from a named source to its registered files. The scope includes API snapshots,
 shared preparation and Outlook operation limits introduced after the original plan.
 
@@ -88,21 +86,15 @@ uv run python -m unittest -v tests.outputs.test_output_artifacts tests.outputs.t
 
 ## R5 — Execution orchestration
 
-**Start here.** Follow `launch()`, `reserve()`, `submit()` and `_refresh()` in
-[ExecutionService](../../src/report_workbench/dagster_backend/execution.py).
-Use R3's graph to identify required inputs and R4's receipts to verify them.
+**Implemented.** Follow `ExecutionService.launch()`, `reserve()`, `submit()` and
+`refresh()` in [execution.py](../../src/report_workbench/dagster_backend/execution.py).
+See [execution and recovery](../ARCHITECTURE.MD#execution-and-recovery)
+for reservation ownership and the batch history contract.
 
-Preserve the [batch history contract](../ARCHITECTURE.MD#execution-and-recovery)
-when splitting the service. A batch owns its saved limits and a launch keeps
-its slot through Outlook waits, cancellation, unknown submissions and final
-events. Derive `run_slots` and `wait_reason` at the HTTP boundary. Reconcile
-from launch journals after restart, including the single-slot fallback for
-older rows. A wait indicator alone cannot establish ownership.
-
-- [ ] Introduce typed internal plans and submission results alongside [existing Dagster models](../../src/report_workbench/dagster_backend/models.py). Preserve the serialized run journals and HTTP response shapes.
-- [ ] Separate planning, snapshot activation, GraphQL submission and journal updates. Keep each reservation and the write before submission visible in the coordinator. Preserve the active workspace policy as [concurrent variants](02.3-variant-concurrency.md) roll out.
-- [ ] Isolate event polling, cancellation and restart recovery. Distinguish rejection from an unknown submission result. Reconcile by launch identity before releasing the run slot.
-- [ ] Give [freshness](../../src/report_workbench/dagster_backend/freshness.py) and [materialization history](../../src/report_workbench/dagster_backend/history.py) one shared basis for reuse decisions. Keep [batch coordination](../../src/report_workbench/execution/batches.py) on the same submission path as manual runs.
+- [x] Use [typed requests, plans and submission results](../../src/report_workbench/dagster_backend/models.py). [RunJournal](../../src/report_workbench/dagster_backend/journal.py) preserves the existing persisted fields. Run history still omits private configuration and input plans.
+- [x] Resolve [selection, versions, checks and deliveries](../../src/report_workbench/dagster_backend/planning.py) before [activation and submission](../../src/report_workbench/dagster_backend/submission.py). Manual and batch requests use the same reservation and durable pending write.
+- [x] Separate [recovery and cancellation](../../src/report_workbench/dagster_backend/recovery.py), [event polling](../../src/report_workbench/dagster_backend/events.py) and [partial renders](../../src/report_workbench/dagster_backend/render.py). Persist recovered identities before querying status. Keep slots through the last event page.
+- [x] Share [materialization versions and invalidation rules](../../src/report_workbench/dagster_backend/provenance.py) between [freshness](../../src/report_workbench/dagster_backend/freshness.py) and [projection replay](../../src/report_workbench/dagster_backend/history.py). Reuse the recorded parent versions on replay.
 
 **Done when** a lost launch reply reconciles to the existing run without a
 second submission. Restarting preserves selection and cancellation state.

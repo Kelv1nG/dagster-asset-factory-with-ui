@@ -17,9 +17,9 @@ See the [changelog](../../CHANGELOG.md) for completed milestones and
 ## Python refactoring
 
 The [Python refactoring plan](python-refactoring.md) tracks internal work
-separately. R1 through [R4](python-refactoring.md#r4--data-ingestion-and-publication)
-are implemented. [R5 — Execution orchestration](python-refactoring.md#r5--execution-orchestration)
-is next on that track.
+separately. R1 through [R5](python-refactoring.md#r5--execution-orchestration)
+are implemented. Continue with [Phase 2.2](02.2-selective-asset-execution.md)
+for selection previews and manual retries.
 
 ## Execution milestones
 
