@@ -800,7 +800,7 @@ class OutlookSourceTest(unittest.TestCase):
 
         with (
             patch(
-                "report_workbench.outputs.artifacts.atomic_text",
+                "report_workbench.outputs.registration.atomic_text",
                 side_effect=fail_commit,
             ),
             self.assertRaises(OSError),
