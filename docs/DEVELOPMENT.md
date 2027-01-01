@@ -61,6 +61,31 @@ run the checks after synchronizing the environment.
 
 ## Pull requests
 
+### PR titles
+
+Use `<type>: <description>` with one lowercase prefix and a space after the
+colon. Start the description with an action verb and name what changes.
+
+| Prefix | Use for | Example title |
+| --- | --- | --- |
+| `feat:` | New capabilities | `feat: run report variants concurrently` |
+| `fix:` | Incorrect behavior | `fix: preserve drawings on static Excel sheets` |
+| `refactor:` | Internal restructuring that preserves behavior | `refactor: separate batch planning from Dagster submission` |
+| `docs:` | Documentation only | `docs: explain how to name pull requests` |
+| `test:` | Adding or updating tests only | `test: cover retries after Outlook timeouts` |
+| `perf:` | Speed or resource improvements | `perf: reduce memory use during workbook extraction` |
+| `build:` | Dependencies, builds or packaging | `build: update the Windows installer dependencies` |
+| `ci:` | Automated checks or delivery workflows | `ci: validate Dagster definitions on pull requests` |
+| `chore:` | Other repository maintenance | `chore: ignore local profiling logs` |
+| `revert:` | Undoing an earlier change | `revert: restore sequential variant execution` |
+
+Choose the prefix that describes the PR's main purpose. A bug fix with
+regression tests is still `fix:`. If a PR only reorganizes existing code,
+use `refactor:` even when it is part of a larger feature. Put roadmap IDs
+and phase numbers in the description so the title stands on its own.
+
+### PR descriptions
+
 Use the [pull request template](../.github/pull_request_template.md) for every
 PR, including drafts, documentation changes and PRs created through the CLI
 or API. Always include both sections in the PR description.
