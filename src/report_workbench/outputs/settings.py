@@ -1,54 +1,47 @@
 """Validate output preferences against report originals and sandbox runtime state."""
 
 import json
-import os
 from datetime import date
-from itertools import combinations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from report_workbench.domain.periods import PeriodType, ReportPeriod
+from report_workbench.domain.periods import ReportPeriod
+from report_workbench.domain.sharing import SHARED, shared_ids
 from report_workbench.domain.variants import variant_segment
-from report_workbench.ingestion.sources import (
-    configured_source_filenames,
-    mail_input_names,
-    source_original_path_templates,
-)
+from report_workbench.ingestion.sources import mail_input_names
+from report_workbench.outputs.collisions import DirectoryReservations
 from report_workbench.outputs.layout import (
     STAGES,
     OutputPolicy,
     effective_output_policy,
-    exact_path,
     validate_identity,
     validate_workbook_filename,
 )
-from report_workbench.outputs.ownership import check_directory, output_identity
+from report_workbench.outputs.ownership import output_identity
+from report_workbench.outputs.policy_paths import (
+    Originals,
+    ReportPaths,
+    check_filenames,
+    check_originals,
+    check_root,
+)
 from report_workbench.reports.configuration import (
     path_configuration,
     read_configuration,
 )
-from report_workbench.reports.period_headers import (
-    resolve_raw_period_path,
-    resolve_report_filename,
-)
-from report_workbench.reports.publication import partial_filename
-from report_workbench.runtime.filesystem import project_path, reference_path
+from report_workbench.reports.period_headers import resolve_report_filename
+from report_workbench.runtime.filesystem import project_path
 
 if TYPE_CHECKING:
     from report_workbench.reports.library import ReportLibrary
 
 
-def validate_policy(
+def _plan_reports(
     library: "ReportLibrary",
     settings: dict,
-    periods: tuple[str, ...] = ("2026-12",),
-    *,
-    focus: tuple[str, str] | None = None,
-    draft: dict | None = None,
-    variant: str | None = None,
-) -> OutputPolicy:
-    from report_workbench.outputs.artifacts import ArtifactStore
-
+    focus: tuple[str, str] | None,
+    draft: dict | None,
+) -> tuple[OutputPolicy, list[Path], list[ReportPaths], Originals]:
     selected = effective_output_policy(
         library.workspace,
         settings,
@@ -66,8 +59,7 @@ def validate_policy(
         protected.append(shared)
     protected = [path.resolve() for path in protected]
     reports = []
-    originals: list[tuple[Path, str, bool, PeriodType, str | None]] = []
-    attachment_originals: list[tuple[str, PeriodType, str | None]] = []
+    originals = Originals()
     for location, root in roots:
         for definition in sorted(root.glob("*/defs.yaml")):
             identity = (definition.parent.name, location)
@@ -102,269 +94,135 @@ def validate_policy(
                 policy = OutputPolicy.from_dict(policy.as_dict())
             if identity == focus:
                 selected = policy
-            reports.append((*identity, config, policy, active, compatible))
-            period_type = config.get("period_type", "monthly")
-            run_variants = config.get("variants") or [None]
-            originals.extend(
-                (definition.parent, source["path"], True, period_type, key)
-                for source in config.get("sources", {}).values()
-                if source.get("path") is not None
-                for key in run_variants
-            )
-            attachment_originals.extend(
-                (path, period_type, key)
-                for source in config.get("sources", {}).values()
-                if source.get("attachment")
-                for path in source_original_path_templates(source)
-                for key in run_variants
-            )
-            for step in config["steps"].values():
-                if step["type"] == "excel_table" and step.get("source_path"):
-                    originals.extend(
-                        (definition.parent, step["source_path"], True, period_type, key)
-                        for key in run_variants
-                    )
-                elif step["type"] == "excel_report" and step.get("template_path"):
-                    originals.append(
-                        (
-                            definition.parent,
-                            step["template_path"],
-                            False,
-                            period_type,
-                            None,
-                        )
-                    )
-    destinations = {}
-    for policy in {
-        selected,
-        *(policy for _, _, _, policy, active, _ in reports if active),
-    }:
-        if any(policy.root.is_relative_to(path) for path in protected):
-            raise ValueError(
-                "Output folder overlaps a protected report or runtime directory"
-            )
-        parent = policy.root
-        while not parent.exists() and parent != parent.parent:
-            parent = parent.parent
-        if not parent.is_dir() or not os.access(parent, os.W_OK):
-            raise ValueError(
-                "Output folder is unavailable or not writable from this computer"
-            )
-    registered = ArtifactStore(library.workspace).entries()
-    known_paths = {Path(item["path"]) for item in registered}
+            reports.append(ReportPaths(*identity, config, policy, active, compatible))
+            originals.add(definition.parent, config)
+    return selected, protected, reports, originals
+
+
+def _periods(
+    workspace: Path,
+    periods: tuple[str, ...],
+    registered: list[dict],
+    reports: list[ReportPaths],
+    *,
+    include_defaults: bool,
+) -> list[ReportPeriod]:
     keys = set(periods) | {item["period"] for item in registered}
-    if focus is None:
+    if include_defaults:
         keys.update(
             ReportPeriod.containing(
-                date(2026, 12, 1), config.get("period_type", "monthly")
+                date(2026, 12, 1), plan.config.get("period_type", "monthly")
             ).key
-            for _, _, config, _, _, _ in reports
+            for plan in reports
         )
-    for journal in (library.workspace / "runs").glob("*.json"):
+    for journal in (workspace / "runs").glob("*.json"):
         data = json.loads(journal.read_text(encoding="utf-8"))
         if data.get("month"):
             keys.add(data["month"])
-    for period in sorted(keys):
-        reporting_period = ReportPeriod.parse(period)
-        resolved_originals = []
-        for folder, value, workbook, kind, key in originals:
-            if workbook:
-                value = resolve_raw_period_path(
-                    value,
-                    ReportPeriod.containing(reporting_period.start, kind),
-                    variant=key,
-                )
-            if variant is not None and key is not None and key != variant:
-                # A launch should not resolve network paths for another variant.
-                path = Path(os.path.abspath(folder / Path(value).expanduser()))
-            else:
-                path = reference_path(folder, value)
-            resolved_originals.append(path)
-        resolved_originals.extend(
-            Path(
-                os.path.normpath(
-                    resolve_raw_period_path(
-                        value,
-                        ReportPeriod.containing(reporting_period.start, kind),
-                        variant=key,
-                    )
-                )
-            )
-            for value, kind, key in attachment_originals
-        )
-        for report, location, config, policy, active, compatible in reports:
-            if config.get("period_type", "monthly") != reporting_period.period_type:
-                continue
-            keys_for_report = (
-                [variant]
-                if (report, location) == focus and variant is not None
-                else config.get("variants") or [None]
-            )
-            from report_workbench.domain.sharing import shared_ids
+    return [ReportPeriod.parse(key) for key in sorted(keys)]
 
-            shared = shared_ids(config)
-            if shared:
-                keys_for_report = [*keys_for_report, "_shared"]
-            for key_variant in keys_for_report:
-                sources = {
-                    k: v
-                    for k, v in config.get("sources", {}).items()
-                    if (("source:" + k) in shared) == (key_variant == "_shared")
-                }
-                value_variant = None if key_variant == "_shared" else key_variant
-                declared = (
-                    mail_input_names(sources, reporting_period, value_variant)
-                    if active
-                    else set()
+
+def _check_report(
+    library: "ReportLibrary",
+    plan: ReportPaths,
+    reporting_period: ReportPeriod,
+    variant: str | None,
+    protected: list[Path],
+    resolved_originals: list[Path],
+    reservations: DirectoryReservations,
+) -> None:
+    report, location, config, policy = (
+        plan.report,
+        plan.location,
+        plan.config,
+        plan.policy,
+    )
+    period = reporting_period.key
+    keys_for_report = (
+        [variant] if variant is not None else config.get("variants") or [None]
+    )
+    shared = shared_ids(config)
+    if shared:
+        keys_for_report = [*keys_for_report, SHARED]
+    for key_variant in keys_for_report:
+        sources = {
+            k: v
+            for k, v in config.get("sources", {}).items()
+            if (("source:" + k) in shared) == (key_variant == SHARED)
+        }
+        value_variant = None if key_variant == SHARED else key_variant
+        declared = (
+            mail_input_names(sources, reporting_period, value_variant)
+            if plan.active
+            else set()
+        )
+        for stage in STAGES:
+            try:
+                path = policy.directory(
+                    report,
+                    period,
+                    stage,
+                    location,
+                    check_filesystem=plan.active,
+                    variant=key_variant,
                 )
-                for stage in STAGES:
-                    try:
-                        path = policy.directory(
-                            report,
-                            period,
-                            stage,
-                            location,
-                            check_filesystem=active,
-                            variant=key_variant,
-                        )
-                    except ValueError:
-                        if compatible:
-                            raise
-                        # A blocked destination can be unrenderable. Its originals
-                        # and published files are still reserved independently.
-                        continue
-                    if active and any(
-                        path.is_relative_to(item) or item.is_relative_to(path)
-                        for item in protected
-                    ):
-                        raise ValueError(
-                            "Output layout overlaps a protected report or runtime directory"
-                        )
-                    if active and any(
-                        item.is_relative_to(path) for item in resolved_originals
-                    ):
-                        raise ValueError(
-                            "Output layout overlaps an original source workbook or template"
-                        )
-                    key = os.path.normcase(str(path))
-                    identity = output_identity(
-                        report, location, period, stage, key_variant
-                    )
-                    destinations[key, identity] = active
-                    if not active:
-                        continue
-                    check_directory(
-                        library.workspace,
-                        path,
-                        identity,
-                        known_paths
-                        | (
-                            {exact_path(path / name) for name in declared}
-                            if stage == "sources"
-                            else set()
-                        ),
-                        create_owner=False,
-                    )
-                    for record in registered:
-                        owner = output_identity(
-                            record["report_id"],
-                            record["location"],
-                            record["period"],
-                            record["stage"],
-                            record.get("variant"),
-                        )
-                        existing = Path(
-                            os.path.normcase(str(Path(record["path"]).parent))
-                        )
-                        if owner != identity and (
-                            Path(key).is_relative_to(existing)
-                            or existing.is_relative_to(key)
-                        ):
-                            raise ValueError(
-                                "Output layout collides with previously published report files"
-                            )
-                if not active:
-                    continue
-                filenames = [
-                    ("sources", filename)
-                    for name, source in sources.items()
-                    if not source.get("attachment")
-                    for filename in configured_source_filenames(
-                        name, source, reporting_period, variant=value_variant
-                    )
-                ]
-                for name, source in sources.items():
-                    if source.get("attachment"):
-                        (saved,) = configured_source_filenames(
-                            name, source, reporting_period, variant=value_variant
-                        )
-                        policy.attachment_file_path(
-                            report,
-                            period,
-                            location,
-                            name,
-                            "0" * 32,
-                            saved,
-                            variant=key_variant,
-                        )
-                for name, step in config["steps"].items():
-                    if (name in shared) != (key_variant == "_shared"):
-                        continue
-                    if step["type"] == "excel_report":
-                        filename = resolve_report_filename(
-                            step["output_filename"],
-                            reporting_period,
-                            variant=key_variant,
-                        )
-                        filenames.extend(
-                            [
-                                ("reports", filename),
-                                ("reports", partial_filename(filename)),
-                            ]
-                        )
-                    elif step["type"] == "dbt_table":
-                        filenames.append(("processed", name + ".xlsx"))
-                    elif step["type"] in {"excel_table", "email_table", "json_table"}:
-                        filenames.append(("inputs", name + ".xlsx"))
-                        if step.get("source_path"):
-                            filenames.append(
-                                (
-                                    "sources",
-                                    name
-                                    + "_source"
-                                    + Path(step["source_path"]).suffix.lower(),
-                                )
-                            )
-                    elif addon := library.addons.get(step["type"]):
-                        if addon.descriptor.output == "processed_workbook":
-                            filenames.append(("processed", name + ".xlsx"))
-                        filenames.extend(
-                            ("processed", f"{name}.{kind}")
-                            for kind in addon.descriptor.file_types
-                        )
-                for stage, filename in filenames:
-                    if stage == "sources" and filename.casefold() in {
-                        item.casefold() for item in declared
-                    }:
-                        raise ValueError(
-                            "A mail input overlaps a generated source file"
-                        )
-                    policy.file_path(
-                        report, period, stage, filename, location, variant=key_variant
-                    )
-    for ((first, owner), active), ((second, other), other_active) in combinations(
-        destinations.items(), 2
+            except ValueError:
+                if plan.compatible:
+                    raise
+                # A blocked destination can be unrenderable. Its originals
+                # and published files are still reserved independently.
+                continue
+            if plan.active:
+                check_originals(path, protected, resolved_originals)
+            reservations.reserve(
+                path,
+                output_identity(report, location, period, stage, key_variant),
+                active=plan.active,
+                declared=declared if stage == "sources" else set(),
+            )
+        if plan.active:
+            check_filenames(
+                library, plan, reporting_period, key_variant, shared, sources, declared
+            )
+
+
+def validate_policy(
+    library: "ReportLibrary",
+    settings: dict,
+    periods: tuple[str, ...] = ("2026-12",),
+    *,
+    focus: tuple[str, str] | None = None,
+    draft: dict | None = None,
+    variant: str | None = None,
+) -> OutputPolicy:
+    from report_workbench.outputs.artifacts import ArtifactStore
+
+    selected, protected, reports, originals = _plan_reports(
+        library, settings, focus, draft
+    )
+    for policy in {selected, *(plan.policy for plan in reports if plan.active)}:
+        check_root(policy, protected)
+    registered = ArtifactStore(library.workspace).entries()
+    reservations = DirectoryReservations(library.workspace, registered)
+    for period in _periods(
+        library.workspace, periods, registered, reports, include_defaults=focus is None
     ):
-        if (
-            (active or other_active)
-            and owner != other
-            and (
-                Path(first).is_relative_to(second) or Path(second).is_relative_to(first)
-            )
-        ):
-            raise ValueError(
-                "Output layout causes a collision between report directories"
-            )
+        resolved = originals.resolve(period, variant)
+        for plan in reports:
+            if plan.config.get("period_type", "monthly") == period.period_type:
+                selected_variant = (
+                    variant if (plan.report, plan.location) == focus else None
+                )
+                _check_report(
+                    library,
+                    plan,
+                    period,
+                    selected_variant,
+                    protected,
+                    resolved,
+                    reservations,
+                )
+    reservations.check_collisions()
     return selected
 
 

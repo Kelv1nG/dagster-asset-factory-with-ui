@@ -41,6 +41,39 @@ class OutputArtifactsTest(unittest.TestCase):
         )
         return path, records[0]
 
+    def test_reconciliation_rejects_changed_shared_api_snapshot(self):
+        policy = OutputPolicy(self.root / "exports")
+        path = policy.file_path(
+            "demo", "2026-12", "sources", "data.json", variant="_shared"
+        )
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b'{"data": [1]}')
+        entry = {
+            "id": "preparation",
+            "report_id": "demo",
+            "report_location": "local",
+            "month": "2026-12",
+            "end_time": 10,
+            "variant": "A",
+            "shared_assets": ["source:data"],
+            "output_policy": policy.as_dict(),
+            "configuration": {
+                "sources": {
+                    "data": {"scope": "shared", "api": {"url": "https://example.org"}}
+                }
+            },
+            "nodes": {"source:data": "SUCCESS"},
+            "fingerprints": {"source:data": checksum(path)},
+        }
+        path.write_bytes(b'{"data": [2]}')
+        self.store.reconcile(entry)
+        self.assertEqual(self.store.entries(), [])
+        path.write_bytes(b'{"data": [1]}')
+        self.store.reconcile(entry)
+        (record,) = self.store.entries()
+        self.assertEqual(record["variant"], "_shared")
+        self.assertEqual(self.store.download(record["id"]), path)
+
     def test_reconcile_exact_addon_filename_without_registry(self):
         policy = OutputPolicy(self.root / "sources")
         path = policy.file_path("demo", "2026-12", "sources", "Sälés.xls")
@@ -208,7 +241,7 @@ class OutputArtifactsTest(unittest.TestCase):
         with (
             self.assertRaisesRegex(OSError, "disk full"),
             patch(
-                "report_workbench.outputs.artifacts.atomic_text",
+                "report_workbench.outputs.registration.atomic_text",
                 side_effect=fail_second,
             ),
             publication_transaction(),
@@ -271,6 +304,49 @@ class OutputArtifactsTest(unittest.TestCase):
         self.assertFalse(files[0]["available"])
         with self.assertRaises(FileNotFoundError):
             self.store.download(record["id"])
+
+    def test_redirected_source_cannot_be_downloaded_or_reused(self):
+        from unittest.mock import patch
+
+        path, record = self.publish(
+            asset="source:sales", stage="sources", filename="sales.xlsx"
+        )
+        resolve = Path.resolve
+
+        def redirected(candidate, *args, **kwargs):
+            # Exercise the path check even on hosts that cannot create real links.
+            if candidate == path:
+                return path.with_name("other.xlsx")
+            return resolve(candidate, *args, **kwargs)
+
+        with patch.object(Path, "resolve", redirected):
+            with self.assertRaisesRegex(ValueError, "redirect"):
+                self.store.download(record["id"])
+            with self.assertRaisesRegex(ValueError, "redirect"):
+                self.store.source("monthly_sales", "2026-12", "local", "sales")
+            self.assertFalse(
+                self.store.outputs("monthly_sales", "2026-12")[0]["available"]
+            )
+
+    def test_duplicate_receipt_id_cannot_replace_prior_registration(self):
+        from unittest.mock import patch
+
+        path, record = self.publish()
+        policy = OutputPolicy.from_dict(record["policy"])
+        with patch("report_workbench.outputs.registration.uuid4") as generate:
+            generate.return_value.hex = record["id"]
+            with self.assertRaises(FileExistsError):
+                self.store.publish(
+                    policy,
+                    "monthly_sales",
+                    "2026-12",
+                    "local",
+                    "summary",
+                    "second",
+                    [("processed", path)],
+                )
+        self.assertEqual(self.store.entries(), [record])
+        self.assertEqual(self.store.download(record["id"]), path)
 
     def test_directory_redirect_after_publication_is_not_a_download(self):
         path, record = self.publish()

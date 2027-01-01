@@ -1,7 +1,7 @@
 # Python refactoring plan
 
-**Next up is R4.** R3 established the dependency graph and asset factories.
-R4 and R5 follow a report through publication and execution recovery.
+**Next up is R5.** R4 separated source acquisition and file publication.
+R5 follows execution through submission and recovery.
 Aim for one independently verifiable pull request per milestone. Keep each
 extraction in a focused commit so reviewers can follow the moves.
 
@@ -67,22 +67,22 @@ uv run python -m unittest -v tests.domain.test_package_structure tests.domain.te
 
 ## R4 — Data ingestion and publication
 
-**Start here.** Trace a named source through [ingestion/sources.py](../../src/report_workbench/ingestion/sources.py),
-[publication transactions](../../src/report_workbench/outputs/transactions.py)
-and [ArtifactStore](../../src/report_workbench/outputs/artifacts.py). Use R3's
-asset identities when connecting a source to its published files.
+**Implemented.** Follow the [publication flow](../ARCHITECTURE.MD#publication-and-recovery)
+from a named source to its registered files. The scope includes API snapshots,
+shared preparation and Outlook operation limits introduced after the original plan.
 
-- [ ] Separate source declarations and filename rules from acquisition. Trace Excel imports through [ExcelTableStep](../../src/report_workbench/components/excel_table.py) and HTTP calls through the [API client](../../src/report_workbench/ingestion/http/client.py). Preserve add-on source contracts, Excel cell coordinates and resulting DuckDB column types.
-- [ ] Split [Outlook publication](../../src/report_workbench/ingestion/outlook/publication.py) into message capture, revision selection and attachment extraction. Keep all consumers of a run on the same pinned message.
-- [ ] Separate artifact registration, verified retrieval and reconciliation behind `ArtifactStore`. Keep file replacement and receipt registration in one rollback boundary.
-- [ ] Split [output policy validation](../../src/report_workbench/outputs/settings.py) into explicit path and collision checks. Preserve [ownership](../../src/report_workbench/outputs/ownership.py) checks and keep [delivery](../../src/report_workbench/outputs/delivery.py) independently retryable after publication.
+- [x] Keep declarations and filename rules in [sources.py](../../src/report_workbench/ingestion/sources.py). Move acquisition to [acquisition.py](../../src/report_workbench/ingestion/acquisition.py). Preserve provider contracts, launch authentication, JSON table fan-out, Excel coordinates and DuckDB types.
+- [x] Split Outlook [capture](../../src/report_workbench/ingestion/outlook/capture.py), [revision selection](../../src/report_workbench/ingestion/outlook/revisions.py) and [attachments](../../src/report_workbench/ingestion/outlook/attachments.py). Verify shared attachments against their parent message. Keep cache hits and extraction outside live Outlook slots.
+- [x] Separate [registration](../../src/report_workbench/outputs/registration.py), [verification](../../src/report_workbench/outputs/verification.py) and [reconciliation](../../src/report_workbench/outputs/reconciliation.py) behind `ArtifactStore`. Roll back local attachment receipts with their files and check journal fingerprints before recovering named sources.
+- [x] Separate [path validation](../../src/report_workbench/outputs/policy_paths.py) and [directory collisions](../../src/report_workbench/outputs/collisions.py). Preserve ownership across shared and per-variant folders and independent delivery retries.
 
 **Done when** a failed refresh or receipt write preserves the prior files and
 receipts together. A modified or redirected file cannot be downloaded or reused.
 A delivery retry copies the verified workbook without running the report again.
 
 ```powershell
-uv run python -m unittest -v tests.ingestion.test_report_sources tests.ingestion.test_outlook_sources tests.integration.test_api_table_execution tests.components.test_excel_table tests.addons.test_source_addons
+uv run python -m unittest -v tests.ingestion.test_report_sources tests.ingestion.test_outlook_sources tests.integration.test_api_table_execution tests.components.test_excel_table tests.addons.test_source_addons tests.components.test_typed_nodes
+uv run python -m unittest -v tests.ingestion.test_outlook_slots tests.reports.test_shared_assets tests.integration.test_variant_monitoring
 uv run python -m unittest -v tests.outputs.test_output_artifacts tests.outputs.test_output_settings tests.outputs.test_output_downloads tests.outputs.test_report_delivery tests.outputs.test_partial_publication
 ```
 

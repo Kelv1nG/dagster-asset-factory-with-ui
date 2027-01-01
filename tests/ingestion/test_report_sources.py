@@ -602,7 +602,7 @@ class ReportSourceTest(unittest.TestCase):
 
             with (
                 patch(
-                    "report_workbench.ingestion.sources.shutil.copyfile",
+                    "report_workbench.ingestion.acquisition.shutil.copyfile",
                     side_effect=fail_copy,
                 ),
                 self.assertRaisesRegex(OSError, "copy interrupted"),

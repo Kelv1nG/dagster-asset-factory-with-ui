@@ -223,7 +223,7 @@ class TypedNodesTest(unittest.TestCase):
         path = self.store.download(initial["id"])
         before = path.read_bytes()
         for target in (
-            "report_workbench.ingestion.sources.write_file_record",
+            "report_workbench.ingestion.acquisition.write_file_record",
             "report_workbench.outputs.artifacts.ArtifactStore._register",
         ):
             with (

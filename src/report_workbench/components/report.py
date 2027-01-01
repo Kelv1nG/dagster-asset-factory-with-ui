@@ -48,7 +48,7 @@ from report_workbench.components.sql_check import (
 from report_workbench.domain.artifacts import Artifact
 from report_workbench.domain.identifiers import identifier, table_identifier
 from report_workbench.domain.periods import PeriodType
-from report_workbench.domain.report_graph import ReportGraph
+from report_workbench.domain.report_graph import ReportGraph, source_asset_id
 from report_workbench.domain.variants import validate_variants
 from report_workbench.execution.asset_factory import asset_key, component_definitions
 from report_workbench.execution.context import (
@@ -56,13 +56,14 @@ from report_workbench.execution.context import (
     ValidatedPaths,
 )
 from report_workbench.execution.sql_checks import table_signature
+from report_workbench.ingestion.acquisition import publish_file, type_record
 from report_workbench.ingestion.outlook.publication import (
     fetch_attachment,
     fetch_outlook_mail,
     fetched_attachment,
     saved_mail_body,
 )
-from report_workbench.ingestion.sources import ReportSource, publish_file, type_record
+from report_workbench.ingestion.sources import ReportSource
 from report_workbench.outputs.records import read_file_record
 from report_workbench.outputs.transactions import checksum
 from report_workbench.reports.configuration import SCHEMA_VERSION, compatibility
@@ -686,7 +687,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
 
         declarations = {
             **{
-                f"source:{key}": source.types(registry)
+                source_asset_id(key): source.types(registry)
                 for key, source in self.sources.items()
             },
             **{key: registry.types_for(step.type) for key, step in self.steps.items()},
@@ -771,7 +772,7 @@ class ReportComponent(dg.Component, dg.Model, dg.Resolvable):
                 )
             )
         for name, source in self.sources.items():
-            source_id = f"source:{name}"
+            source_id = source_asset_id(name)
             if source.addon:
                 run_source = partial(
                     source.addon.fetch, source_name=name, registry=registry

@@ -11,6 +11,11 @@ from report_workbench.domain.identifiers import identifier
 Edges = Mapping[str, tuple[str, ...]]
 
 
+def source_asset_id(name: str) -> str:
+    """The report-local identity shared by graph edges, snapshots and receipts."""
+    return "source:" + identifier(name)
+
+
 class MissingIntermediates(ValueError):
     """A selection would reuse an old result between two newly built assets."""
 
@@ -73,7 +78,7 @@ class ReportGraph:
         """Combine explicit step edges, attachment mail and named workbook sources."""
         parents: dict[str, tuple[str, ...]] = {}
         for name, mail in sources.items():
-            parents[f"source:{identifier(name)}"] = (f"source:{mail}",) if mail else ()
+            parents[source_asset_id(name)] = (f"source:{mail}",) if mail else ()
         for name, dependencies in steps.items():
             inputs = tuple(dependencies)
             if name in workbook_sources:

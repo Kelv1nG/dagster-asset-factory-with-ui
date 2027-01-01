@@ -12,6 +12,7 @@ import dagster as dg
 from report_workbench.domain.artifacts import Artifact
 from report_workbench.domain.identifiers import identifier
 from report_workbench.domain.periods import PeriodType, ReportPeriod
+from report_workbench.domain.report_graph import source_asset_id
 from report_workbench.domain.variants import variant_segment
 from report_workbench.execution.asset_factory import component_definitions
 from report_workbench.execution.partitions import (
@@ -241,7 +242,7 @@ class ReportWorkspace:
         from report_workbench.outputs.artifacts import ArtifactStore
 
         asset_id = (
-            "source:" + asset_key.path[-1]
+            source_asset_id(asset_key.path[-1])
             if len(asset_key.path) == 3
             else asset_key.path[-1]
         )
@@ -273,6 +274,9 @@ class ReportWorkspace:
             files,
             variant=self.storage_variant,
             partial=bool(metadata.get("partial")),
+            source_fingerprint=metadata.get("output_version")
+            if asset_id.startswith("source:")
+            else None,
             report_fingerprint=str(metadata["report_fingerprint"])
             if metadata.get("report_fingerprint")
             else None,

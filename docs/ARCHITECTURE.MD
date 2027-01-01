@@ -33,12 +33,15 @@ connects the API to its report library, execution service and batch queue.
 | Which files and references a duplicate or run snapshot inherits | [reports/bundles.py](../src/report_workbench/reports/bundles.py) |
 | Built-in steps and their dependencies | [components/report.py](../src/report_workbench/components/report.py) and its sibling step modules |
 | Workplace step and source registration | [addons.py](../src/report_workbench/addons.py) |
-| Source files, incoming tables, Outlook or external HTTP requests | [ingestion/](../src/report_workbench/ingestion/) including [http/](../src/report_workbench/ingestion/http/) for outbound calls |
+| Named sources and saved filenames | [ingestion/sources.py](../src/report_workbench/ingestion/sources.py) declares the inputs. [acquisition.py](../src/report_workbench/ingestion/acquisition.py) stages workbooks, provider files and [HTTP](../src/report_workbench/ingestion/http/client.py) snapshots. |
+| Outlook messages, HTML bodies and attachments | [outlook/publication.py](../src/report_workbench/ingestion/outlook/publication.py) coordinates [capture](../src/report_workbench/ingestion/outlook/capture.py), [revision selection](../src/report_workbench/ingestion/outlook/revisions.py) and [attachment extraction](../src/report_workbench/ingestion/outlook/attachments.py). |
+| Incoming tables | [Excel selection](../src/report_workbench/ingestion/excel/selection.py), [JSON records](../src/report_workbench/ingestion/json_records.py) and [table publication](../src/report_workbench/ingestion/tables.py) |
 | Dependencies and sharing rules | [domain/report_graph.py](../src/report_workbench/domain/report_graph.py) and [domain/sharing.py](../src/report_workbench/domain/sharing.py) |
 | Partition keys, workspace paths and Dagster assets | [execution/partitions.py](../src/report_workbench/execution/partitions.py), [execution/context.py](../src/report_workbench/execution/context.py) and [execution/asset_factory.py](../src/report_workbench/execution/asset_factory.py) |
 | Batch scheduling and shared versions | [execution/batches.py](../src/report_workbench/execution/batches.py) and [dagster_backend/freshness.py](../src/report_workbench/dagster_backend/freshness.py) |
 | Launching and tracking a Dagster run | [dagster_backend/execution.py](../src/report_workbench/dagster_backend/execution.py), [selection.py](../src/report_workbench/dagster_backend/selection.py) and [freshness.py](../src/report_workbench/dagster_backend/freshness.py) |
-| Output paths, transactions, receipts, downloads or delivery | [outputs/](../src/report_workbench/outputs/) |
+| Output paths and collisions | [outputs/settings.py](../src/report_workbench/outputs/settings.py) coordinates [path checks](../src/report_workbench/outputs/policy_paths.py) and [directory reservations](../src/report_workbench/outputs/collisions.py). |
+| File publication, downloads and recovery | [ArtifactStore](../src/report_workbench/outputs/artifacts.py) and the [publication flow](#publication-and-recovery) |
 | Session ownership, shared filesystem operations or Windows paths | [runtime/](../src/report_workbench/runtime/) |
 | Release builds, wheel checks and the launcher | [tools/](../tools/), [distribution/](../src/report_workbench/distribution/) and [packaging/](../packaging/) |
 | Examples and backend tests | [examples/](../src/report_workbench/examples/) and [tests/](../tests/), grouped by responsibility |
@@ -333,10 +336,35 @@ run and included in its Dagster snapshot identity, so later preference edits do
 not redirect that run's paths. Older worker-based history and `.log` files remain
 readable.
 
-After publishing a workbook, the native worker saves a receipt in the
-sandbox. FastAPI lists these receipts and serves their registered file identifiers,
-including files outside the sandbox. Receipts survive restarts and cancellation
-of later steps. Native journals can rebuild missing receipts.
+### Publication and recovery
+
+1. A named source uses the graph ID `source:<name>`. The worker resolves
+   filenames for the report, location and period. Shared producers use the
+   `_shared` directory and have no account value. Several JSON tables can
+   read one authenticated API snapshot.
+2. The [asset factory](../src/report_workbench/execution/asset_factory.py)
+   opens a [publication transaction](../src/report_workbench/outputs/transactions.py).
+   Staged replacements, type records and [registration](../src/report_workbench/outputs/registration.py)
+   participate in that transaction. A failed write restores the previous files
+   and receipts. Readers wait for a commit marker before accepting grouped files.
+3. [Verification](../src/report_workbench/outputs/verification.py) checks which
+   receipt still owns the destination, reconstructs its recorded path and checks
+   its content. Replacing a file retires its old download even if the bytes
+   match. [Reconciliation](../src/report_workbench/outputs/reconciliation.py)
+   considers successful journal results only. It checks recorded source
+   fingerprints when available and leaves a newer owner's files alone.
+4. [Delivery](../src/report_workbench/outputs/delivery.py) runs after publication.
+   Retry reads the registered workbook again and checks the fingerprint before
+   copying it to the saved destination. It does not launch another report.
+
+Outlook keeps the private capture separate from the public JSON and HTML.
+A run pins one mail outcome per source. Body and attachment readers verify that
+archive even when a later refresh changes the public files. A failed refresh
+leaves the prior downloads intact and records a failed attempt so a new consumer
+cannot silently use the earlier message. Shared preparation checks the mail
+receipts and matches each shared attachment to the selected revision. Only live
+search and capture take an Outlook slot.
+
 Generated stage folders contain a small `.wb-owner` marker, claimed exclusively
 for one sandbox before writing. Another sandbox cannot adopt those folders or
 overwrite unregistered existing workbooks. Downloads verify the opened file's
@@ -363,8 +391,8 @@ analysts can also open a published or delivered workbook directly.
 | [dagster_backend/definitions.py](../src/report_workbench/dagster_backend/definitions.py) | Loads a snapshot as the native `workbench_report` job. |
 | [dagster_backend/history.py](../src/report_workbench/dagster_backend/history.py) | Per-period status and invalid-input projection. |
 | [outputs/layout.py](../src/report_workbench/outputs/layout.py) | Shared output-template and Windows path validation. |
-| [outputs/settings.py](../src/report_workbench/outputs/settings.py) | Preview, report-original protection and output collision checks. |
-| [outputs/artifacts.py](../src/report_workbench/outputs/artifacts.py) | Publication receipts, legacy files, downloads and source reuse. |
+| [outputs/settings.py](../src/report_workbench/outputs/settings.py) | Preview and preflight across reports, periods and variants. |
+| [outputs/artifacts.py](../src/report_workbench/outputs/artifacts.py) | Public interface for registration, verified downloads, source reuse and recovery. |
 | [outputs/ownership.py](../src/report_workbench/outputs/ownership.py) | Exclusive sandbox ownership of generated directories. |
 | [outputs/downloads.py](../src/report_workbench/outputs/downloads.py) | Opened-handle verification and workbook streaming. |
 | [components/report.py](../src/report_workbench/components/report.py) | Builds connected Dagster assets from configuration. |
