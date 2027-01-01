@@ -8,13 +8,16 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 from report_workbench.dagster_backend.execution import (
-    TERMINAL,
-    BatchReservation,
     ExecutionService,
     RunSlotBusy,
     validate_run_period,
 )
 from report_workbench.dagster_backend.freshness import SharedInputsChanged
+from report_workbench.dagster_backend.models import (
+    TERMINAL,
+    BatchReservation,
+    occupies_slot,
+)
 from report_workbench.domain.sharing import SHARED, shared_ids
 from report_workbench.domain.variants import validate_run_variant, validate_variants
 from report_workbench.execution.settings import ExecutionSettings
@@ -496,13 +499,7 @@ class BatchRuns:
     def _apply_run(self, batch_id: str, item: dict, run: dict) -> None:
         status = run["status"]
         preparation = item.get("variant") == SHARED
-        if (
-            run.get("dagster_run_id")
-            and status in TERMINAL
-            and not run.get("events_complete")
-        ):
-            status = "RUNNING"
-        if status not in TERMINAL:
+        if occupies_slot(run):
             status = "STARTING" if status == "QUEUED" else "RUNNING"
         error = run.get("error") or run.get("engine_warning")
         if preparation and status == "SUCCESS" and run.get("id"):

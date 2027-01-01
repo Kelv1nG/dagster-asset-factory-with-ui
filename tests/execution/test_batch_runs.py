@@ -15,6 +15,7 @@ import yaml
 from report_workbench.dagster_backend.freshness import SharedInputsChanged
 from report_workbench.dagster_backend.graphql import DagsterApi
 from report_workbench.dagster_backend.models import (
+    EngineOperationError,
     EngineUnavailable,
     EventPage,
     LogPage,
@@ -150,6 +151,30 @@ class BatchRunsTest(unittest.TestCase):
             )
         self.assertEqual(self.calls[1][-1], (("monthly_sales", "report"),))
         self.finish("native-1", "SUCCESS")
+
+    def test_explicit_rejection_does_not_strand_the_next_report(self):
+        def reject_first(prepared, launch_id, *args, **kwargs):
+            entry = self.workspace.execution.journal.read(launch_id)
+            self.assertEqual(entry["submission_state"], "pending")
+            if prepared.report_id == "monthly_sales":
+                raise EngineOperationError("Launch rejected")
+            return self.launch(prepared, launch_id, *args, **kwargs)
+
+        self.api.launch.side_effect = reject_first
+        batch = self.post_batch(
+            [("monthly_sales", "local"), ("single_row_report", "local")]
+        )
+        self.assertEqual(self.wait_for_launch(0)[0], "single_row_report")
+        self.finish("native-0")
+        done = self.wait_for_batch(
+            batch["id"], lambda item: item["status"] == "COMPLETE"
+        )
+        self.assertEqual(
+            [row["status"] for row in done["items"]], ["FAILURE", "SUCCESS"]
+        )
+        self.assertEqual(done["items"][0]["error"], "Launch rejected")
+        self.assertEqual(done["run_slots"]["occupied"], 0)
+        self.api.find_launch.assert_not_called()
 
     def test_july_batch_preserves_period(self):
         self.post_batch([("monthly_sales", "local")], month="2026-07")

@@ -218,6 +218,73 @@ class ExecutionServiceTest(unittest.TestCase):
         self.assertFalse(self.service.busy())
         self.api.launch.assert_not_called()
 
+    def test_activation_io_failure_releases_slot_before_next_launch(self):
+        with (
+            patch.object(
+                self.service.catalog, "activate", side_effect=OSError("locked")
+            ),
+            self.assertRaisesRegex(OSError, "locked"),
+        ):
+            self.service.launch("monthly_sales", "2026-10")
+        self.api.launch.assert_not_called()
+        self.assertFalse(self.service.busy())
+        self.assertEqual(self.service.entries()[0]["submission_state"], "rejected")
+        self.service.launch("monthly_sales", "2026-10")
+        self.api.launch.assert_called_once()
+
+    def test_recovered_identity_survives_status_outage_and_restart(self):
+        ids = ("source:sales_pack", "raw")
+        self.api.launch.side_effect = EngineUnavailable("Lost reply")
+        with self.assertRaises(EngineUnavailable):
+            self.service.launch("monthly_sales", "2026-10", asset_ids=ids)
+        launch_id = self.service.entries()[0]["id"]
+        self.service.cancel(launch_id)
+        self.api.find_launch.return_value = [self.native()]
+        self.api.get_run.side_effect = EngineUnavailable("Status unavailable")
+        self.service.runs()
+        self.assertEqual(self.service.entries()[0].get("dagster_run_id"), "native-id")
+        reopened = ExecutionService(
+            self.workspace.root, self.workspace.library, api=self.api
+        )
+        self.api.find_launch.reset_mock()
+        self.api.get_run.side_effect = None
+        self.api.get_run.return_value = self.native()
+        restored = reopened.runs()[0]
+        self.assertEqual(restored["resolved_asset_ids"], list(ids))
+        self.assertEqual(restored["status"], "CANCELING")
+        self.api.terminate.assert_called_once_with("native-id")
+        self.api.find_launch.assert_not_called()
+        self.api.launch.assert_called_once()
+
+    def test_final_event_pages_keep_the_workspace_reserved(self):
+        self.service.launch("monthly_sales", "2026-10", asset_id="summary")
+        self.api.get_run.return_value = self.native("SUCCESS")
+        self.api.events.return_value = EventPage([], "more", True)
+        self.assertFalse(self.service.runs()[0]["events_complete"])
+        self.assertTrue(self.service.busy())
+        with self.assertRaises(RunSlotBusy):
+            self.service.launch("single_row_report", "2026-10")
+        self.api.events.return_value = EventPage([], "last", False)
+        self.service.runs()
+        self.assertFalse(self.service.busy())
+        self.api.launch.assert_called_once()
+
+    def test_malformed_launch_reply_keeps_slot_until_one_match(self):
+        self.api.launch.return_value = None
+        with self.assertRaises(EngineUnavailable):
+            self.service.launch("monthly_sales", "2026-10", asset_id="summary")
+        self.api.find_launch.return_value = [self.native(), self.native()]
+        ambiguous = self.service.runs()[0]
+        self.assertEqual(ambiguous["submission_state"], "unknown")
+        self.assertIn("multiple runs", ambiguous["engine_warning"])
+        self.api.get_run.assert_not_called()
+        self.assertTrue(self.service.busy())
+        self.api.find_launch.return_value = [self.native()]
+        self.api.get_run.return_value = self.native("SUCCESS")
+        self.assertEqual(self.service.runs()[0]["submission_state"], "accepted")
+        self.assertFalse(self.service.busy())
+        self.api.launch.assert_called_once()
+
     def test_one_native_selection(self):
         ids = ("summary", "raw", "source:sales_pack")
         run = self.service.launch("monthly_sales", "2026-10", asset_ids=ids)
