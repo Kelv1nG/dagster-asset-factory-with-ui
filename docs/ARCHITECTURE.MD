@@ -80,7 +80,7 @@ launches use a per-user sandbox and ask Windows for a free port.
   in a separate process.
 - **Run selected assets** — `POST /api/runs/selection` in [api/runs.py](../src/report_workbench/api/runs.py)
   calls `Workspace.launch()`. In [ExecutionService](../src/report_workbench/dagster_backend/execution.py),
-  `reserve()` checks the selection and reusable inputs. Follow `submit()` into
+  `reserve()` validates the request and reserves its partition. Follow `submit()` into
   [snapshot loading](#how-dagster-loads-a-report) and the GraphQL launch.
 - **Find a published workbook** — start with `ArtifactStore` in `outputs/artifacts.py`.
   `outputs/delivery.py` tracks copies to other folders separately.
@@ -155,6 +155,34 @@ releasing a slot. An independent failure frees that slot for the next variant.
 The next report waits until all active work for the current report finishes.
 Restart pauses new admissions while the service reconciles all outstanding
 launches. **Resume batch** continues waiting work with the original limits.
+
+### How a launch survives a lost reply
+
+Manual runs, shared preparation and batch variants all enter through
+`ExecutionService.launch()`. The coordinator reserves the partition under
+the workspace lock. Planning resolves the immutable snapshot, input versions,
+asset keys, checks and output paths. A fully reusable shared preparation
+returns its pins directly to the batch.
+
+1. Write the launch journal as `preparing` before loading the snapshot. A
+   failed activation can safely release its reservation because no launch
+   request has been sent.
+2. Write `pending` before calling Dagster. An explicit rejection ends the
+   attempt. An ambiguous reply leaves it `unknown` and keeps its slot.
+3. Look up the launch tag after a lost reply. Save the unique native ID
+   before polling status, then honor any outstanding cancellation request.
+   Multiple matches require investigation. An empty result only establishes
+   rejection once the owning service generation has stopped.
+4. Drain final events before allowing another run to take the slot. A partial
+   render uses a separate attempt ID under the original launch and follows
+   the same submission rules. A successful render preserves the original
+   upstream failure.
+
+Projection replay uses the saved materialization versions, including the
+versions of direct inputs at the time of success. A failed, canceled,
+interrupted, running or skipped attempt blocks reuse of that asset until it
+succeeds again. A completed empty Outlook search remains a valid input for
+attachment fallbacks.
 
 ### Shared assets in a batch
 
@@ -384,7 +412,13 @@ analysts can also open a published or delivered workbook directly.
 | [workbench.js](../frontend/src/lib/workbench.js) | Browser draft, run/rerun/cancel actions and polling. |
 | [api/runs.py](../src/report_workbench/api/runs.py) | Typed REST routes for runs and cancellation. |
 | [workspace.py](../src/report_workbench/workspace.py) | Report editing, file access and the execution facade. |
-| [dagster_backend/execution.py](../src/report_workbench/dagster_backend/execution.py) | Submission journal, cancellation and reconciliation. |
+| [dagster_backend/execution.py](../src/report_workbench/dagster_backend/execution.py) | Manual and batch reservations, submission ordering and run responses. |
+| [dagster_backend/planning.py](../src/report_workbench/dagster_backend/planning.py) and [models.py](../src/report_workbench/dagster_backend/models.py) | Resolve requests, snapshots, selection and verified inputs into typed launch plans. |
+| [dagster_backend/journal.py](../src/report_workbench/dagster_backend/journal.py) | Serialize launch plans and persist run updates. |
+| [dagster_backend/submission.py](../src/report_workbench/dagster_backend/submission.py) | Activate snapshots and classify native launch replies. |
+| [dagster_backend/recovery.py](../src/report_workbench/dagster_backend/recovery.py) | Reconcile primary and render attempts, service generations and cancellations. |
+| [dagster_backend/events.py](../src/report_workbench/dagster_backend/events.py) and [render.py](../src/report_workbench/dagster_backend/render.py) | Collect events, reconcile receipts, drain logs and launch eligible partial renders. |
+| [dagster_backend/provenance.py](../src/report_workbench/dagster_backend/provenance.py) | Materialization versions and reuse rules for history and freshness. |
 | [dagster_backend/graphql.py](../src/report_workbench/dagster_backend/graphql.py) | Native GraphQL operations and response decoding. |
 | [dagster_backend/runtime.py](../src/report_workbench/dagster_backend/runtime.py) | Private services, readiness, ownership and shutdown. |
 | [dagster_backend/snapshots.py](../src/report_workbench/dagster_backend/snapshots.py) | Cached immutable report revisions. |
