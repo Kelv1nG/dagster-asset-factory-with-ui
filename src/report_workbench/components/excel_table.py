@@ -23,6 +23,7 @@ from report_workbench.domain.identifiers import identifier, table_identifier
 from report_workbench.domain.issues import IssueError
 from report_workbench.domain.sharing import Scope
 from report_workbench.execution.context import ReportWorkspace
+from report_workbench.ingestion.acquisition import copy_source
 from report_workbench.ingestion.excel.diagnostics import (
     header_failure,
     reader_issue,
@@ -38,7 +39,7 @@ from report_workbench.ingestion.frames import (
     single_value_series,
     table_frame,
 )
-from report_workbench.ingestion.sources import ReportSource, copy_source
+from report_workbench.ingestion.sources import ReportSource
 from report_workbench.ingestion.tables import publish_input
 from report_workbench.reports.period_headers import (
     resolve_header_reference_template,

@@ -11,6 +11,7 @@ import dagster as dg
 
 from report_workbench.domain.identifiers import identifier
 from report_workbench.domain.periods import PeriodType
+from report_workbench.domain.report_graph import source_asset_id
 from report_workbench.execution.issues import describe_failure
 from report_workbench.execution.partitions import partitions_for
 from report_workbench.ingestion.outlook.mailbox import (
@@ -136,9 +137,11 @@ def component_definitions(
                     and workspace.input_plan is None
                 ):
                     raise ValueError("Missing input selection for partial render")
-            node_id = ("source:" if len(asset_key.path) == 3 else "") + asset_key.path[
-                -1
-            ]
+            node_id = (
+                source_asset_id(asset_key.path[-1])
+                if len(asset_key.path) == 3
+                else asset_key.path[-1]
+            )
             workspace = replace(workspace, shared_assets=shared_assets).for_asset(
                 node_id
             )
