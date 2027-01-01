@@ -268,10 +268,11 @@ def shared_selection(
 
     from report_workbench.domain.periods import ReportPeriod
     from report_workbench.domain.report_graph import ReportGraph, ResolvedSelection
-    from report_workbench.domain.sharing import SHARED, shared_ids
+    from report_workbench.domain.sharing import shared_ids
     from report_workbench.execution.context import ReportWorkspace
     from report_workbench.execution.sql_checks import table_signature
     from report_workbench.outputs.artifacts import ArtifactStore
+    from report_workbench.outputs.layout import OutputPolicy
 
     config = context["configuration"]
     shared = shared_ids(config)
@@ -287,6 +288,10 @@ def shared_selection(
         period_type=period.period_type,
         report_location=location,
         shared=True,
+        sandbox_path=root,
+        output_policy=OutputPolicy.from_dict(context["output_policy"])
+        if context.get("output_policy")
+        else None,
     )
     database = workspace.database_path
     records = state.get("validated", {})
@@ -310,12 +315,15 @@ def shared_selection(
                     verify_saved_mail(workspace, name[7:])
                     return True
                 if source.get("attachment"):
-                    return store.attachment(
-                        scope["report_id"],
-                        scope["month"],
-                        location,
-                        name[7:],
-                        variant=SHARED,
+                    from report_workbench.ingestion.outlook.attachments import (
+                        fetched_attachment,
+                    )
+                    from report_workbench.ingestion.sources import AttachmentSettings
+
+                    # Match the same upstream mail revision that consumers will read.
+                    settings = AttachmentSettings.model_validate(source["attachment"])
+                    return fetched_attachment(
+                        workspace, name[7:], settings=settings
                     ).is_file()
                 artifact = store.published_file(workspace, name, "sources")
                 return checksum(artifact.path) == record.get("fingerprint")

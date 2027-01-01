@@ -649,7 +649,11 @@ class ExecutionService:
                 "variant": variant,
             }
             scope["configuration"] = config
-            context = {"configuration": config, "node_revisions": revisions}
+            context = {
+                "configuration": config,
+                "node_revisions": revisions,
+                "output_policy": policy.as_dict(),
+            }
             shared = shared_ids(config)
             reused = []
             full = selection is None and asset_id is None

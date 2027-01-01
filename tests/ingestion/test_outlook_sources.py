@@ -86,7 +86,7 @@ class OutlookSourceTest(unittest.TestCase):
         self.names = ["sales_1031.xlsx", "briefing.pdf", "extra.pdf"]
         self.body = b"<html><table><tr><td>Sales</td></tr></table></html>"
         provider = patch(
-            "report_workbench.ingestion.outlook.publication.load_outlook_adapter",
+            "report_workbench.ingestion.outlook.capture.load_outlook_adapter",
             return_value=self.adapter,
         )
         provider.start()
@@ -515,7 +515,7 @@ class OutlookSourceTest(unittest.TestCase):
             self.acquire()
         with (
             patch(
-                "report_workbench.ingestion.outlook.publication._fallback_file"
+                "report_workbench.ingestion.outlook.attachments._fallback_file"
             ) as fallback,
             self.assertRaisesRegex(ValueError, "successfully"),
         ):
@@ -615,7 +615,7 @@ class OutlookSourceTest(unittest.TestCase):
         self.acquire()
         with (
             patch(
-                "report_workbench.ingestion.outlook.publication._fallback_file"
+                "report_workbench.ingestion.outlook.attachments._fallback_file"
             ) as fallback,
             self.assertRaisesRegex(ValueError, "Could not capture attachment"),
         ):
@@ -649,7 +649,7 @@ class OutlookSourceTest(unittest.TestCase):
         self.assertNotIn("private", str(caught.exception))
         with (
             patch(
-                "report_workbench.ingestion.outlook.publication._fallback_file"
+                "report_workbench.ingestion.outlook.attachments._fallback_file"
             ) as fallback,
             self.assertRaisesRegex(ValueError, "successfully"),
         ):
@@ -690,7 +690,7 @@ class OutlookSourceTest(unittest.TestCase):
 
         with (
             patch(
-                "report_workbench.ingestion.outlook.publication.atomic_text",
+                "report_workbench.ingestion.outlook.revisions.atomic_text",
                 side_effect=fail_success,
             ),
             self.assertRaises(OSError),
@@ -745,7 +745,7 @@ class OutlookSourceTest(unittest.TestCase):
         receipt.write_text(json.dumps(record))
         with (
             patch(
-                "report_workbench.ingestion.outlook.publication._fallback_file"
+                "report_workbench.ingestion.outlook.attachments._fallback_file"
             ) as fallback,
             self.assertRaisesRegex(ValueError, "different"),
         ):
@@ -762,7 +762,7 @@ class OutlookSourceTest(unittest.TestCase):
         receipt.write_text(json.dumps(record))
         with (
             patch(
-                "report_workbench.ingestion.outlook.publication._fallback_file"
+                "report_workbench.ingestion.outlook.attachments._fallback_file"
             ) as fallback,
             self.assertRaisesRegex(ValueError, "corrupt"),
         ):
@@ -893,6 +893,79 @@ class OutlookSourceTest(unittest.TestCase):
         )
         self.assertFalse(self.acquire(later)["cached"])
         self.assertEqual(self.adapter.find_messages.call_count, 2)
+
+    def test_shared_preparation_verifies_mail_and_attachment_together(self):
+        from report_workbench.dagster_backend.freshness import shared_selection
+
+        shared = replace(self.workspace, root=self.root / "workspaces", shared=True)
+        shared.create()
+        self.acquire(shared)
+        fetch_attachment(shared, "sales", self.sales)
+        scope = {"report_location": "local", "report_id": "report", "month": "2026-10"}
+        assert shared.output_policy is not None
+        mail, sales = "source:close_mail", "source:sales"
+        versions = {mail: "m1", sales: "a1"}
+        context = {
+            "configuration": {
+                "sources": {
+                    "close_mail": {
+                        "scope": "shared",
+                        "outlook": self.mail.model_dump(),
+                    },
+                    "sales": {"scope": "shared", "attachment": self.sales.model_dump()},
+                }
+            },
+            "node_revisions": dict.fromkeys(versions, "original"),
+            "output_policy": shared.output_policy.as_dict(),
+        }
+        state = {
+            "nodes": dict.fromkeys(versions, "SUCCESS"),
+            "validated": {
+                name: {
+                    "revision": "original",
+                    "version": version,
+                    "inputs": {mail: "m1"} if name == sales else {},
+                }
+                for name, version in versions.items()
+            },
+        }
+
+        def rebuild():
+            selection, _ = shared_selection(
+                self.root, scope, state, context, refresh=False, prepare_only=True
+            )
+            return selection.asset_ids
+
+        self.assertEqual(rebuild(), ())
+        later = replace(shared, run_id="later", launch_id="second")
+        self.acquire(later, refresh=True)
+        # The old file still passes its own checksum, but belongs to different mail.
+        self.assertEqual(rebuild(), (sales,))
+        fetch_attachment(later, "sales", self.sales)
+        self.assertEqual(rebuild(), ())
+        store = ArtifactStore(self.root)
+        receipt = next(
+            item
+            for item in store.entries()
+            if item["run_id"] == "second" and item.get("mail_role") == "metadata"
+        )
+        (store.folder / (receipt["id"] + ".json")).unlink()
+        self.assertEqual(rebuild(), (mail, sales))
+        self.assertEqual(self.adapter.find_messages.call_count, 2)
+
+    def test_aborted_local_attachment_restores_previous_receipt(self):
+        from report_workbench.outputs.transactions import publication_transaction
+
+        local = replace(self.workspace, output_policy=None, sandbox_path=None)
+        local.create()
+        self.acquire(local)
+        fetch_attachment(local, "sales", self.sales)
+        previous = fetched_attachment(local, "sales")
+        with self.assertRaisesRegex(OSError, "aborted"), publication_transaction():
+            new = fetch_attachment(local, "sales", self.sales)
+            raise OSError("aborted")
+        self.assertFalse(Path(str(new["attachment_path"])).exists())
+        self.assertEqual(fetched_attachment(local, "sales"), previous)
 
     def test_shared_preparation_refresh_bypasses_only_the_shared_mail_cache(self):
         shared = replace(self.workspace, shared=True)
@@ -1044,7 +1117,7 @@ class OutlookSourceTest(unittest.TestCase):
             "no_match",
         )
         with patch(
-            "report_workbench.ingestion.outlook.publication._fallback_file",
+            "report_workbench.ingestion.outlook.attachments._fallback_file",
             return_value=fallback,
         ):
             sales = fetch_attachment(self.workspace, "sales", self.sales)
@@ -1090,7 +1163,7 @@ class OutlookSourceTest(unittest.TestCase):
         fallback = self.root / "fallback.xlsx"
         write_workbook(fallback, 2)
         with patch(
-            "report_workbench.ingestion.outlook.publication._fallback_file",
+            "report_workbench.ingestion.outlook.attachments._fallback_file",
             return_value=fallback,
         ) as resolve:
             fetch_attachment(beta, "sales", settings)
@@ -1281,7 +1354,7 @@ class OutlookSourceTest(unittest.TestCase):
         self.assertIsNone(error.exception.__context__)
         with (
             patch(
-                "report_workbench.ingestion.outlook.publication._fallback_file"
+                "report_workbench.ingestion.outlook.attachments._fallback_file"
             ) as fallback,
             self.assertRaisesRegex(ValueError, "successfully"),
         ):
@@ -1296,7 +1369,7 @@ class OutlookSourceTest(unittest.TestCase):
         missing = self.sales.model_copy(update={"filename": "missing.xlsx"})
         with (
             patch(
-                "report_workbench.ingestion.outlook.publication._fallback_file"
+                "report_workbench.ingestion.outlook.attachments._fallback_file"
             ) as fallback,
             self.assertRaisesRegex(ValueError, "contained 0 matches") as caught,
         ):
@@ -1332,7 +1405,7 @@ class OutlookSourceTest(unittest.TestCase):
                 os.environ, {"REPORT_WORKSPACE_ROOT": str(self.root / "dagster")}
             ),
             patch(
-                "report_workbench.ingestion.outlook.publication._fallback_file",
+                "report_workbench.ingestion.outlook.attachments._fallback_file",
                 return_value=fallback,
             ),
             dg.DagsterInstance.ephemeral() as instance,
@@ -1380,7 +1453,7 @@ class OutlookSourceTest(unittest.TestCase):
         required = self.mail.model_copy(update={"require_match": True})
         with (
             patch(
-                "report_workbench.ingestion.outlook.publication._fallback_file"
+                "report_workbench.ingestion.outlook.attachments._fallback_file"
             ) as fallback,
             self.assertRaisesRegex(NoMatchingOutlookEmail, "No matching Outlook email"),
         ):
