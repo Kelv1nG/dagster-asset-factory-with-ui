@@ -7,8 +7,9 @@ covers Run from node, Run up to node and manual Retry failed.
 
 **[Phase 2.3 — Concurrent variants](02.3-variant-concurrency.md) is in progress.**
 Workspace limits, [shared preparation](../superpowers/specs/2026-12-31-variant-concurrency-design.md),
-concurrent variant scheduling, recovery and cross-process Outlook limits
-are in place. Batch monitoring and release checks are next.
+concurrent scheduling, recovery, Outlook limits and batch monitoring are
+in place. [Deployment VM measurements](02.3-variant-concurrency.md#measuring-the-deployment-vm)
+remain before tuning the defaults.
 
 See the [changelog](../../CHANGELOG.md) for completed milestones and
 [upgrade guide](../WORKBENCH-MIGRATION.md) for changes to saved reports.

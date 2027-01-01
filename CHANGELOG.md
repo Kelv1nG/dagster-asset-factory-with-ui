@@ -6,6 +6,14 @@ reports and the [roadmap](docs/todo/README.md) for planned work.
 
 ## Unreleased
 
+- [Report batches](docs/UI.md#execution-settings) can run variants of one
+  report and period together after preparing shared assets once. The default
+  limits are three runs and one live Outlook operation per workspace.
+  Run history shows occupied slots, shared reuse or failure, and why each
+  variant is waiting. Cancel a single variant, resume a paused batch with
+  its original limits, or review failed and blocked variants for retry.
+  Set **Maximum concurrent runs** to 1 for sequential execution.
+
 - The Windows source launcher and Angular dev server support
   [local add-ons](docs/REPORTS.md#local-add-ons) through a Git-ignored
   `addons.local.json`. The launcher loads editable Python projects on each run.

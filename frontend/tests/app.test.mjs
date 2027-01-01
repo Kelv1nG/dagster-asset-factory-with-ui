@@ -582,6 +582,55 @@ test('shared preparation cancellation targets only the shared launch', async () 
   } finally { app.close(); }
 });
 
+test('batch history distinguishes run capacity, Outlook waits and shared work across polls', async () => {
+  const app = await openApp(undefined, undefined, undefined, { variants: ['A', 'B', 'C'] });
+  try {
+    await app.click('#run');
+    const [batch] = app.batches;
+    const prep = { report_id: 'monthly_sales', location: 'local', status: 'RUNNING',
+      launch_id: 'prep', refresh_shared: true, wait_reason: 'outlook' };
+    Object.assign(batch, { status: 'RUNNING', preparations: [prep],
+      execution_settings: { max_concurrent_runs: 2, max_concurrent_outlook: 1 },
+      run_slots: { occupied: 1, limit: 2 } });
+    for (const row of batch.items) row.wait_reason = 'preparation';
+    await app.poll();
+    const details = app.byId('batch-details');
+    const rows = () => [...details.querySelectorAll('tbody tr')].map(row => row.textContent);
+    assert.match(details.textContent, /3 total/);
+    assert.match(details.textContent, /1 of 2 run slots occupied/);
+    assert.match(details.querySelector('.shared-preparation').textContent, /Refreshing shared assets.*Waiting for Outlook/s);
+    assert.ok(rows().every(text => text.includes('Waiting for shared assets')));
+    Object.assign(prep, { status: 'SUCCESS', launch_id: null, wait_reason: null });
+    batch.run_slots.occupied = 2;
+    Object.assign(batch.items[0], { status: 'RUNNING', wait_reason: 'outlook', launch_id: 'a',
+      snapshot_id: 's', reused_shared: ['raw'] });
+    Object.assign(batch.items[1], { status: 'RUNNING', wait_reason: null });
+    batch.items[2].wait_reason = 'capacity';
+    await app.poll();
+    assert.match(details.textContent, /2 of 2 run slots occupied/);
+    assert.match(details.textContent, /Shared assets reused/);
+    assert.match(rows()[0], /Waiting for Outlook.*1 shared asset reused.*Cancel run/s);
+    assert.match(rows()[1], /Running/);
+    assert.match(rows()[2], /Waiting for a run slot/);
+    assert.equal(details.querySelectorAll('tbody tr').length, 3);
+    batch.status = 'PAUSED';
+    batch.items[0].wait_reason = null;
+    batch.items[2].wait_reason = 'paused';
+    await app.poll();
+    assert.doesNotMatch(details.textContent, /Waiting for Outlook/);
+    assert.match(rows()[2], /Waiting to resume/);
+    assert.match(details.textContent, /2 of 2 run slots occupied/);
+    batch.status = 'COMPLETE';
+    batch.run_slots.occupied = 0;
+    for (const item of batch.items) Object.assign(item, { status: 'SUCCESS', wait_reason: null });
+    batch.items[1].status = 'CANCELED';
+    await app.poll();
+    assert.match(details.textContent, /2 succeeded.*1 canceled/);
+    assert.equal(app.byId('retry-batch'), null);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
 test('batch history shows a shared failure once and retries only the blocked accounts', async () => {
   const app = await openApp(undefined, undefined, undefined, { variants: ['A', 'B'] });
   try {
@@ -1412,6 +1461,28 @@ test('Run selected offers missing nodes without resubmitting and supports Clear'
     await app.click('#clear-selection');
     assert.equal(app.byId('run-selected').disabled, true);
     assert.equal(app.document.querySelector('.canvas-panel footer'), null);
+  } finally { app.close(); }
+});
+
+test('shared-only selection under All variants omits account and batch refresh', async () => {
+  const app = await openApp(undefined, undefined, undefined, { variants: ['A', 'B'] });
+  try {
+    await app.click('[data-node="raw"] .node-select');
+    app.window.confirm = () => true;
+    await app.click('#inspector [data-field="scope"]');
+    await app.click('#save');
+    await waitFor(() => app.report.configuration.steps.raw.scope === 'shared');
+    await app.click('#refresh-shared');
+    await toggleRunNode(app, 'raw');
+    assert.equal(app.byId('run-selected').disabled, false);
+    await app.click('#run-selected');
+    const posts = app.calls.filter(c => c.options.method === 'POST');
+    assert.deepEqual(posts.map(c => c.url), ['/api/runs/selection']);
+    const payload = JSON.parse(posts[0].options.body);
+    assert.deepEqual(payload.asset_ids, ['raw']);
+    assert.equal(payload.variant, undefined);
+    assert.equal(payload.refresh_shared, undefined);
+    assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });
 

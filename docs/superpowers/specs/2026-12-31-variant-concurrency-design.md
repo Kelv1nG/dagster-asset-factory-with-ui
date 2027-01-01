@@ -1,7 +1,8 @@
 # Concurrent variants and shared asset preparation
 
 **Phase 2.3 design.** Workspace settings, reservations, shared preparation,
-concurrent variant scheduling and cross-process Outlook limits are implemented.
+concurrent variant scheduling, cross-process Outlook limits and batch history
+are implemented. The defaults still need deployment VM validation.
 [Current execution](../../ARCHITECTURE.MD#shared-assets-in-a-batch)
 · [Implementation checklist](../../todo/02.3-variant-concurrency.md)
 

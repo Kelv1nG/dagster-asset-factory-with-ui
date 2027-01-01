@@ -15,7 +15,7 @@ from report_workbench.api.schemas import (
     RunRequest,
     SelectionRequest,
 )
-from report_workbench.execution.batches import BatchConflict
+from report_workbench.execution.batches import BatchConflict, batch_progress
 from report_workbench.outputs.artifacts import ArtifactStore
 from report_workbench.outputs.delivery import DeliveryStore
 from report_workbench.outputs.downloads import workbook_response
@@ -131,18 +131,21 @@ def start_batch(
     request: BatchRunRequest, workspace: WorkspaceDependency
 ) -> dict[str, Any]:
     try:
-        return workspace.batch_runs.create(
+        batch = workspace.batch_runs.create(
             request.request_id,
             request.month,
             [report.model_dump() for report in request.reports],
         )
+        return batch_progress(workspace.root, batch)
     except BatchConflict as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
 
 
 @router.get("/api/run-batches", summary="List recent report batches and item statuses")
 def list_batches(workspace: WorkspaceDependency) -> list[dict[str, Any]]:
-    return workspace.batch_runs.recent()
+    return [
+        batch_progress(workspace.root, batch) for batch in workspace.batch_runs.recent()
+    ]
 
 
 @router.get("/api/run-batches/{batch_id}", summary="Read one report batch")
@@ -150,7 +153,7 @@ def read_batch(batch_id: str, workspace: WorkspaceDependency) -> dict[str, Any]:
     batch = workspace.batch_runs.get(batch_id)
     if batch is None:
         raise HTTPException(status_code=404, detail="Report batch not found")
-    return batch
+    return batch_progress(workspace.root, batch)
 
 
 @router.post(
@@ -160,7 +163,7 @@ def resume_batch(batch_id: str, workspace: WorkspaceDependency) -> dict[str, Any
     batch = workspace.batch_runs.resume(batch_id)
     if batch is None:
         raise HTTPException(status_code=404, detail="Report batch not found")
-    return batch
+    return batch_progress(workspace.root, batch)
 
 
 @router.get("/api/outputs", summary="List published files for a report period")

@@ -28,6 +28,29 @@ select {
   color: var(--muted);
   font-size: 13px;
 }
+.batch-capacity {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.slot-track {
+  display: flex;
+  gap: 4px;
+}
+.slot-track span {
+  flex: 1;
+  height: 5px;
+  border-radius: 2px;
+  background: var(--border);
+}
+.slot-track .occupied {
+  background: var(--accent);
+}
+.outlook-wait {
+  font-weight: 600;
+  color: var(--accent);
+}
 .batch-error {
   margin: 12px 20px;
   color: var(--muted);

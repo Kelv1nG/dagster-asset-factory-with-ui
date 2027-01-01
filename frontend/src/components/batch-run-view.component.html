@@ -25,9 +25,21 @@
         <div>
           <strong>{{ batch.month }} · {{ batch.status === 'COMPLETE' && failures.length ? 'Completed with failures' : (statusLabels[batch.status] || batch.status) }}</strong>
           <p aria-live="polite"
-            >{{ items.length }} total · {{ succeeded }} succeeded · {{ failures.length }} failed</p
+            >{{ items.length }} total · {{ succeeded }} succeeded · {{ failures.length }} failed@if (canceled) { · {{ canceled }} canceled}</p
           >
         </div>
+        @if (batch.run_slots && batch.status !== 'COMPLETE') {
+          <div class="batch-capacity" role="status">
+            <span>{{ batch.run_slots.occupied }} of {{ batch.run_slots.limit }} run slots occupied</span>
+            <div class="slot-track" aria-hidden="true">
+              @for (slot of [1,2,3,4,5,6,7,8]; track slot) {
+                @if (slot <= batch.run_slots.limit) {
+                  <span [class.occupied]="slot <= batch.run_slots.occupied"></span>
+                }
+              }
+            </div>
+          </div>
+        }
         @if (batch.status === 'PAUSED') {
           <button
             id="resume-batch"
@@ -57,12 +69,15 @@
         <div class="shared-preparation" role="status">
           <strong>{{ title(prep.report_id) }} · {{ title(prep.location) }}</strong>
           @switch (prep.status) {
-            @case ('WAITING') { <span>Waiting to prepare shared assets</span> }
+            @case ('WAITING') { <span>{{ waitLabels[prep.wait_reason] || 'Waiting to prepare shared assets' }}</span> }
             @case ('SUCCESS') { <span>{{ prep.launch_id ? 'Shared assets ready' : 'Shared assets reused' }}</span> }
             @case ('CANCELED') { <span>Shared preparation canceled</span> }
             @case ('FAILURE') { <span>Shared assets unavailable</span> }
             @case ('INTERRUPTED') { <span>Shared preparation interrupted</span> }
             @default { <span>{{ prep.refresh_shared ? 'Refreshing shared assets' : 'Preparing shared assets' }}</span> }
+          }
+          @if (prep.wait_reason === 'outlook' && !prep.cancel_requested) {
+            <span class="outlook-wait">Waiting for Outlook</span>
           }
           @if (prep.launch_id && ['SUCCESS', 'FAILURE', 'CANCELED', 'INTERRUPTED'].includes(prep.status)) {
             <button class="link-button" type="button" (click)="onrun(prep.launch_id)">View shared run</button>
@@ -76,6 +91,7 @@
             >{{ prep.cancel_error ? 'Retry cancel' : prep.cancel_requested ? 'Canceling…' : 'Cancel preparation for all variants' }}</button>
           }
           @if (prep.error) { <div class="item-error">{{ prep.error }}</div> }
+          @if (prep.cancel_error) { <div class="item-error">{{ prep.cancel_error }}</div> }
         </div>
       }
       <div class="table-scroll">
@@ -90,11 +106,12 @@
                   @if (item.variant) { <div>Variant {{ item.variant }}</div> }
                 </td>
                 <td>{{ title(item.location) }}</td>
-                <td>{{ item.blocked_by_shared ? 'Blocked by shared assets' : (statusLabels[item.status] || item.status) }}</td>
+                <td><span [class.outlook-wait]="item.wait_reason === 'outlook' && !item.cancel_requested">{{ status(item) }}</span></td>
                 <td>
                   @if (item.reused_shared?.length) {
-                    <div [title]="item.reused_shared.join(', ')">{{ item.reused_shared.length }} shared assets reused</div>
+                    <div [title]="item.reused_shared.join(', ')">{{ item.reused_shared.length }} shared {{ item.reused_shared.length === 1 ? 'asset' : 'assets' }} reused</div>
                   }
+                  @if (item.cancel_error) { <div class="item-error">{{ item.cancel_error }}</div> }
                   @if (item.error) {
                     <div class="item-error">{{ item.error }}</div>
                   }

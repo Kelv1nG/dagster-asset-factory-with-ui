@@ -92,6 +92,13 @@ uv run python -m unittest -v tests.outputs.test_output_artifacts tests.outputs.t
 [ExecutionService](../../src/report_workbench/dagster_backend/execution.py).
 Use R3's graph to identify required inputs and R4's receipts to verify them.
 
+Preserve the [batch history contract](../ARCHITECTURE.MD#execution-and-recovery)
+when splitting the service. A batch owns its saved limits and a launch keeps
+its slot through Outlook waits, cancellation, unknown submissions and final
+events. Derive `run_slots` and `wait_reason` at the HTTP boundary. Reconcile
+from launch journals after restart, including the single-slot fallback for
+older rows. A wait indicator alone cannot establish ownership.
+
 - [ ] Introduce typed internal plans and submission results alongside [existing Dagster models](../../src/report_workbench/dagster_backend/models.py). Preserve the serialized run journals and HTTP response shapes.
 - [ ] Separate planning, snapshot activation, GraphQL submission and journal updates. Keep each reservation and the write before submission visible in the coordinator. Preserve the active workspace policy as [concurrent variants](02.3-variant-concurrency.md) roll out.
 - [ ] Isolate event polling, cancellation and restart recovery. Distinguish rejection from an unknown submission result. Reconcile by launch identity before releasing the run slot.

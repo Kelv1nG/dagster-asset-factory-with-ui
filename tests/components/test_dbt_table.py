@@ -79,7 +79,7 @@ class DbtTableTest(unittest.TestCase):
                 encoding="utf-8",
             )
             preflight = DbtPreflight()
-            variables = {"duckdb_path": "report.duckdb"}
+            variables: dict[str, str | None] = {"duckdb_path": "report.duckdb"}
             with patch(
                 "report_workbench.components.dbt_table.parse_project",
                 side_effect=[{"invocation": 1}, {"invocation": 2}],

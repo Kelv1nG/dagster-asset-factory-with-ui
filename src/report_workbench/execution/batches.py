@@ -18,6 +18,7 @@ from report_workbench.dagster_backend.freshness import SharedInputsChanged
 from report_workbench.domain.sharing import SHARED, shared_ids
 from report_workbench.domain.variants import validate_run_variant, validate_variants
 from report_workbench.execution.settings import ExecutionSettings
+from report_workbench.ingestion.outlook.mailbox import outlook_waiting
 from report_workbench.runtime.filesystem import atomic_text
 
 logger = logging.getLogger(__name__)
@@ -38,6 +39,48 @@ def _active(batch: dict) -> list[dict]:
         for row in batch.get(group, ())
         if row["status"] in ACTIVE_ITEMS
     ]
+
+
+def batch_progress(root: Path, batch: dict) -> dict:
+    """Add live observations to a response without changing the scheduler journal."""
+    occupied = len(_active(batch))
+    current = next(
+        (item for item in batch["items"] if item["status"] not in TERMINAL), None
+    )
+    limit = (current or batch["items"][0]).get("run_limit", 1)
+    preparations = batch.get("preparations", [])
+    preparing = current and any(
+        _same_report(prep, current) and prep["status"] != "SUCCESS"
+        for prep in preparations
+    )
+
+    def reason(row: dict) -> str | None:
+        if row["status"] in ACTIVE_ITEMS:
+            if (
+                row.get("launch_id")
+                and not row.get("cancel_requested")
+                and outlook_waiting(root, row["launch_id"])
+            ):
+                return "outlook"
+        elif row["status"] == "WAITING" and current:
+            if batch["status"] == "PAUSED":
+                return "paused"
+            if not _same_report(row, current):
+                return "earlier_report"
+            if preparing and row.get("variant") != SHARED:
+                return "preparation"
+            if occupied >= limit:
+                return "capacity"
+        return None
+
+    return {
+        **batch,
+        "run_slots": {"occupied": occupied, "limit": limit},
+        **{
+            group: [{**row, "wait_reason": reason(row)} for row in batch.get(group, ())]
+            for group in ("preparations", "items")
+        },
+    }
 
 
 class BatchConflict(ValueError):
