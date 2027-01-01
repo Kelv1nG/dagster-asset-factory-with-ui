@@ -17,8 +17,8 @@ See the [changelog](../../CHANGELOG.md) for completed milestones and
 ## Python refactoring
 
 The [Python refactoring plan](python-refactoring.md) tracks internal work
-separately. R1 through [R3](python-refactoring.md#r3--domain-graph-and-asset-factories)
-are complete. [R4 — Data ingestion and publication](python-refactoring.md#r4--data-ingestion-and-publication)
+separately. R1 through [R4](python-refactoring.md#r4--data-ingestion-and-publication)
+are implemented. [R5 — Execution orchestration](python-refactoring.md#r5--execution-orchestration)
 is next on that track.
 
 ## Execution milestones
