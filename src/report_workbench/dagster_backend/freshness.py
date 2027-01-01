@@ -1,7 +1,5 @@
 """Version validated materializations independently of the last attempted run."""
 
-import hashlib
-import json
 from collections import defaultdict
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -10,17 +8,12 @@ if TYPE_CHECKING:
     from report_workbench.dagster_backend.selection import ResolvedSelection
 
 from report_workbench.dagster_backend.models import UpstreamRebuildRequired
+from report_workbench.dagster_backend.provenance import digest, invalid_reason
 from report_workbench.outputs.transactions import checksum
 from report_workbench.reports.configuration import read_configuration
 from report_workbench.reports.publication import available, publication_settings
 from report_workbench.reports.transactions import bundle_files
 from report_workbench.runtime.filesystem import reference_path
-
-
-def digest(value: object) -> str:
-    return hashlib.sha256(
-        json.dumps(value, sort_keys=True, default=str).encode()
-    ).hexdigest()
 
 
 def node_revisions(
@@ -95,52 +88,6 @@ def node_revisions(
             extra = addons
         revisions[name] = digest([str(folder), step, extra])
     return revisions
-
-
-def invalid_reason(state: dict, entry: dict, current_run: bool):
-    """Check the entire provenance chain, including unselected ancestors."""
-    records = state.get("validated", {})
-    selected = entry.get("resolved_asset_ids")
-    memo = {}
-
-    def reason(node):
-        if node in memo:
-            return memo[node]
-        record = records.get(node)
-        status = state["nodes"].get(node)
-        if status in {"FAILURE", "SKIPPED", "CANCELED", "INTERRUPTED", "RUNNING"}:
-            result = (
-                "skipped" if status == "SKIPPED" else "failed",
-                f"{node} "
-                + {
-                    "FAILURE": "failed",
-                    "SKIPPED": "was skipped",
-                    "CANCELED": "was canceled",
-                    "INTERRUPTED": "was interrupted",
-                    "RUNNING": "has not completed",
-                }[status],
-            )
-        elif not record or status not in {"SUCCESS", "NO_MATCH"}:
-            result = ("missing", f"No validated output for {node}")
-        elif (
-            current_run
-            and (selected is None or node in selected)
-            and record["run_id"] != entry["id"]
-        ):
-            result = ("stale", f"{node} did not succeed in this run")
-        elif record["revision"] != entry["node_revisions"].get(node):
-            result = ("stale", f"Settings or SQL changed for {node}")
-        else:
-            result = None
-            for parent, version in record["inputs"].items():
-                cause = reason(parent)
-                if cause or not version or records[parent]["version"] != version:
-                    result = ("stale", cause[1] if cause else f"Input {parent} changed")
-                    break
-        memo[node] = result
-        return result
-
-    return reason
 
 
 def input_plan(state: dict, entry: dict, name: str, *, current_run: bool) -> dict:
